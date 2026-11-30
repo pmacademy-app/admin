@@ -13,6 +13,7 @@ import {
   Filter,
   FlaskConical,
   Settings,
+  Hammer,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -29,6 +30,11 @@ import {
  * `/admin/moderation` (where the review workflows live), and the Achievements
  * overview tiles link out to them. They are intentionally NOT duplicated as
  * sidebar entries to avoid two routes to the same review surface.
+ *
+ * Prodily Builders (2026-11-30): "Builders" sits under Operations, after Moderation. It is the
+ * queue for contributions from the public /builders form (its own workspace, not a Moderation
+ * tab, because it has its own statuses, history and contributor data). Its sidebar badge is
+ * the count of contributions still at status `new` (layout attention map).
  */
 export interface AdminNavItem {
   name: string
@@ -54,6 +60,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       { name: 'Users', href: '/admin/users', icon: Users, built: true },
       { name: 'Communications', href: '/admin/communications', icon: MessagesSquare, built: true },
       { name: 'Moderation', href: '/admin/moderation', icon: ShieldAlert, built: true },
+      { name: 'Builders', href: '/admin/builders', icon: Hammer, built: true },
     ],
   },
   {
