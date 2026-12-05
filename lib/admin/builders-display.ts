@@ -8,7 +8,7 @@ import {
   type ContributionStatus,
   type ContributionType,
 } from '@/lib/builders/contribution-schema'
-import type { AdminStatusVariant } from '@/components/admin/AdminStatusBadge'
+import type { AdminStatusVariant } from '@/components/admin/ui/AdminStatusBadge'
 
 export const BUILDERS_SORTS = ['newest', 'oldest', 'updated'] as const
 export type BuildersSort = (typeof BUILDERS_SORTS)[number]

@@ -26,7 +26,7 @@ const { loaders, apiPost, refresh, toast } = vi.hoisted(() => ({
 
 vi.mock('@/lib/admin/dashboard-service', () => loaders)
 vi.mock('@/lib/api/client', () => ({ apiPost }))
-vi.mock('@/components/admin/admin-toast', () => ({ useAdminToast: () => ({ toast }) }))
+vi.mock('@/components/admin/shell/admin-toast', () => ({ useAdminToast: () => ({ toast }) }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
 }))
@@ -38,25 +38,25 @@ function stub(name: string) {
   }
 }
 
-vi.mock('@/components/admin/AdminAttentionCenter', () => ({ AdminAttentionCenter: stub('attention') }))
-vi.mock('@/components/admin/AdminFunnelChart', () => ({ AdminFunnelChart: stub('funnel') }))
-vi.mock('@/components/admin/AdminRecentActivityList', () => ({ AdminRecentActivityList: stub('recent') }))
-vi.mock('@/components/admin/AdminSystemSnapshot', () => ({ AdminSystemSnapshot: stub('snapshot') }))
-vi.mock('@/components/admin/charts-lazy', () => ({
+vi.mock('@/components/admin/dashboard/AdminAttentionCenter', () => ({ AdminAttentionCenter: stub('attention') }))
+vi.mock('@/components/admin/dashboard/AdminFunnelChart', () => ({ AdminFunnelChart: stub('funnel') }))
+vi.mock('@/components/admin/dashboard/AdminRecentActivityList', () => ({ AdminRecentActivityList: stub('recent') }))
+vi.mock('@/components/admin/dashboard/AdminSystemSnapshot', () => ({ AdminSystemSnapshot: stub('snapshot') }))
+vi.mock('@/components/admin/ui/charts-lazy', () => ({
   AdminLearnerActivityChartLazy: stub('learner-chart'),
   AdminLearningActivityChartLazy: stub('learning-chart'),
 }))
-vi.mock('@/components/admin/AdminLoadWarning', () => ({
+vi.mock('@/components/admin/ui/AdminLoadWarning', () => ({
   AdminLoadWarning: ({ message }: { message: string }) => <div role="alert">{message}</div>,
 }))
 
-import { OverviewAttention } from '@/components/admin/overview/OverviewAttention'
-import { OverviewKpis, OverviewVerifiedUsersKpi } from '@/components/admin/overview/OverviewKpis'
-import { OverviewCharts } from '@/components/admin/overview/OverviewCharts'
-import { OverviewFunnel } from '@/components/admin/overview/OverviewFunnel'
-import { OverviewRecentActivity } from '@/components/admin/overview/OverviewRecentActivity'
-import { OverviewSystemSnapshot } from '@/components/admin/overview/OverviewSystemSnapshot'
-import { AdminDashboardRefreshButton } from '@/components/admin/AdminDashboardRefreshButton'
+import { OverviewAttention } from '@/components/admin/dashboard/OverviewAttention'
+import { OverviewKpis, OverviewVerifiedUsersKpi } from '@/components/admin/dashboard/OverviewKpis'
+import { OverviewCharts } from '@/components/admin/dashboard/OverviewCharts'
+import { OverviewFunnel } from '@/components/admin/dashboard/OverviewFunnel'
+import { OverviewRecentActivity } from '@/components/admin/dashboard/OverviewRecentActivity'
+import { OverviewSystemSnapshot } from '@/components/admin/dashboard/OverviewSystemSnapshot'
+import { AdminDashboardRefreshButton } from '@/components/admin/ui/AdminDashboardRefreshButton'
 
 const RANGE = { rangeKey: '7d' as const, from: null, to: null }
 const KPIS = {

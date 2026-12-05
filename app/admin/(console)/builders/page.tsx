@@ -1,5 +1,5 @@
 import React from 'react'
-import { BuildersWorkspace } from '@/components/admin/BuildersWorkspace'
+import { BuildersWorkspace } from '@/components/admin/builders/BuildersWorkspace'
 import {
   getBuilderDetail,
   getBuildersKpis,

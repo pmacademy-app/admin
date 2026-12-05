@@ -1,7 +1,7 @@
 import React from 'react'
 import { notFound } from 'next/navigation'
 import { CommunicationsService } from '@/lib/admin/communications-service'
-import { AdminTemplateEditor } from '@/components/admin/AdminTemplateEditor'
+import { AdminTemplateEditor } from '@/components/admin/communications/AdminTemplateEditor'
 
 export const revalidate = 0
 

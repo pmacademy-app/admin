@@ -1,5 +1,5 @@
 import { SettingsService } from '@/lib/admin/settings-service'
-import { SettingsWorkspace } from '@/components/admin/SettingsWorkspace'
+import { SettingsWorkspace } from '@/components/admin/settings/SettingsWorkspace'
 import type { SettingsSectionKey } from '@/lib/admin/types'
 
 export const revalidate = 0

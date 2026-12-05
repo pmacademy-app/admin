@@ -23,7 +23,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/api/client', () => api)
 // Base UI's drawer portals out of the test container; the workspace only needs its content.
-vi.mock('@/components/admin/AdminDrawer', () => ({
+vi.mock('@/components/admin/ui/AdminDrawer', () => ({
   AdminDrawer: ({ open, title, children }: { open: boolean; title: string; children: React.ReactNode }) =>
     open ? (
       <div data-testid="admin-drawer">
@@ -33,7 +33,7 @@ vi.mock('@/components/admin/AdminDrawer', () => ({
     ) : null,
 }))
 
-import { BuildersWorkspace, type BuildersWorkspaceProps } from '@/components/admin/BuildersWorkspace'
+import { BuildersWorkspace, type BuildersWorkspaceProps } from '@/components/admin/builders/BuildersWorkspace'
 import type { BuilderContributionRow } from '@/lib/builders/contribution-schema'
 
 const ID = '11111111-2222-4333-8444-555555555555'

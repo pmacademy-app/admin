@@ -3,12 +3,11 @@
  * STEP_UP_REQUIRED without it). The role toggle collects it in the confirm dialog and sends it
  * only when promoting; demotion stays password-free.
  */
+import { readAdminComponent } from '@/lib/__tests__/helpers/admin-component-file'
 import { describe, it, expect } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
 
-const toggle = fs.readFileSync(path.join(__dirname, '../admin/UserRoleToggle.tsx'), 'utf8')
-const dialog = fs.readFileSync(path.join(__dirname, '../admin/AdminConfirmDialog.tsx'), 'utf8')
+const toggle = readAdminComponent('UserRoleToggle.tsx')
+const dialog = readAdminComponent('AdminConfirmDialog.tsx')
 
 describe('admin role toggle step-up', () => {
   it('sends currentPassword only when promoting', () => {

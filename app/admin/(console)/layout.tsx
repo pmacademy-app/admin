@@ -6,7 +6,7 @@ import { isAdminUser } from '@/lib/admin/authorization'
 import { getServerUser } from '@/lib/auth'
 import { AdminConsoleService } from '@/lib/admin/service'
 import { getNewBuildersCount } from '@/lib/admin/builders-service'
-import { AdminConsoleShell } from '@/components/admin/AdminConsoleShell'
+import { AdminConsoleShell } from '@/components/admin/shell/AdminConsoleShell'
 
 export const metadata = {
   title: 'Admin Console',

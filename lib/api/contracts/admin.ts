@@ -6,7 +6,7 @@
  * Node built-ins, or Next.js server runtime utilities.
  */
 
-import type { SystemErrorAlert } from '@/components/admin/AdminSystemAlertsView'
+import type { SystemErrorAlert } from '@/components/admin/system/AdminSystemAlertsView'
 import type { AdminErrorGroupResult, AdminAuditLogResult, AdminAuditEntry } from '@/lib/admin/types'
 import type { SystemAnnouncementItem } from '@/lib/admin/announcements-service'
 import type { BroadcastListResult } from '@/lib/admin/broadcast-service'

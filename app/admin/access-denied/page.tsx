@@ -1,7 +1,7 @@
 import React from 'react'
 import { ShieldAlert } from 'lucide-react'
 import { BrandMarkProdily } from '@/components/brand/BrandLogo'
-import { AccessDeniedActions } from '@/components/admin/AccessDeniedActions'
+import { AccessDeniedActions } from '@/components/admin/shell/AccessDeniedActions'
 
 export const metadata = {
   title: 'Access Denied',

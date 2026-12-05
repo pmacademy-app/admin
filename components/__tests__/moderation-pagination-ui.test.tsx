@@ -30,13 +30,13 @@ vi.mock('next/navigation', () => ({
   redirect: nav.redirect,
 }))
 vi.mock('@/lib/api/client', () => ({ apiPost: vi.fn(), apiPatch: vi.fn() }))
-vi.mock('@/components/admin/admin-toast', () => ({ useAdminToast: () => ({ toast: vi.fn() }) }))
-vi.mock('@/components/admin/CapstoneReviewDrawer', () => ({
+vi.mock('@/components/admin/shell/admin-toast', () => ({ useAdminToast: () => ({ toast: vi.fn() }) }))
+vi.mock('@/components/admin/moderation/CapstoneReviewDrawer', () => ({
   CapstoneReviewDrawer: ({ capstone, isOpen }: { capstone: { capstoneTitle: string } | null; isOpen: boolean }) =>
     isOpen ? <div data-testid="drawer">{capstone ? capstone.capstoneTitle : 'missing'}</div> : null,
 }))
 // Base UI's drawer portals out of the test container; the views only need its content.
-vi.mock('@/components/admin/AdminDrawer', () => ({
+vi.mock('@/components/admin/ui/AdminDrawer', () => ({
   AdminDrawer: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
     open ? <div data-testid="admin-drawer">{children}</div> : null,
 }))
@@ -59,11 +59,11 @@ vi.mock('@/lib/admin/fellow-request-service', () => ({
   FellowRequestAdminService: { getQueuePage: services.getQueuePage },
 }))
 
-import { ModerationWorkspace, type ModerationListData } from '@/components/admin/ModerationWorkspace'
+import { ModerationWorkspace, type ModerationListData } from '@/components/admin/moderation/ModerationWorkspace'
 import { apiPatch, apiPost } from '@/lib/api/client'
 import type { AdminFellowRequestItem } from '@/lib/admin/fellow-request-service'
 import type { TestimonialItem } from '@/lib/admin/feedback-service'
-import type { AdminFeedbackItem } from '@/components/admin/FeedbackListView'
+import type { AdminFeedbackItem } from '@/components/admin/moderation/FeedbackListView'
 import AdminModerationPage from '@/app/admin/(console)/moderation/page'
 import type { AdminCapstoneRow, AdminPortfolioRow } from '@/lib/admin/achievements-aggregation'
 

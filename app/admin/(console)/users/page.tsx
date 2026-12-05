@@ -1,6 +1,6 @@
 import React from 'react'
 import { AdminConsoleService } from '@/lib/admin/service'
-import { UsersWorkspace } from '@/components/admin/UsersWorkspace'
+import { UsersWorkspace } from '@/components/admin/users/UsersWorkspace'
 import { parseUserFilters } from '@/lib/admin/users-aggregation'
 import { getUserProofSummary, type AdminUserProofSummary } from '@/lib/admin/user-proof-service'
 import type { AdminUserDetail } from '@/lib/admin/types'

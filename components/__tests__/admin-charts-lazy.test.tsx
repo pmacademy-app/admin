@@ -40,19 +40,19 @@ function stub(name: string) {
   return StubChart
 }
 
-vi.mock('@/components/admin/AdminLearnerActivityChart', () => ({
+vi.mock('@/components/admin/dashboard/AdminLearnerActivityChart', () => ({
   AdminLearnerActivityChart: stub('learner-chart'),
 }))
-vi.mock('@/components/admin/AdminLearningActivityChart', () => ({
+vi.mock('@/components/admin/dashboard/AdminLearningActivityChart', () => ({
   AdminLearningActivityChart: stub('learning-chart'),
 }))
-vi.mock('@/components/admin/AdminEmailDashboard', () => ({
+vi.mock('@/components/admin/communications/AdminEmailDashboard', () => ({
   AdminEmailDashboard: stub('email-dashboard'),
 }))
-vi.mock('@/components/admin/AnalyticsEngagementTab', () => ({
+vi.mock('@/components/admin/analytics/AnalyticsEngagementTab', () => ({
   AnalyticsEngagementTab: stub('engagement-tab'),
 }))
-vi.mock('@/components/admin/AnalyticsOutcomesTab', () => ({
+vi.mock('@/components/admin/analytics/AnalyticsOutcomesTab', () => ({
   AnalyticsOutcomesTab: stub('outcomes-tab'),
 }))
 
@@ -62,7 +62,7 @@ import {
   AdminLearningActivityChartLazy,
   AnalyticsEngagementTabLazy,
   AnalyticsOutcomesTabLazy,
-} from '@/components/admin/charts-lazy'
+} from '@/components/admin/ui/charts-lazy'
 
 type AnyComponent = React.ComponentType<Record<string, unknown>>
 
@@ -132,10 +132,10 @@ describe('admin charts-lazy wrappers (Admin R6 B2)', () => {
   it('importers no longer statically import the recharts files', () => {
     const root = path.resolve(__dirname, '..', '..')
     const importers = [
-      'components/admin/AnalyticsOverviewTab.tsx',
-      'components/admin/AnalyticsLearnersTab.tsx',
-      'components/admin/AnalyticsLearningTab.tsx',
-      'components/admin/AnalyticsWorkspace.tsx',
+      'components/admin/analytics/AnalyticsOverviewTab.tsx',
+      'components/admin/analytics/AnalyticsLearnersTab.tsx',
+      'components/admin/analytics/AnalyticsLearningTab.tsx',
+      'components/admin/analytics/AnalyticsWorkspace.tsx',
       'app/admin/(console)/communications/page.tsx',
     ]
     const chartModules =

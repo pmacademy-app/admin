@@ -1,7 +1,7 @@
 import React from 'react'
 import { notFound } from 'next/navigation'
 import { CurriculumService } from '@/lib/admin/curriculum-service'
-import { AdminModuleDetailView } from '@/components/admin/AdminModuleDetailView'
+import { AdminModuleDetailView } from '@/components/admin/curriculum/AdminModuleDetailView'
 
 export const revalidate = 0
 

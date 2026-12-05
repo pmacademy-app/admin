@@ -2,7 +2,7 @@ import React from 'react'
 import { notFound } from 'next/navigation'
 import { CurriculumService } from '@/lib/admin/curriculum-service'
 import { fetchCurriculumData, getAdjacentLessons } from '@/lib/lesson-loader'
-import { AdminLessonDetailView } from '@/components/admin/AdminLessonDetailView'
+import { AdminLessonDetailView } from '@/components/admin/curriculum/AdminLessonDetailView'
 
 export const revalidate = 0
 
