@@ -23,6 +23,10 @@ Open items from `Prodily-Audit-Report.md`, re-checked against the code on 2026-1
 | L6, L7 Stale admin claim in the proxy; no step-up for demote, delete, reset | Open |
 | L14 rest: product settings saved without schema validation, raw provider error from production-send | Open |
 
+## Security: decoy keys (pilot)
+
+One decoy key is planted in . It points at , which no real feature uses. A request carrying the key gets the ordinary 401 and every admin gets an in-app alert (plus the  webhook when set) naming where the key was planted. Only its SHA-256 lives in . It works only once this branch reaches production. Next, if the pilot is kept: more decoys in other places, decoy routes for scanner paths, a decoy admin account (needs a migration), and a  security event type for the daily summary (needs a migration).
+
 ## Phase 2: structure (started)
 
 - Done: the 131 flat files in `components/admin/` now live in feature folders that match the console's sections: `shell`, `ui`, `dashboard`, `users`, `communications`, `moderation`, `builders`, `curriculum`, `achievements`, `analytics`, `system`, `settings`. Imports were rewritten mechanically; no behavior changed.
