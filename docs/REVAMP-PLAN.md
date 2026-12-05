@@ -25,7 +25,7 @@ Open items from `Prodily-Audit-Report.md`, re-checked against the code on 2026-1
 
 ## Security: decoy keys (pilot)
 
-One decoy key is planted in . It points at , which no real feature uses. A request carrying the key gets the ordinary 401 and every admin gets an in-app alert (plus the  webhook when set) naming where the key was planted. Only its SHA-256 lives in . It works only once this branch reaches production. Next, if the pilot is kept: more decoys in other places, decoy routes for scanner paths, a decoy admin account (needs a migration), and a  security event type for the daily summary (needs a migration).
+One decoy key is planted in `scripts/ops/export-learners.sh`. It points at `/api/admin/internal/export`, which no real feature uses. A request carrying the key gets the ordinary 401 and every admin gets an in-app alert (plus the `ALERT_WEBHOOK_URL` webhook when set) naming where the key was planted. Only its SHA-256 lives in `lib/admin/key-tripwire.ts`. It works only once this branch reaches production. Next, if the pilot is kept: more decoys in other places, decoy routes for scanner paths, a decoy admin account (needs a migration), and a `decoy_key_used` security event type for the daily summary (needs a migration).
 
 ## Phase 2: structure (started)
 
