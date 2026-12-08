@@ -127,6 +127,16 @@ describe('Admin Console Unit Test Suite', () => {
     expect(users).toBeDefined()
     expect(settings).toBeDefined()
     expect(onboarding).toBeDefined()
+
+    // Prodily Builders: under Operations, after Moderation.
+    const operations = ADMIN_NAV.find((g) => g.label === 'Operations')!
+    expect(operations.items.map((i) => i.href)).toEqual([
+      '/admin/users',
+      '/admin/communications',
+      '/admin/moderation',
+      '/admin/builders',
+    ])
+    expect(getAdminSectionLabel('/admin/builders')).toBe('Operations')
   })
 
   it('isAdminNavItemActive correctly resolves root dashboard, sub-routes, and parameter variants', () => {

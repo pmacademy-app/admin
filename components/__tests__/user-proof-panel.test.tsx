@@ -7,7 +7,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { AdminUserProofSummary } from '@/lib/admin/user-proof-service'
-import { UserProofPanel, formatProofDate } from '@/components/admin/UserProofPanel'
+import { UserProofPanel, formatProofDate } from '@/components/admin/users/UserProofPanel'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

@@ -196,6 +196,19 @@ chosen day on demand; the run is written to the audit log as `security_digest_ge
   Asia/Kolkata day because the database computes it.
 - `SECURITY_DIGEST_SEND_EMPTY` (optional, `true` to enable): send the daily "no findings" line.
 
+## Builders
+
+The Prodily Builders review workspace is at `/admin/builders` (APIs under
+`app/api/admin/builders/`). It lists contributions from the public `/builders` form on the
+learner site, with filters, a detail drawer, guarded status changes and append-only notes.
+
+- `lib/builders/contribution-schema.ts` is a copy of the web repo file at the same path (types,
+  statuses, transitions, request schemas). Do not edit it here: change it in the web repo and
+  run `npm run sync:web`.
+- **Migration first.** It needs the held web migration
+  `20261130000001_builder_contributions.sql` applied before this code is deployed. Deploy order:
+  migration, then web, then admin. Full feature doc: `web/docs/BUILDERS.md`.
+
 ## Environment variables
 
 Names only. Set them in the Vercel project (Production and Preview).

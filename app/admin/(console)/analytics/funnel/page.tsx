@@ -1,8 +1,8 @@
 import React from 'react'
 import { Filter } from 'lucide-react'
 import { FunnelService } from '@/lib/admin/funnel-service'
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
-import { ActivationFunnelView } from '@/components/admin/ActivationFunnelView'
+import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
+import { ActivationFunnelView } from '@/components/admin/analytics/ActivationFunnelView'
 
 export const revalidate = 0
 

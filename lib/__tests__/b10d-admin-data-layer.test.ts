@@ -19,6 +19,7 @@
  *    - Key admin mutation components adopt typed client methods from `@/lib/api/client`.
  */
 
+import { readAdminComponent } from '@/lib/__tests__/helpers/admin-component-file'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -263,8 +264,17 @@ describe('B10-D — Admin Mutations with Typed Client', () => {
 
 describe('B10-D — Boundary Enforcement in components/admin', () => {
   const adminDir = path.join(ROOT, 'components/admin')
-  const allFiles = readdirSync(adminDir).filter((f) => statSync(path.join(adminDir, f)).isFile())
-  const tsxFiles = allFiles.filter((f) => f.endsWith('.tsx'))
+  // Recursive: components live in feature folders (shell/, users/, communications/, ...).
+  const walk = (dir: string): string[] =>
+    readdirSync(path.join(adminDir, dir)).flatMap((name) => {
+      const rel = dir ? `${dir}/${name}` : name
+      return statSync(path.join(adminDir, rel)).isDirectory() ? walk(rel) : [rel]
+    })
+  const tsxFiles = walk('').filter((f) => f.endsWith('.tsx'))
+
+  it('scans the whole admin components tree', () => {
+    expect(tsxFiles.length).toBeGreaterThan(100)
+  })
 
   it('has zero raw fetch() calls in components/admin', () => {
     const offending: string[] = []
@@ -317,7 +327,7 @@ describe('B10-D — Boundary Enforcement in components/admin', () => {
     ]
 
     for (const view of expectedQueryViews) {
-      const source = readFileSync(path.join(adminDir, view), 'utf8')
+      const source = readAdminComponent(view)
       expect(source, `${view} should import useApiQuery`).toContain('useApiQuery')
       expect(source, `${view} should import from @/lib/api/hooks`).toContain("from '@/lib/api/hooks'")
     }
@@ -341,7 +351,7 @@ describe('B10-D — Boundary Enforcement in components/admin', () => {
     ]
 
     for (const comp of sampleMutations) {
-      const source = readFileSync(path.join(adminDir, comp), 'utf8')
+      const source = readAdminComponent(comp)
       expect(source, `${comp} should import from @/lib/api/client`).toContain("from '@/lib/api/client'")
     }
   })

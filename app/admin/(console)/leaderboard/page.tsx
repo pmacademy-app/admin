@@ -1,6 +1,6 @@
 import React from 'react'
 import { LeaderboardAdminService } from '@/lib/admin/leaderboard-admin-service'
-import { AdminLeaderboardView } from '@/components/admin/AdminLeaderboardView'
+import { AdminLeaderboardView } from '@/components/admin/achievements/AdminLeaderboardView'
 
 export const revalidate = 0
 

@@ -3,8 +3,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readAdminComponent } from '@/lib/__tests__/helpers/admin-component-file'
 import {
   ADMIN_ALERTS_SWR_CONFIG,
   ADMIN_DEDUPE_INTERVAL_MS,
@@ -13,10 +12,9 @@ import {
   ALERTS_POLL_INTERVAL_MS,
   alertsErrorBackoffMs,
   alertsOnErrorRetry,
-} from '@/components/admin/admin-swr-config'
+} from '@/components/admin/shell/admin-swr-config'
 
-const ADMIN_DIR = join(__dirname, '..', 'admin')
-const readView = (name: string) => readFileSync(join(ADMIN_DIR, `${name}.tsx`), 'utf8')
+const readView = (name: string) => readAdminComponent(`${name}.tsx`)
 
 describe('admin alerts polling config', () => {
   it('polls every 30s, pauses when hidden and revalidates on focus', () => {

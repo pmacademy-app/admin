@@ -1,8 +1,8 @@
 import React from 'react'
 import { FlaskConical } from 'lucide-react'
 import { ExperimentReadoutService } from '@/lib/admin/experiment-readout-service'
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
-import { ExperimentReadoutView } from '@/components/admin/ExperimentReadoutView'
+import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
+import { ExperimentReadoutView } from '@/components/admin/analytics/ExperimentReadoutView'
 
 export const revalidate = 0
 

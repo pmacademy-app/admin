@@ -1,6 +1,6 @@
 import React from 'react'
 import { AchievementsService } from '@/lib/admin/achievements-service'
-import { BadgesWorkspace } from '@/components/admin/BadgesWorkspace'
+import { BadgesWorkspace } from '@/components/admin/achievements/BadgesWorkspace'
 
 export const revalidate = 0
 

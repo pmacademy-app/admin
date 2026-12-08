@@ -1,8 +1,8 @@
 import React from 'react'
 import { Activity } from 'lucide-react'
 import { AnalyticsService } from '@/lib/admin/analytics-service'
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
-import { AnalyticsWorkspace } from '@/components/admin/AnalyticsWorkspace'
+import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
+import { AnalyticsWorkspace } from '@/components/admin/analytics/AnalyticsWorkspace'
 import type { AdminAnalyticsTab, AdminDateRangeKey } from '@/lib/admin/types'
 
 export const revalidate = 0
