@@ -71,6 +71,8 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA:
       process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA || '',
+    // Lets client components build the same learner links as the server (lib/brand.ts).
+    NEXT_PUBLIC_LEARNER_SITE_URL: process.env.LEARNER_SITE_URL || '',
   },
 
   // React Compiler: automatic memoization of client components (babel-plugin-react-compiler).

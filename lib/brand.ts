@@ -23,9 +23,11 @@ export const BRAND = {
   adminName: 'Prodily Admin',
   // Admin split: the canonical LEARNER site URL (emails, certificates, portfolio links), read
   // from LEARNER_SITE_URL on the server. NEXT_PUBLIC_SITE_URL is the admin host in this repo.
-  // Client bundles do not see LEARNER_SITE_URL and use the production default below.
-  // This value is the production default for any server-side context where env is available.
-  siteUrl: process.env.LEARNER_SITE_URL?.replace(/\/$/, '') || 'https://prodily.app',
+  // Client bundles cannot see it, so next.config.ts gives them the same value as
+  // NEXT_PUBLIC_LEARNER_SITE_URL. Without that, links differ between server and browser.
+  siteUrl:
+    (process.env.LEARNER_SITE_URL || process.env.NEXT_PUBLIC_LEARNER_SITE_URL)?.replace(/\/$/, '') ||
+    'https://prodily.app',
   supportEmail: 'hello@prodily.app',
   // NOTE: emailFromAddress uses the Resend verified sender domain.
   emailFromName: process.env.RESEND_FROM_NAME || process.env.BREVO_FROM_NAME || 'Team Prodily',
