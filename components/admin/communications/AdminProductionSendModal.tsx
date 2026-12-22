@@ -130,16 +130,16 @@ export function AdminProductionSendModal({ open, onClose }: AdminProductionSendM
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-admin-fg truncate">{user.fullName || user.email}</span>
                       {user.isVerified ? (
-                        <span className="flex items-center gap-1 text-[10px] font-semibold text-admin-success shrink-0">
+                        <span className="flex items-center gap-1 text-xs font-semibold text-admin-success shrink-0">
                           <UserCheck className="w-3 h-3" /> Verified
                         </span>
                       ) : (
-                        <span className="flex items-center gap-1 text-[10px] font-semibold text-admin-warning shrink-0">
+                        <span className="flex items-center gap-1 text-xs font-semibold text-admin-warning shrink-0">
                           <UserX className="w-3 h-3" /> Unverified
                         </span>
                       )}
                     </div>
-                    <p className="font-mono text-[11px] text-admin-fg-muted truncate mt-0.5">{user.email}</p>
+                    <p className="tabular-nums text-xs text-admin-fg-muted truncate mt-0.5">{user.email}</p>
                   </button>
                 </li>
               ))}

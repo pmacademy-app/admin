@@ -11,6 +11,7 @@ import type { AdminFellowRequestItem } from '@/lib/admin/fellow-request-service'
 import type { ModerationParamsPatch } from '@/components/admin/moderation/ModerationWorkspace'
 import { FellowRequestHistory } from '@/components/admin/users/FellowRequestHistory'
 import { learnerUrl } from '@/lib/learner-url'
+import { formatDate } from '@/lib/admin/format'
 
 interface FellowRequestsViewProps {
   /** One server page, already filtered by `status` (getQueuePage). */
@@ -96,7 +97,7 @@ export function FellowRequestsView({ initialQueue, status, onParamsChange }: Fel
       cell: (item) => (
         <div>
           <p className="font-bold text-admin-fg text-xs">{item.userName}</p>
-          <p className="text-[11px] text-admin-fg-muted font-mono">{item.email || `@${item.username}`}</p>
+          <p className="text-xs text-admin-fg-muted tabular-nums">{item.email || `@${item.username}`}</p>
         </div>
       ),
     },
@@ -104,7 +105,7 @@ export function FellowRequestsView({ initialQueue, status, onParamsChange }: Fel
       header: 'Readiness',
       cell: (item) => (
         <div className="flex items-center gap-1.5">
-          <span className="font-mono text-xs font-bold text-admin-fg">
+          <span className="tabular-nums text-xs font-bold text-admin-fg">
             {item.readinessCompletedCount}/{item.readinessTotalCount}
           </span>
           {!item.isEligible && (
@@ -113,7 +114,7 @@ export function FellowRequestsView({ initialQueue, status, onParamsChange }: Fel
             </span>
           )}
           {!item.isPortfolioPublic && (
-            <span className="px-1.5 py-0.5 rounded bg-admin-danger-soft text-admin-danger text-[9px] font-bold border border-admin-danger/25">
+            <span className="px-1.5 py-0.5 rounded bg-admin-danger-soft text-admin-danger text-xs font-bold border border-admin-danger/25">
               Private Portfolio
             </span>
           )}
@@ -136,19 +137,19 @@ export function FellowRequestsView({ initialQueue, status, onParamsChange }: Fel
                 onChange={(e) => setRejectReason(e.target.value)}
                 placeholder="Reason (optional)"
                 aria-label={`Reason for declining ${item.userName} (optional)`}
-                className="w-full text-[11px] px-2 py-1 rounded bg-admin-bg border border-admin-border text-admin-fg focus:outline-none focus:border-admin-accent"
+                className="w-full text-xs px-2 py-1 rounded bg-admin-bg border border-admin-border text-admin-fg focus:outline-none focus:border-admin-accent"
               />
               <div className="flex gap-1.5">
                 <button
                   onClick={() => handleReview(item.id, 'rejected', rejectReason.trim() || undefined)}
                   disabled={loadingId === item.id}
-                  className="px-2 py-1 bg-admin-danger hover:bg-admin-danger/90 text-white text-[10px] font-bold rounded flex items-center gap-1"
+                  className="px-2 py-1 bg-admin-danger hover:bg-admin-danger/90 text-white text-xs font-bold rounded flex items-center gap-1"
                 >
                   <Check className="w-3 h-3" /> Confirm
                 </button>
                 <button
                   onClick={() => { setRejectingId(null); setRejectReason('') }}
-                  className="px-2 py-1 bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted text-[10px] font-bold rounded flex items-center gap-1"
+                  className="px-2 py-1 bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted text-xs font-bold rounded flex items-center gap-1"
                 >
                   <X className="w-3 h-3" /> Cancel
                 </button>
@@ -162,8 +163,8 @@ export function FellowRequestsView({ initialQueue, status, onParamsChange }: Fel
       header: 'Requested',
       cell: (item) => (
         <div>
-          <span className="text-admin-fg-muted font-mono text-[11px]">
-            {new Date(item.requestedAt).toLocaleDateString()}
+          <span className="text-admin-fg-muted tabular-nums text-xs">
+            {formatDate(item.requestedAt)}
           </span>
           <FellowRequestHistory history={item.history} currentRequestId={item.id} />
         </div>
@@ -196,7 +197,7 @@ export function FellowRequestsView({ initialQueue, status, onParamsChange }: Fel
                   onClick={() => handleReview(item.id, 'approved')}
                   disabled={isLoading}
                   title={item.isPortfolioPublic ? 'Approve Fellow request' : 'Portfolio must be public to approve'}
-                  className="px-2 py-1 rounded bg-admin-success-soft hover:bg-admin-success/20 text-admin-success text-[10px] font-bold border border-admin-success/25 flex items-center gap-1 transition-colors disabled:opacity-50"
+                  className="px-2 py-1 rounded bg-admin-success-soft hover:bg-admin-success/20 text-admin-success text-xs font-bold border border-admin-success/25 flex items-center gap-1 transition-colors disabled:opacity-50"
                 >
                   <CheckCircle className="w-3 h-3" /> Approve
                 </button>
@@ -204,7 +205,7 @@ export function FellowRequestsView({ initialQueue, status, onParamsChange }: Fel
                   onClick={() => setRejectingId(item.id)}
                   disabled={isLoading}
                   title="Decline Fellow request"
-                  className="px-2 py-1 rounded bg-admin-danger-soft hover:bg-admin-danger/20 text-admin-danger text-[10px] font-bold border border-admin-danger/25 flex items-center gap-1 transition-colors disabled:opacity-50"
+                  className="px-2 py-1 rounded bg-admin-danger-soft hover:bg-admin-danger/20 text-admin-danger text-xs font-bold border border-admin-danger/25 flex items-center gap-1 transition-colors disabled:opacity-50"
                 >
                   <XCircle className="w-3 h-3" /> Decline
                 </button>

@@ -4,18 +4,13 @@ import React, { useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { FellowHistoryEvent } from '@/lib/admin/fellow-request-service'
+import { formatDate } from '@/lib/admin/format'
 
 interface FellowRequestHistoryProps {
   /** The learner's Fellow history, oldest first (AdminFellowRequestItem.history). */
   history: FellowHistoryEvent[] | undefined
   /** The queue row's own request id; its `request` event is marked as the current one. */
   currentRequestId: string
-}
-
-function formatDate(iso: string | null): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString()
 }
 
 /** Admin Fellow UI says "declined" for a rejected request. */
@@ -67,7 +62,7 @@ export function FellowRequestHistory({ history, currentRequestId }: FellowReques
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        className="h-5 px-1 -ml-1 text-[10px] font-semibold text-admin-fg-muted hover:text-admin-fg"
+        className="h-5 px-1 -ml-1 text-xs font-semibold text-admin-fg-muted hover:text-admin-fg"
       >
         {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
         History ({events.length})
@@ -78,8 +73,8 @@ export function FellowRequestHistory({ history, currentRequestId }: FellowReques
             {events.map((event, i) => {
               const { label, detail } = describe(event, currentRequestId)
               return (
-                <li key={eventKey(event, i)} className="text-[10px] leading-snug">
-                  <time dateTime={event.at} className="font-mono text-admin-fg-muted">
+                <li key={eventKey(event, i)} className="text-xs leading-snug">
+                  <time dateTime={event.at} className="tabular-nums text-admin-fg-muted">
                     {formatDate(event.at)}
                   </time>{' '}
                   <span className="text-admin-fg">{label}</span>
@@ -88,7 +83,7 @@ export function FellowRequestHistory({ history, currentRequestId }: FellowReques
               )
             })}
           </ol>
-          <p className="mt-1 text-[11px] text-admin-fg-muted">Celebrations older than 45 days may not be listed.</p>
+          <p className="mt-1 text-xs text-admin-fg-muted">Celebrations older than 45 days may not be listed.</p>
         </div>
       )}
     </div>

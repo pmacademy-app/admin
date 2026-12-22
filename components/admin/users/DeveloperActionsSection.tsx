@@ -68,9 +68,9 @@ export function DeveloperActionsSection({ targetUserId, targetUserEmail }: Devel
       <div className="flex items-center justify-between border-b border-admin-border pb-3">
         <div className="flex items-center gap-2 text-admin-accent">
           <Terminal className="w-4 h-4" />
-          <h3 className="font-bold text-xs uppercase tracking-wider">Developer & QA Testing Actions</h3>
+          <h3 className="font-semibold text-xs">Developer & QA Testing Actions</h3>
         </div>
-        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-admin-accent-soft text-admin-accent border border-admin-accent/25">
+        <span className="px-2 py-0.5 rounded text-xs tabular-nums font-bold bg-admin-accent-soft text-admin-accent border border-admin-accent/25">
           Admin Only
         </span>
       </div>
@@ -92,7 +92,7 @@ export function DeveloperActionsSection({ targetUserId, targetUserEmail }: Devel
             </div>
             <div>
               <p className="font-bold group-hover:text-admin-accent transition-colors">Generate Test Certificate</p>
-              <p className="text-[10px] text-admin-fg-muted font-normal">Triggers PDF, notification & email pipeline</p>
+              <p className="text-xs text-admin-fg-muted font-normal">Triggers PDF, notification & email pipeline</p>
             </div>
           </div>
           {loading && <Loader2 className="w-4 h-4 text-admin-accent animate-spin" />}
@@ -114,10 +114,10 @@ export function DeveloperActionsSection({ targetUserId, targetUserEmail }: Devel
             </div>
             <div>
               <p className="font-bold group-hover:text-admin-success transition-colors">Send Production Email</p>
-              <p className="text-[10px] text-admin-success/80 font-normal">Dispatches real production template to {targetUserEmail}</p>
+              <p className="text-xs text-admin-success/80 font-normal">Dispatches real production template to {targetUserEmail}</p>
             </div>
           </div>
-          <span className="px-2 py-0.5 rounded text-[9px] uppercase tracking-wider font-extrabold bg-admin-success/20 text-admin-success border border-admin-success/25">
+          <span className="px-2 py-0.5 rounded text-xs capitalize font-bold bg-admin-success/20 text-admin-success border border-admin-success/25">
             Production
           </span>
         </button>
@@ -138,9 +138,9 @@ export function DeveloperActionsSection({ targetUserId, targetUserEmail }: Devel
                 <CheckCircle className="w-4 h-4 text-admin-success" />
                 Test Certificate Issued Successfully!
               </p>
-              <p className="font-mono text-[11px]">Code: {result.certificateCode}</p>
+              <p className="font-mono text-xs">Code: {result.certificateCode}</p>
               {result.verificationUrl && (
-                <a href={result.verificationUrl} target="_blank" rel="noreferrer" className="text-admin-accent underline font-mono text-[11px] block">
+                <a href={result.verificationUrl} target="_blank"rel="noreferrer" className="text-admin-accent underline tabular-nums text-xs block">
                   Verify Link: {result.verificationUrl}
                 </a>
               )}

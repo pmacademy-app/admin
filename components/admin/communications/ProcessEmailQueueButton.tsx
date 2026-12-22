@@ -48,7 +48,7 @@ export function ProcessEmailQueueButton() {
       </button>
 
       {result && (
-        <div className={`text-[11px] font-mono p-2 rounded border ${result.error ? 'bg-admin-danger-soft text-admin-danger border-admin-danger/25' : 'bg-admin-success-soft text-admin-success border-admin-success/25'}`}>
+        <div className={`text-xs tabular-nums p-2 rounded border ${result.error ? 'bg-admin-danger-soft text-admin-danger border-admin-danger/25': 'bg-admin-success-soft text-admin-success border-admin-success/25'}`}>
           {result.error ? (
             <span className="flex items-center gap-1"><AlertCircle className="w-3 h-3 text-admin-danger" /> {result.error}</span>
           ) : (

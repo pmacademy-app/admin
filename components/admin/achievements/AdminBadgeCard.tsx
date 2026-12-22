@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { AdminBadgeOverview } from '@/lib/admin/achievements-aggregation'
+import { formatNumber } from '@/lib/admin/format'
 
 /** Maps badge config icon names to lucide components (config stores icon as a string). */
 const BADGE_ICON_MAP: Record<string, LucideIcon> = {
@@ -55,7 +56,7 @@ export function AdminBadgeCard({
         >
           <Icon className="w-5 h-5" />
         </div>
-        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border capitalize">
+        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border capitalize">
           {badge.category}
         </span>
       </div>
@@ -66,13 +67,13 @@ export function AdminBadgeCard({
       </div>
 
       <div className="mt-auto flex items-center justify-between pt-2 border-t border-admin-border">
-        <span className="text-[11px] font-mono text-admin-fg-subtle">{badge.criteriaText}</span>
+        <span className="text-xs tabular-nums text-admin-fg-subtle">{badge.criteriaText}</span>
         <span
           className={`text-xs font-bold ${
             earned ? 'text-admin-success' : 'text-admin-fg-subtle'
           }`}
         >
-          {badge.awardCount.toLocaleString()} earned
+          {formatNumber(badge.awardCount)} earned
         </span>
       </div>
     </button>

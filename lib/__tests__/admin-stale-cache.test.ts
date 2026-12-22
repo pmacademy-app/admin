@@ -62,14 +62,15 @@ const queries: string[] = []
 let authCalls = 0
 let shellCount = 2
 
-const SHELL_TABLES = ['contact_messages', 'testimonials', 'system_errors', 'email_queue', 'capstone_submissions', 'user_feedback']
+/** Five tables whose head count feeds one attention source each. */
+const SHELL_TABLES = ['contact_messages', 'testimonials', 'capstone_submissions', 'user_feedback', 'fellow_requests']
 
 vi.mock('@/lib/supabase', () => ({
   createServiceRoleClient: () => ({
     from: (table: string) => {
       queries.push(table)
       const chain: any = {}
-      for (const method of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'not', 'order', 'limit', 'range']) {
+      for (const method of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'not', 'like', 'order', 'limit', 'range', 'maybeSingle']) {
         chain[method] = () => chain
       }
       chain.then = (resolve: any, reject: any) =>
@@ -135,98 +136,98 @@ afterEach(async () => {
 // ─── Console shell (30s) ─────────────────────────────────────────────────────
 
 describe('stale admin cache — console shell context', () => {
+  const load = () => AdminConsoleService.getConsoleShellContext()
+
   it('a fresh entry is served without running the counts again', async () => {
-    await AdminConsoleService.getConsoleShellContext()
-    expect(queries).toHaveLength(6)
+    await load()
+    const reads = queries.length
 
     advance(20_000)
-    const ctx = await AdminConsoleService.getConsoleShellContext()
+    const ctx = await load()
 
-    expect(queries).toHaveLength(6)
-    expect(ctx.systemOnline).toBe(true)
-    expect(ctx.attentionTotal).toBe(12)
+    expect(queries).toHaveLength(reads)
+    expect(ctx.attentionTotal).toBe(10)
   })
 
-  it('reports offline when the recompute of a stale healthy entry fails', async () => {
-    expect((await AdminConsoleService.getConsoleShellContext()).systemOnline).toBe(true)
+  it('shows the failure when the recompute of a stale healthy entry fails', async () => {
+    await load()
 
     advance(31_000)
-    failingTables.add('system_errors')
-    const ctx = await AdminConsoleService.getConsoleShellContext()
+    failingTables.add('users')
+    const down = await load()
+    expect(down.systemStatus).toBe('down')
 
-    expect(ctx.systemOnline).toBe(false)
-    expect(ctx.databaseLatencyMs).toBeNull()
-    // The counts that did come back are still shown.
-    expect(ctx.attention.contactMessages).toBe(2)
+    // One failed count is not an outage: the others are still shown.
+    failingTables.clear()
+    failingTables.add('testimonials')
+    const partial = await load()
+    expect(partial.attentionTotal).toBe(8)
+    expect(partial.attentionItems.map((item) => item.id)).not.toContain('pending-testimonials')
   })
 
   it('returns the fresh counts, not the stale ones, after the TTL', async () => {
-    await AdminConsoleService.getConsoleShellContext()
+    await load()
+    const reads = queries.length
 
     advance(8 * HOURS)
     shellCount = 5
-    const ctx = await AdminConsoleService.getConsoleShellContext()
+    const ctx = await load()
 
-    expect(ctx.attentionTotal).toBe(30)
-    expect(ctx.systemOnline).toBe(true)
+    expect(ctx.attentionTotal).toBe(25)
     // One recompute for the stale read, not two.
-    expect(queries).toHaveLength(12)
+    expect(queries).toHaveLength(reads * 2)
 
     // The recompute was stored, so the next read is a plain hit.
     await settle()
     advance(1_000)
-    expect((await AdminConsoleService.getConsoleShellContext()).attentionTotal).toBe(30)
-    expect(queries).toHaveLength(12)
+    expect((await load()).attentionTotal).toBe(25)
+    expect(queries).toHaveLength(reads * 2)
   })
 
   it('never stores a failed batch: recovery is visible on the next request', async () => {
-    failingTables.add('email_queue')
-    expect((await AdminConsoleService.getConsoleShellContext()).systemOnline).toBe(false)
+    failingTables.add('testimonials')
+    expect((await load()).attentionTotal).toBe(8)
     expect(cacheState.store.size).toBe(0)
 
     // Same after a healthy entry went stale: the failed recompute does not replace it.
     failingTables.clear()
-    await AdminConsoleService.getConsoleShellContext()
+    await load()
     const healthy = [...cacheState.store.values()][0].body
     advance(31_000)
-    failingTables.add('email_queue')
-    expect((await AdminConsoleService.getConsoleShellContext()).systemOnline).toBe(false)
+    failingTables.add('testimonials')
+    expect((await load()).attentionTotal).toBe(8)
     await settle()
     expect([...cacheState.store.values()][0].body).toBe(healthy)
 
     failingTables.clear()
-    expect((await AdminConsoleService.getConsoleShellContext()).systemOnline).toBe(true)
+    expect((await load()).attentionTotal).toBe(10)
   })
 
   it('recomputes directly when an over-age value comes back without a revalidation', async () => {
-    await AdminConsoleService.getConsoleShellContext()
+    await load()
     // An entry Next still treats as fresh (e.g. a second read in a request whose
     // revalidation is already pending) but whose payload is past TTL + grace.
     const entry = [...cacheState.store.values()][0]
     advance(30_000 + ADMIN_CACHE_GRACE_MS + 1)
     entry.storedAt = Date.now()
-    failingTables.add('system_errors')
+    failingTables.add('testimonials')
 
-    const ctx = await AdminConsoleService.getConsoleShellContext()
-
-    expect(ctx.systemOnline).toBe(false)
+    expect((await load()).attentionTotal).toBe(8)
     expect(cacheState.background).toHaveLength(0)
   })
 
   it('stores under a versioned key, so a payload shape change can be rolled by bumping it', async () => {
-    await AdminConsoleService.getConsoleShellContext()
-    expect([...cacheState.store.keys()]).toEqual([JSON.stringify([ADMIN_CACHE_VERSION, 'admin-console-shell-context'])])
-    expect(ADMIN_CACHE_VERSION).toBe('v1')
+    await load()
+    expect([...cacheState.store.keys()]).toEqual([JSON.stringify([ADMIN_CACHE_VERSION, 'admin-ops-signals'])])
   })
 
   it('still expires on demand through the admin-shell tag', async () => {
-    await AdminConsoleService.getConsoleShellContext()
+    await load()
     shellCount = 9
 
     revalidateAdminTag(ADMIN_CACHE_TAGS.shell)
-    const ctx = await AdminConsoleService.getConsoleShellContext()
 
-    expect(ctx.attentionTotal).toBe(54)
+    expect((await load()).attentionTotal).toBe(45)
   })
 })
 

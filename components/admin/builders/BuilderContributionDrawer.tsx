@@ -28,6 +28,7 @@ import {
   type BuilderContributionRow,
   type ContributionStatus,
 } from '@/lib/builders/contribution-schema'
+import { formatDateTime } from '@/lib/admin/format'
 
 export type BuilderDrawerDetail =
   | { status: 'ok'; contribution: BuilderContributionRow; events: BuilderContributionEventRow[] }
@@ -44,13 +45,9 @@ type FormMessage = { variant: 'danger' | 'warning' | 'success'; title: string; d
 
 const fieldClass =
   'w-full rounded-lg border border-admin-border bg-admin-surface px-3 py-2 text-sm text-admin-fg placeholder:text-admin-fg-subtle outline-none focus-visible:border-admin-accent/60 focus-visible:ring-2 focus-visible:ring-admin-accent/30'
-const sectionTitle = 'text-[11px] font-bold uppercase tracking-wider text-admin-fg-subtle'
+const sectionTitle = 'text-xs font-medium text-admin-fg-subtle'
 
-function formatDate(iso: string | null): string {
-  if (!iso) return 'Not yet'
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-}
+const formatWhen = (iso: string | null) => (iso ? formatDateTime(iso) : 'Not yet')
 
 /** A submitted link: an anchor only when it is a safe https URL, plain text otherwise. */
 function SubmittedLink({ value }: { value: string }) {
@@ -148,7 +145,7 @@ function ContributionDetail({
         <h3 className={sectionTitle}>Contributor</h3>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <AdminDetailItem label="Name" value={<span className="break-words text-sm text-admin-fg">{contribution.name}</span>} />
-          <AdminDetailItem label="Email" value={<span className="break-all font-mono text-xs text-admin-fg">{contribution.email}</span>} />
+          <AdminDetailItem label="Email"value={<span className="break-all tabular-nums text-xs text-admin-fg">{contribution.email}</span>} />
           <AdminDetailItem
             label="LinkedIn"
             value={contribution.linkedin_url ? <SubmittedLink value={contribution.linkedin_url} /> : <span className="text-xs text-admin-fg-muted">Not given</span>}
@@ -169,7 +166,7 @@ function ContributionDetail({
             label="Terms"
             value={
               <span className="text-xs text-admin-fg">
-                Version {contribution.terms_version}, accepted {formatDate(contribution.terms_accepted_at)}
+                Version {contribution.terms_version}, accepted {formatWhen(contribution.terms_accepted_at)}
               </span>
             }
           />
@@ -210,10 +207,10 @@ function ContributionDetail({
           }
         />
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <AdminDetailItem label="Submitted" value={<span className="text-xs text-admin-fg">{formatDate(contribution.created_at)}</span>} />
-          <AdminDetailItem label="Last updated" value={<span className="text-xs text-admin-fg">{formatDate(contribution.updated_at)}</span>} />
-          <AdminDetailItem label="First reviewed" value={<span className="text-xs text-admin-fg">{formatDate(contribution.first_reviewed_at)}</span>} />
-          <AdminDetailItem label="Status changed" value={<span className="text-xs text-admin-fg">{formatDate(contribution.status_changed_at)}</span>} />
+          <AdminDetailItem label="Submitted" value={<span className="text-xs text-admin-fg">{formatWhen(contribution.created_at)}</span>} />
+          <AdminDetailItem label="Last updated" value={<span className="text-xs text-admin-fg">{formatWhen(contribution.updated_at)}</span>} />
+          <AdminDetailItem label="First reviewed" value={<span className="text-xs text-admin-fg">{formatWhen(contribution.first_reviewed_at)}</span>} />
+          <AdminDetailItem label="Status changed" value={<span className="text-xs text-admin-fg">{formatWhen(contribution.status_changed_at)}</span>} />
         </div>
         {contribution.decision_reason && (
           <AdminDetailItem
@@ -419,7 +416,7 @@ function NoteComposer({ contributionId }: { contributionId: string }) {
           aria-label="Note"
         />
         <div className="flex items-center justify-between gap-3">
-          <span className="font-mono text-[11px] text-admin-fg-subtle">
+          <span className="tabular-nums text-xs text-admin-fg-subtle">
             {length} / {CONTRIBUTION_LIMITS.noteMax}
           </span>
           <Button type="submit" variant="admin" size="sm" disabled={!canSubmit} loading={saving}>

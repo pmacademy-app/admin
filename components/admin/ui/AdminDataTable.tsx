@@ -97,7 +97,7 @@ export function AdminDataTable<T>({
           <button
             type="button"
             onClick={() => handleSort(col)}
-            className="inline-flex items-center gap-1.5 uppercase tracking-wider text-[10px] font-bold text-admin-fg-subtle transition-colors hover:text-admin-fg cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-admin-fg-subtle transition-colors hover:text-admin-fg cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50"
           >
             {col.header}
             {active ? (
@@ -204,7 +204,7 @@ export function AdminDataTable<T>({
                         return (
                           <div key={idx} className="min-w-0">
                             {typeof col.header === 'string' && col.header && (
-                              <dt className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">
+                              <dt className="text-xs font-medium text-admin-fg-subtle">
                                 {col.header}
                               </dt>
                             )}
@@ -237,7 +237,7 @@ export function AdminDataTable<T>({
       <div className="hidden md:block bg-admin-surface border border-admin-border rounded-xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto scrollbar-thin">
           <table className="w-full text-left text-xs text-admin-fg-muted min-w-[640px]">
-            <thead className="bg-admin-surface-raised text-admin-fg-subtle uppercase tracking-wider text-[10px] font-bold border-b border-admin-border sticky top-0 z-10">
+            <thead className="bg-admin-surface-raised text-admin-fg-subtle text-xs font-medium border-b border-admin-border sticky top-0 z-10">
               <tr>
                 {columns.map((col, idx) => renderHeader(col, idx))}
                 {rowActions && <th className="px-5 py-3.5 text-right">Actions</th>}

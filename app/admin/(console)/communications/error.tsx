@@ -35,7 +35,7 @@ export default function AdminCommunicationsError({
           Something went wrong while loading this workspace. Please try again.
         </p>
         {error.digest && (
-          <p className="mx-auto max-w-md rounded-lg bg-admin-surface px-3 py-2 font-mono text-[11px] text-admin-fg-muted break-all">
+          <p className="mx-auto max-w-md rounded-lg bg-admin-surface px-3 py-2 tabular-nums text-xs text-admin-fg-muted break-all">
             Error ID: {error.digest}
           </p>
         )}

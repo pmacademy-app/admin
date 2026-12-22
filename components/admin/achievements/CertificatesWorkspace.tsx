@@ -18,6 +18,7 @@ import type {
 } from '@/lib/admin/achievements-aggregation'
 import type { AdminCertificateDetail } from '@/lib/admin/achievements-service'
 import { learnerUrl } from '@/lib/learner-url'
+import { formatDate, formatNumber } from '@/lib/admin/format'
 
 interface CertificatesWorkspaceProps {
   initialCertificates: AdminCertificateRow[]
@@ -95,22 +96,22 @@ export function CertificatesWorkspace({
       sortable: true,
       sortKey: 'type',
       cell: (cert) => (
-        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border capitalize">
+        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border capitalize">
           {cert.type.replace('_', ' ')}
         </span>
       ),
     },
     {
       header: 'Career Title',
-      cell: (cert) => <span className="text-admin-fg-muted">{cert.careerTitle || '—'}</span>,
+      cell: (cert) => <span className="text-admin-fg-muted">{cert.careerTitle || '-'}</span>,
     },
     {
       header: 'Issued Date',
       sortable: true,
       sortKey: 'issuedAt',
       cell: (cert) => (
-        <span className="text-admin-fg-muted font-mono text-[11px]">
-          {new Date(cert.issuedAt).toLocaleDateString()}
+        <span className="text-admin-fg-muted tabular-nums text-xs">
+          {formatDate(cert.issuedAt)}
         </span>
       ),
     },
@@ -128,7 +129,7 @@ export function CertificatesWorkspace({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1 text-xs text-admin-info hover:text-admin-info/80 font-mono"
+          className="inline-flex items-center gap-1 text-xs text-admin-info hover:text-admin-info/80 tabular-nums"
         >
           Verify <ExternalLink className="w-3 h-3" />
         </a>
@@ -145,28 +146,28 @@ export function CertificatesWorkspace({
         <>
           <AdminKpiCard
             title="Total Issued"
-            value={kpis.totalIssued.toLocaleString()}
+            value={formatNumber(kpis.totalIssued)}
             subtitle="All-time issued credentials"
             icon={FileBadge}
             iconColor="text-admin-accent"
           />
           <AdminKpiCard
             title="Issued This Month"
-            value={kpis.issuedThisMonth.toLocaleString()}
+            value={formatNumber(kpis.issuedThisMonth)}
             subtitle="Credentials issued in the current month"
             icon={CalendarDays}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="Recently Issued"
-            value={kpis.recentlyIssued.toLocaleString()}
+            value={formatNumber(kpis.recentlyIssued)}
             subtitle="Credentials issued in the last 30 days"
             icon={Clock3}
             iconColor="text-admin-warning"
           />
           <AdminKpiCard
             title="Credential Types"
-            value={kpis.distinctTypes.toLocaleString()}
+            value={formatNumber(kpis.distinctTypes)}
             subtitle="Distinct certificate types in use"
             icon={Layers}
             iconColor="text-admin-info"

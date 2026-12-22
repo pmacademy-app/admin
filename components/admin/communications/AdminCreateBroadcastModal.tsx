@@ -22,6 +22,7 @@ import { AdminUserMultiSelectPicker, type SelectedUser } from '@/components/admi
 import { apiPost } from '@/lib/api/client'
 import type { AdminUserFilters } from '@/lib/admin/types'
 import type { AdminTemplateListItem } from '@/lib/admin/communications-service'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AdminCreateBroadcastModalProps {
   templates: AdminTemplateListItem[]
@@ -393,7 +394,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                     type="button"
                     onClick={loadEmailPreview}
                     disabled={loadingPreview}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-admin-accent hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-admin-accent hover:underline cursor-pointer"
                   >
                     {loadingPreview ? <Loader2 className="w-3 h-3 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
                     Preview Email Design
@@ -406,7 +407,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   onChange={(e) => setSubjectOverride(e.target.value)}
                   className="w-full h-9 rounded-lg border border-admin-border bg-admin-surface px-3 text-xs text-admin-fg outline-none focus:border-admin-accent"
                 />
-                <p className="text-[11px] text-admin-fg-muted">
+                <p className="text-xs text-admin-fg-muted">
                   Default: {templateOptions.find((t) => t.key === templateKey)?.defaultSubject}
                 </p>
               </div>
@@ -416,7 +417,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                 <div className="p-4 rounded-xl border border-admin-border bg-admin-bg/80 space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-admin-accent">Email Preview</span>
+                      <span className="text-xs font-semibold text-admin-accent">Email Preview</span>
                       <p className="text-xs font-bold text-admin-fg">{previewSubject}</p>
                     </div>
                     <button
@@ -445,7 +446,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
             <div className="space-y-6">
               {/* Audience Mode Toggle */}
               <div className="space-y-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-admin-accent">Audience</h3>
+                <h3 className="text-xs font-semibold text-admin-accent">Audience</h3>
                 <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-admin-bg/60 border border-admin-border">
                   <button
                     type="button"
@@ -475,11 +476,11 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   <label className="text-xs font-bold text-admin-fg block">
                     Select Recipients <span className="text-admin-danger">*</span>
                   </label>
-                  <p className="text-[11px] text-admin-fg-muted">
+                  <p className="text-xs text-admin-fg-muted">
                     Search by name, email, or username. Each match shows enough detail to avoid selecting the wrong person.
                   </p>
                   <AdminUserMultiSelectPicker selectedUsers={selectedUsers} onChange={setSelectedUsers} />
-                  <p className="text-[11px] text-admin-fg-muted font-mono">
+                  <p className="text-xs text-admin-fg-muted tabular-nums">
                     {selectedUsers.length} recipient{selectedUsers.length === 1 ? '' : 's'} selected
                   </p>
                 </div>
@@ -487,12 +488,12 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                 <>
               {/* Account & Activity Section */}
               <div className="space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-admin-accent flex items-center gap-1.5">
+                <h3 className="text-xs font-semibold text-admin-accent flex items-center gap-1.5">
                   <Filter className="w-3.5 h-3.5" /> Account & Eligibility
                 </h3>
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Verification</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Verification</span>
                     <select
                       value={filters.verification || ''}
                       onChange={(e) => setFilters({ ...filters, verification: (e.target.value || undefined) as AdminUserFilters['verification'] })}
@@ -505,7 +506,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Role</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Role</span>
                     <select
                       value={filters.role || ''}
                       onChange={(e) => setFilters({ ...filters, role: (e.target.value || undefined) as AdminUserFilters['role'] })}
@@ -518,7 +519,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Curriculum Progress</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Curriculum Progress</span>
                     <select
                       value={filters.progress || ''}
                       onChange={(e) => setFilters({ ...filters, progress: (e.target.value || undefined) as AdminUserFilters['progress'] })}
@@ -547,10 +548,10 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
 
               {/* Activity & Inactivity Timing */}
               <div className="space-y-3 pt-2 border-t border-admin-border">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-admin-accent">Activity & Inactivity Timing</h3>
+                <h3 className="text-xs font-semibold text-admin-accent">Activity & Inactivity Timing</h3>
                 <div className="grid grid-cols-2 md:grid-cols-2 gap-3">
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Active in the last</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Active in the last</span>
                     <select
                       value={filters.activeLastDays || ''}
                       onChange={(e) => setFilters({ ...filters, activeLastDays: e.target.value ? Number(e.target.value) : undefined, inactiveLastDays: undefined })}
@@ -566,7 +567,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Inactive for at least</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Inactive for at least</span>
                     <select
                       value={filters.inactiveLastDays || ''}
                       onChange={(e) => setFilters({ ...filters, inactiveLastDays: e.target.value ? Number(e.target.value) : undefined, activeLastDays: undefined })}
@@ -584,7 +585,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Joined Date Range</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Joined Date Range</span>
                     <div className="flex items-center gap-1.5">
                       <AdminDatePicker
                         value={filters.joinedFrom || ''}
@@ -601,7 +602,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Last Active Date Range</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Last Active Date Range</span>
                     <div className="flex items-center gap-1.5">
                       <AdminDatePicker
                         value={filters.activeFrom || ''}
@@ -621,11 +622,11 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
 
               {/* Onboarding Persona Targeting */}
               <div className="space-y-3 pt-2 border-t border-admin-border">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-admin-accent">Onboarding & Persona</h3>
+                <h3 className="text-xs font-semibold text-admin-accent">Onboarding & Persona</h3>
 
                 <div className="grid grid-cols-2 gap-3">
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Onboarding Status</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Onboarding Status</span>
                     <select
                       value={filters.onboardingStatus || ''}
                       onChange={(e) => setFilters({ ...filters, onboardingStatus: (e.target.value || undefined) as AdminUserFilters['onboardingStatus'] })}
@@ -638,7 +639,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Learning Preference</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Learning Preference</span>
                     <select
                       value={filters.learningPreference || ''}
                       onChange={(e) => setFilters({ ...filters, learningPreference: e.target.value || undefined })}
@@ -653,7 +654,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                 </div>
 
                 <div className="space-y-2 pt-1">
-                  <span className="text-[11px] font-semibold text-admin-fg-muted block">Experience Level</span>
+                  <span className="text-xs font-semibold text-admin-fg-muted block">Experience Level</span>
                   <div className="flex flex-wrap gap-2">
                     {EXPERIENCE_OPTIONS.map((exp) => {
                       const selected = (filters.experienceLevels || []).includes(exp.id)
@@ -676,7 +677,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                 </div>
 
                 <div className="space-y-2 pt-1">
-                  <span className="text-[11px] font-semibold text-admin-fg-muted block">Primary Goal</span>
+                  <span className="text-xs font-semibold text-admin-fg-muted block">Primary Goal</span>
                   <div className="flex flex-wrap gap-2">
                     {GOAL_OPTIONS.map((g) => {
                       const selected = (filters.goals || []).includes(g.id)
@@ -699,7 +700,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                 </div>
 
                 <div className="space-y-2 pt-1">
-                  <span className="text-[11px] font-semibold text-admin-fg-muted block">Topics of Interest</span>
+                  <span className="text-xs font-semibold text-admin-fg-muted block">Topics of Interest</span>
                   <div className="flex flex-wrap gap-1.5">
                     {TOPIC_OPTIONS.map((t) => {
                       const selected = (filters.topics || []).includes(t.id)
@@ -724,10 +725,10 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
 
               {/* Email History & Exclusion */}
               <div className="space-y-3 pt-2 border-t border-admin-border">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-admin-accent">Email History & Exclusion</h3>
+                <h3 className="text-xs font-semibold text-admin-accent">Email History & Exclusion</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Exclude if user already received template</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Exclude if user already received template</span>
                     <select
                       value={filters.excludeIfReceivedTemplate || ''}
                       onChange={(e) => setFilters({ ...filters, excludeIfReceivedTemplate: e.target.value || undefined })}
@@ -741,7 +742,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-[11px] font-semibold text-admin-fg-muted">Only if user previously received template</span>
+                    <span className="text-xs font-semibold text-admin-fg-muted">Only if user previously received template</span>
                     <select
                       value={filters.onlyIfReceivedTemplate || ''}
                       onChange={(e) => setFilters({ ...filters, onlyIfReceivedTemplate: e.target.value || undefined })}
@@ -771,7 +772,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                       type="button"
                       onClick={() => void calculateRecipients(effectiveFilters)}
                       disabled={calculating}
-                      className="text-[11px] font-semibold text-admin-accent hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-admin-accent hover:underline cursor-pointer"
                     >
                       (Recalculate)
                     </button>
@@ -785,8 +786,8 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                       Calculating…
                     </div>
                   ) : (
-                    <div className="text-2xl font-black text-admin-fg font-mono">
-                      {recipientCount !== null ? recipientCount.toLocaleString() : '—'}{' '}
+                    <div className="text-2xl font-bold text-admin-fg tabular-nums">
+                      {recipientCount !== null ? formatNumber(recipientCount) : '-'}{' '}
                       <span className="text-xs font-normal text-admin-fg-muted">users</span>
                     </div>
                   )}
@@ -807,7 +808,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                 <div className="p-3 rounded-lg bg-admin-info-soft border border-admin-info/30 text-xs text-admin-info flex items-center gap-2">
                   <Sparkles className="w-4 h-4 shrink-0" />
                   <span>
-                    Large audience ({recipientCount.toLocaleString()} users). This broadcast will be delivered automatically in batches of {batchSize}.
+                    Large audience ({formatNumber(recipientCount)} users). This broadcast will be delivered automatically in batches of {batchSize}.
                   </span>
                 </div>
               )}
@@ -815,7 +816,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
               {/* Sample Preview Table */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-admin-fg uppercase tracking-wider">Sample Recipients (First 20)</h4>
+                  <h4 className="text-xs font-semibold text-admin-fg">Sample Recipients (First 20)</h4>
                   <button
                     type="button"
                     onClick={fetchSample}
@@ -841,14 +842,14 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                       <tbody className="divide-y divide-admin-border">
                         {sampleUsers.map((u) => (
                           <tr key={u.id}>
-                            <td className="px-3 py-2 font-medium text-admin-fg">{u.name || '—'}</td>
-                            <td className="px-3 py-2 text-admin-fg-muted font-mono">{u.email}</td>
-                            <td className="px-3 py-2 text-admin-fg-muted capitalize">{u.career_role || '—'}</td>
+                            <td className="px-3 py-2 font-medium text-admin-fg">{u.name || '-'}</td>
+                            <td className="px-3 py-2 text-admin-fg-muted tabular-nums">{u.email}</td>
+                            <td className="px-3 py-2 text-admin-fg-muted capitalize">{u.career_role || '-'}</td>
                             <td className="px-3 py-2">
                               {u.onboarding_completed ? (
-                                <span className="text-[10px] text-admin-success font-bold">Complete</span>
+                                <span className="text-xs text-admin-success font-bold">Complete</span>
                               ) : (
-                                <span className="text-[10px] text-admin-fg-subtle">Incomplete</span>
+                                <span className="text-xs text-admin-fg-subtle">Incomplete</span>
                               )}
                             </td>
                           </tr>
@@ -870,7 +871,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
             <div className="space-y-6">
               {/* Summary Card */}
               <div className="p-4 rounded-xl border border-admin-border bg-admin-surface space-y-3">
-                <h3 className="text-xs font-bold text-admin-fg uppercase tracking-wider">Broadcast Summary</h3>
+                <h3 className="text-xs font-semibold text-admin-fg">Broadcast Summary</h3>
                 <div className="grid grid-cols-2 gap-4 text-xs">
                   <div>
                     <span className="text-admin-fg-muted block">Name:</span>
@@ -881,7 +882,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                     <span className="font-semibold text-admin-fg">
                       {templateOptions.find((t) => t.key === templateKey)?.label || templateKey}
                     </span>
-                    <span className="block font-mono text-[10px] text-admin-fg-muted">{templateKey}</span>
+                    <span className="block font-mono text-xs text-admin-fg-muted">{templateKey}</span>
                   </div>
                   <div>
                     <span className="text-admin-fg-muted block">Subject:</span>
@@ -897,8 +898,8 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   </div>
                   <div>
                     <span className="text-admin-fg-muted block">Recipient Count:</span>
-                    <span className="font-bold text-admin-accent font-mono">
-                      {recipientCount !== null ? recipientCount.toLocaleString() : '—'} users
+                    <span className="font-bold text-admin-accent tabular-nums">
+                      {recipientCount !== null ? formatNumber(recipientCount) : '-'} users
                     </span>
                   </div>
                   <div>
@@ -923,7 +924,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   >
                     <Send className="w-4 h-4 text-admin-accent mb-1.5" />
                     <div className="text-xs font-bold text-admin-fg">Send Immediately</div>
-                    <div className="text-[10px] text-admin-fg-muted mt-0.5">Start first batch now</div>
+                    <div className="text-xs text-admin-fg-muted mt-0.5">Start first batch now</div>
                   </button>
 
                   <button
@@ -937,7 +938,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   >
                     <Calendar className="w-4 h-4 text-admin-info mb-1.5" />
                     <div className="text-xs font-bold text-admin-fg">Schedule Delivery</div>
-                    <div className="text-[10px] text-admin-fg-muted mt-0.5">Automated future time</div>
+                    <div className="text-xs text-admin-fg-muted mt-0.5">Automated future time</div>
                   </button>
 
                   <button
@@ -951,14 +952,14 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   >
                     <CheckCircle2 className="w-4 h-4 text-admin-success mb-1.5" />
                     <div className="text-xs font-bold text-admin-fg">Save as Draft</div>
-                    <div className="text-[10px] text-admin-fg-muted mt-0.5">Send manually later</div>
+                    <div className="text-xs text-admin-fg-muted mt-0.5">Send manually later</div>
                   </button>
                 </div>
 
                 {sendTiming === 'schedule' && (
                   <div className="grid grid-cols-2 gap-3 p-4 rounded-xl bg-admin-bg/60 border border-admin-border">
                     <label className="space-y-1">
-                      <span className="text-[11px] font-semibold text-admin-fg-muted">Schedule Date</span>
+                      <span className="text-xs font-semibold text-admin-fg-muted">Schedule Date</span>
                       <AdminDatePicker
                         value={scheduledDate}
                         onValueChange={(v) => setScheduledDate(v)}
@@ -966,7 +967,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="text-[11px] font-semibold text-admin-fg-muted">Schedule Time (24h)</span>
+                      <span className="text-xs font-semibold text-admin-fg-muted">Schedule Time (24h)</span>
                       <input
                         type="time"
                         value={scheduledTime}
@@ -989,7 +990,7 @@ export function AdminCreateBroadcastModal({ templates, onClose, onCreated }: Adm
                   />
                   <div className="text-xs text-admin-fg">
                     <span className="font-bold">I confirm this broadcast audience and content</span>
-                    <p className="text-[11px] text-admin-fg-muted mt-0.5">
+                    <p className="text-xs text-admin-fg-muted mt-0.5">
                       Emails will be queued with duplicate protection and sent via Resend API.
                     </p>
                   </div>

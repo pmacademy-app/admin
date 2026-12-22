@@ -66,7 +66,7 @@ describe('UserProofPanel', () => {
     )
     expect(text).toContain('Fellow')
     expect(text).toContain('Approved')
-    expect(text).toContain('Requested Sep 1, 2026, reviewed Sep 3, 2026')
+    expect(text).toContain('Requested 1 Sep 2026, reviewed 3 Sep 2026')
   })
 
   it('labels a held-out nudge as not sent', () => {
@@ -83,7 +83,7 @@ describe('UserProofPanel', () => {
       summary({ lastNudge: { key: 'nudge.portfolio_ready', round: 'reminder', heldOut: false, at: '2026-10-01T00:00:00Z' } }),
     )
     expect(text).toContain('Portfolio ready (reminder)')
-    expect(text).toContain('Sent, Oct 1, 2026')
+    expect(text).toContain('Sent, 1 Oct 2026')
   })
 
   it('shows an inline note when the summary failed to load', () => {
@@ -108,7 +108,7 @@ describe('UserProofPanel', () => {
   })
 
   it('formats missing or invalid dates as a dash', () => {
-    expect(formatProofDate(null)).toBe('—')
-    expect(formatProofDate('nope')).toBe('—')
+    expect(formatProofDate(null)).toBe('-')
+    expect(formatProofDate('nope')).toBe('-')
   })
 })

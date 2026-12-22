@@ -11,8 +11,8 @@ import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { AdminDashboardRefreshButton } from '@/components/admin/ui/AdminDashboardRefreshButton'
 import { ProcessEmailQueueButton } from '@/components/admin/communications/ProcessEmailQueueButton'
-import { useIsMounted } from '@/lib/admin/use-is-mounted'
 import type { AdminSystemHealthOverview, AdminSystemServiceDetail, AdminAuthHealthTelemetry } from '@/lib/admin/types'
+import { formatDateTime, formatTime } from '@/lib/admin/format'
 
 /** Auth telemetry status as a badge. `unknown` means the query failed, never "all clear". */
 const AUTH_STATUS_BADGE: Record<AdminAuthHealthTelemetry['status'], { variant: string; label: string }> = {
@@ -35,26 +35,7 @@ interface AdminSystemHealthWorkspaceProps {
  */
 export function AdminSystemHealthWorkspace({ overview, serviceDetails, authHealth }: AdminSystemHealthWorkspaceProps) {
   const [selected, setSelected] = useState<string | null>(null)
-  const mounted = useIsMounted()
   const selectedDetail = selected ? serviceDetails[selected] : null
-
-  const formatTime = (iso: string) => {
-    if (!mounted || !iso) return ''
-    try {
-      return new Date(iso).toLocaleTimeString()
-    } catch {
-      return ''
-    }
-  }
-
-  const formatDateTime = (iso: string) => {
-    if (!mounted || !iso) return ''
-    try {
-      return new Date(iso).toLocaleString()
-    } catch {
-      return ''
-    }
-  }
 
   return (
     <div className="space-y-8">
@@ -74,7 +55,7 @@ export function AdminSystemHealthWorkspace({ overview, serviceDetails, authHealt
               <AdminSystemStatusBadge status={overview.overallStatus} />
             </div>
             <p className="text-xs text-admin-fg-muted mt-0.5">
-              {overview.environment} environment{mounted && overview.lastCheckedAt ? ` · Last checked ${formatDateTime(overview.lastCheckedAt)}` : ''}
+              {overview.environment} environment{overview.lastCheckedAt ? ` · Last checked ${formatDateTime(overview.lastCheckedAt)}` : ''}
               {overview.nextVersion ? ` · ${overview.nextVersion}` : ''}
             </p>
           </div>
@@ -108,16 +89,16 @@ export function AdminSystemHealthWorkspace({ overview, serviceDetails, authHealt
               className="group text-left p-5 rounded-xl bg-admin-surface border border-admin-border shadow-xl hover:border-admin-accent/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50"
             >
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-admin-fg-muted uppercase tracking-wider">{service.label}</p>
+                <p className="text-xs font-medium text-admin-fg-muted">{service.label}</p>
                 <AdminSystemStatusBadge status={service.status} />
               </div>
-              <p className="text-lg font-extrabold text-admin-fg mt-3">{service.summary}</p>
-              <p className="text-[11px] text-admin-fg-muted mt-1">{service.detail}</p>
+              <p className="text-lg font-bold text-admin-fg mt-3">{service.summary}</p>
+              <p className="text-xs text-admin-fg-muted mt-1">{service.detail}</p>
               <div className="flex items-center justify-between mt-4 pt-3 border-t border-admin-border">
-                <span className="text-[10px] font-mono text-admin-fg-subtle">
-                  {mounted && service.lastChecked ? `Checked ${formatTime(service.lastChecked)}` : 'Live telemetry'}
+                <span className="text-xs tabular-nums text-admin-fg-subtle">
+                  {service.lastChecked ? `Checked ${formatTime(service.lastChecked)}` : 'Live telemetry'}
                 </span>
-                <span className="text-[11px] font-semibold text-admin-accent inline-flex items-center gap-0.5 group-hover:gap-1 transition-[gap]">
+                <span className="text-xs font-semibold text-admin-accent inline-flex items-center gap-0.5 group-hover:gap-1 transition-[gap]">
                   View Details <ChevronRight className="w-3 h-3" />
                 </span>
               </div>
@@ -157,7 +138,7 @@ export function AdminSystemHealthWorkspace({ overview, serviceDetails, authHealt
                 <AlertCircle className="w-5 h-5 text-destructive shrink-0 mt-0.5" />
                 <div className="min-w-0">
                   <h4 className="text-xs font-bold text-destructive">Authentication Outage / Spike Detected</h4>
-                  <p className="text-[11px] text-destructive/80 mt-0.5">
+                  <p className="text-xs text-destructive/80 mt-0.5">
                     More than 5 critical authentication or provider failures were recorded within the last 15 minutes.
                   </p>
                 </div>
@@ -166,22 +147,22 @@ export function AdminSystemHealthWorkspace({ overview, serviceDetails, authHealt
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3.5 rounded-xl bg-admin-bg/60 border border-admin-border">
-                <p className="text-[11px] font-semibold text-admin-fg-muted">Failures (24h)</p>
-                <p className="text-xl font-extrabold text-admin-fg mt-1">{authHealth.failures24h}</p>
+                <p className="text-xs font-semibold text-admin-fg-muted">Failures (24h)</p>
+                <p className="text-xl font-bold text-admin-fg mt-1">{authHealth.failures24h}</p>
               </div>
               <div className="p-3.5 rounded-xl bg-admin-bg/60 border border-admin-border">
-                <p className="text-[11px] font-semibold text-admin-fg-muted">Failures (7d)</p>
-                <p className="text-xl font-extrabold text-admin-fg mt-1">{authHealth.failures7d}</p>
+                <p className="text-xs font-semibold text-admin-fg-muted">Failures (7d)</p>
+                <p className="text-xl font-bold text-admin-fg mt-1">{authHealth.failures7d}</p>
               </div>
               <div className="p-3.5 rounded-xl bg-admin-bg/60 border border-admin-border">
-                <p className="text-[11px] font-semibold text-admin-fg-muted">Provider Outages (24h)</p>
-                <p className={`text-xl font-extrabold mt-1 ${authHealth.providerFailures24h > 0 ? 'text-destructive' : 'text-admin-fg'}`}>
+                <p className="text-xs font-semibold text-admin-fg-muted">Provider Outages (24h)</p>
+                <p className={`text-xl font-bold mt-1 ${authHealth.providerFailures24h > 0 ? 'text-destructive' : 'text-admin-fg'}`}>
                   {authHealth.providerFailures24h}
                 </p>
               </div>
               <div className="p-3.5 rounded-xl bg-admin-bg/60 border border-admin-border">
-                <p className="text-[11px] font-semibold text-admin-fg-muted">Network Errors (24h)</p>
-                <p className={`text-xl font-extrabold mt-1 ${authHealth.networkFailures24h > 5 ? 'text-warning' : 'text-admin-fg'}`}>
+                <p className="text-xs font-semibold text-admin-fg-muted">Network Errors (24h)</p>
+                <p className={`text-xl font-bold mt-1 ${authHealth.networkFailures24h > 5 ? 'text-warning' : 'text-admin-fg'}`}>
                   {authHealth.networkFailures24h}
                 </p>
               </div>
@@ -193,7 +174,7 @@ export function AdminSystemHealthWorkspace({ overview, serviceDetails, authHealt
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   {authHealth.topCategories.slice(0, 6).map((cat) => (
                     <div key={cat.category} className="flex items-center justify-between p-2 rounded-lg bg-admin-surface border border-admin-border">
-                      <span className="font-mono text-[11px] text-admin-accent">{cat.category}</span>
+                      <span className="tabular-nums text-xs text-admin-accent">{cat.category}</span>
                       <span className="font-bold text-admin-fg">{cat.count}</span>
                     </div>
                   ))}
@@ -223,7 +204,7 @@ export function AdminSystemHealthWorkspace({ overview, serviceDetails, authHealt
             >
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-admin-fg">{integration.name}</p>
-                <p className="text-[11px] text-admin-fg-muted mt-0.5">{integration.description}</p>
+                <p className="text-xs text-admin-fg-muted mt-0.5">{integration.description}</p>
               </div>
               {integration.configured && integration.monitored ? (
                 integration.healthy ? (

@@ -15,6 +15,7 @@ import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import type { AdminOutcomesAnalytics } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AnalyticsOutcomesTabProps {
   data: AdminOutcomesAnalytics
@@ -32,28 +33,28 @@ export function AnalyticsOutcomesTab({ data }: AnalyticsOutcomesTabProps) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <AdminKpiCard
           title="Certificates Issued"
-          value={certificatesIssued.toLocaleString()}
+          value={formatNumber(certificatesIssued)}
           subtitle="In selected range"
           icon={Award}
           iconColor="text-admin-success"
         />
         <AdminKpiCard
           title="Capstones Submitted"
-          value={capstonesSubmitted.toLocaleString()}
+          value={formatNumber(capstonesSubmitted)}
           subtitle="In selected range"
           icon={FolderOpen}
           iconColor="text-admin-warning"
         />
         <AdminKpiCard
           title="Badges Earned"
-          value={badgesAwarded.toLocaleString()}
+          value={formatNumber(badgesAwarded)}
           subtitle="Total badges awarded all-time"
           icon={Medal}
           iconColor="text-admin-accent"
         />
         <AdminKpiCard
           title="Public Portfolios"
-          value={publicPortfolios.toLocaleString()}
+          value={formatNumber(publicPortfolios)}
           subtitle="Learners with public showcase active"
           icon={Globe}
           iconColor="text-admin-info"
@@ -117,18 +118,18 @@ export function AnalyticsOutcomesTab({ data }: AnalyticsOutcomesTabProps) {
               <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-4 space-y-1">
                 <div className="flex items-center gap-2 text-admin-success">
                   <CheckCircle2 className="w-4 h-4" />
-                  <p className="text-[10px] font-bold uppercase tracking-wider">Reviewed / Approved</p>
+                  <p className="text-xs font-semibold">Reviewed / Approved</p>
                 </div>
-                <p className="text-2xl font-extrabold text-admin-fg">{capstonesReviewed.toLocaleString()}</p>
+                <p className="text-2xl font-bold text-admin-fg">{formatNumber(capstonesReviewed)}</p>
                 <p className="text-xs text-admin-fg-muted">Evaluated and published capstones</p>
               </div>
 
               <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-4 space-y-1">
                 <div className="flex items-center gap-2 text-admin-warning">
                   <Clock className="w-4 h-4" />
-                  <p className="text-[10px] font-bold uppercase tracking-wider">Pending Review</p>
+                  <p className="text-xs font-semibold">Pending Review</p>
                 </div>
-                <p className="text-2xl font-extrabold text-admin-fg">{pendingCapstones.toLocaleString()}</p>
+                <p className="text-2xl font-bold text-admin-fg">{formatNumber(pendingCapstones)}</p>
                 <p className="text-xs text-admin-fg-muted">Awaiting administrative evaluation</p>
               </div>
             </div>
@@ -136,7 +137,7 @@ export function AnalyticsOutcomesTab({ data }: AnalyticsOutcomesTabProps) {
             <div className="p-4 rounded-xl bg-admin-surface-raised border border-admin-border space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-admin-fg">Capstone Moderation Progress</span>
-                <span className="font-mono font-bold text-admin-fg">
+                <span className="tabular-nums font-bold text-admin-fg">
                   {capstonesSubmitted > 0 ? Math.round((capstonesReviewed / capstonesSubmitted) * 100) : 100}%
                 </span>
               </div>

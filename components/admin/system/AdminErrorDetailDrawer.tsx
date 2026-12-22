@@ -9,6 +9,7 @@ import { CheckCircle2, AlertCircle, Loader2, EyeOff, Eye } from 'lucide-react'
 import { apiPatch, apiPost } from '@/lib/api/client'
 import { useApiQuery } from '@/lib/api/hooks'
 import type { AdminErrorGroup, AdminErrorIncident } from '@/lib/admin/types'
+import { formatDateTime } from '@/lib/admin/format'
 
 interface AdminErrorDetailDrawerProps {
   group: AdminErrorGroup | null
@@ -119,8 +120,8 @@ export function AdminErrorDetailDrawer({
           )}
 
           <div className="p-4 rounded-xl bg-admin-bg/60 border border-admin-border">
-            <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider mb-1.5">Message</p>
-            <p className="text-xs font-mono text-admin-fg break-all">{group.message}</p>
+            <p className="text-xs font-medium text-admin-fg-subtle mb-1.5">Message</p>
+            <p className="text-xs tabular-nums text-admin-fg break-all">{group.message}</p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -129,33 +130,33 @@ export function AdminErrorDetailDrawer({
             <AdminDetailItem
               label="Area"
               value={
-                <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-[10px] font-mono uppercase">
+                <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-xs tabular-nums capitalize">
                   {group.category}
                 </span>
               }
             />
-            <AdminDetailItem label="Occurrences" value={<span className="font-mono text-sm font-semibold text-admin-fg">{group.occurrences}</span>} />
-            <AdminDetailItem label="First Seen" value={<span className="font-mono text-[11px] text-admin-fg-muted">{new Date(group.firstSeen).toLocaleString()}</span>} />
-            <AdminDetailItem label="Last Seen" value={<span className="font-mono text-[11px] text-admin-fg-muted">{new Date(group.lastSeen).toLocaleString()}</span>} />
+            <AdminDetailItem label="Occurrences"value={<span className="tabular-nums text-sm font-semibold text-admin-fg">{group.occurrences}</span>} />
+            <AdminDetailItem label="First Seen"value={<span className="tabular-nums text-xs text-admin-fg-muted">{formatDateTime(group.firstSeen)}</span>} />
+            <AdminDetailItem label="Last Seen"value={<span className="tabular-nums text-xs text-admin-fg-muted">{formatDateTime(group.lastSeen)}</span>} />
           </div>
 
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border">
-            <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider mb-1">Fingerprint</p>
-            <p className="font-mono text-[11px] text-admin-fg-muted break-all">{group.fingerprint}</p>
+            <p className="text-xs font-medium text-admin-fg-subtle mb-1">Fingerprint</p>
+            <p className="font-mono text-xs text-admin-fg-muted break-all">{group.fingerprint}</p>
           </div>
 
           <section aria-label="Latest occurrence details" className="space-y-2">
-            <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider">Latest occurrence</p>
+            <p className="text-xs font-medium text-admin-fg-subtle">Latest occurrence</p>
             {latestLoading ? (
               <div className="h-24 rounded-lg bg-admin-surface-raised border border-admin-border animate-pulse" aria-busy="true" />
             ) : latestError || (latest && !latest.success) ? (
-              <p className="text-[11px] text-danger">
+              <p className="text-xs text-danger">
                 The details of the latest occurrence could not be loaded.
               </p>
             ) : incident ? (
               <AdminIncidentDetails details={incident.details} userId={incident.userId} />
             ) : (
-              <p className="text-[11px] text-admin-fg-muted">No occurrence rows were found for this group.</p>
+              <p className="text-xs text-admin-fg-muted">No occurrence rows were found for this group.</p>
             )}
           </section>
 

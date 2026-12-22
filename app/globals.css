@@ -120,7 +120,10 @@
 /* ─── Admin Panel Brand Tokens ───────────────────────────────────────────────
    Clean, modern Prodily SaaS palette scoped to the Admin Panel shell (.admin-console).
    Aligns directly with the core Prodily identity: clean light canvas (#F8FAFC / #FFFFFF),
-   crisp neutral borders (#E2E8F0), slate typography (#0F172A), and Prodily green (#019E75).
+   crisp neutral borders (#E2E8F0), slate typography (#0F172A), and Prodily green.
+   Every text token below measures at least 4.5:1 on white and on its own soft background
+   (WCAG AA). The brand green #019E75 is 3.4:1, so it is `--admin-brand`, for the logo and
+   decoration only; buttons, links and text use the darker `--admin-accent`.
    Also set on :root: this host only serves the admin console, and popups that portal
    to <body> (search, AdminModal) would otherwise lose every --admin-* value and render
    with a transparent background.
@@ -138,22 +141,23 @@
   /* Text */
   --admin-fg:               #0F172A;
   --admin-fg-muted:         #475569;
-  --admin-fg-subtle:        #94A3B8;
+  --admin-fg-subtle:        #5B6A80;
 
   /* Accent (Prodily brand green) */
-  --admin-accent:           #019E75;
+  --admin-brand:            #019E75;
+  --admin-accent:           #017857;
   --admin-accent-fg:        #FFFFFF;
-  --admin-accent-soft:      rgba(1, 158, 117, 0.08);
+  --admin-accent-soft:      rgba(1, 120, 87, 0.08);
 
   /* Semantic */
-  --admin-success:          #16A34A;
-  --admin-success-soft:     rgba(22, 163, 74, 0.1);
-  --admin-warning:          #D97706;
-  --admin-warning-soft:     rgba(217, 119, 6, 0.1);
-  --admin-danger:           #DC2626;
-  --admin-danger-soft:      rgba(220, 38, 38, 0.1);
-  --admin-info:             #2563EB;
-  --admin-info-soft:        rgba(37, 99, 235, 0.1);
+  --admin-success:          #137237;
+  --admin-success-soft:     rgba(19, 114, 55, 0.1);
+  --admin-warning:          #A34A07;
+  --admin-warning-soft:     rgba(163, 74, 7, 0.1);
+  --admin-danger:           #B91C1C;
+  --admin-danger-soft:      rgba(185, 28, 28, 0.08);
+  --admin-info:             #1D4ED8;
+  --admin-info-soft:        rgba(29, 78, 216, 0.08);
   --admin-neutral:          #64748B;
 }
 
@@ -180,6 +184,7 @@
   --color-admin-fg:              var(--admin-fg);
   --color-admin-fg-muted:        var(--admin-fg-muted);
   --color-admin-fg-subtle:       var(--admin-fg-subtle);
+  --color-admin-brand:           var(--admin-brand);
   --color-admin-accent:          var(--admin-accent);
   --color-admin-accent-fg:       var(--admin-accent-fg);
   --color-admin-accent-soft:     var(--admin-accent-soft);
@@ -500,13 +505,13 @@ body {
 }
 
 
-/* Admin console: no motion at all when the user asks for reduced motion.
-   Covers skeleton pulses, spinners, the alert counter and every transition. */
+/* No motion at all when the user asks for reduced motion. This host only serves the admin
+   console, so the rule covers the whole page: dialogs, drawers and toasts render in a portal
+   outside .admin-console and kept animating when it was scoped to that class. */
 @media (prefers-reduced-motion: reduce) {
-  .admin-console,
-  .admin-console *,
-  .admin-console *::before,
-  .admin-console *::after {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
     transition: none !important;
   }

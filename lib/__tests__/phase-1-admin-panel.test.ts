@@ -41,7 +41,7 @@ function countBuilder(rows: Array<Record<string, unknown>>, filters: Record<stri
 /** Permissive chainable mock; every query resolves to the same result. */
 function makeChain(result: unknown) {
   const chain: Record<string, unknown> = {}
-  for (const m of ['select', 'eq', 'in', 'order', 'limit', 'gte', 'lte', 'not', 'or', 'single', 'maybeSingle']) {
+  for (const m of ['select', 'eq', 'in', 'like', 'order', 'range', 'limit', 'gte', 'lte', 'not', 'or', 'single', 'maybeSingle']) {
     chain[m] = () => chain
   }
   chain.then = (resolve: (v: unknown) => unknown) => resolve(result)

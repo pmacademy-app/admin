@@ -21,6 +21,7 @@ import { apiPost, apiDelete } from '@/lib/api/client'
 import type { AdminUserDetail } from '@/lib/admin/types'
 import type { AdminUserProofSummary } from '@/lib/admin/user-proof-service'
 import { learnerUrl } from '@/lib/learner-url'
+import { formatNumber } from '@/lib/admin/format'
 
 interface UserDetailDrawerProps {
   /** Active user id from the URL (`?userId=`). Null when the drawer is closed. */
@@ -207,7 +208,7 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
               <AdminKpiCard
                 title="Level"
                 value={user!.kpis.level}
-                subtitle={`${user!.kpis.xp.toLocaleString()} Total XP`}
+                subtitle={`${formatNumber(user!.kpis.xp)} Total XP`}
                 icon={Zap}
                 iconColor="text-admin-info"
               />
@@ -285,7 +286,7 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
 
             {/* Admin operational controls (Account tab footer) */}
             <div className="p-4 rounded-xl bg-admin-bg/60 border border-admin-border space-y-3">
-              <h3 className="text-xs font-bold text-admin-fg-muted uppercase tracking-wider flex items-center gap-1.5">
+              <h3 className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-admin-accent" />
                 Admin Controlled User Management
               </h3>
@@ -330,7 +331,7 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
                 ) : null}
               </div>
               {busy && (
-                <p className="flex items-center gap-1.5 text-[11px] text-admin-fg-muted">
+                <p className="flex items-center gap-1.5 text-xs text-admin-fg-muted">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   {busy === 'delete' ? 'Deleting account…' : 'Resetting progress…'}
                 </p>

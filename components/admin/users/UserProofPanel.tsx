@@ -2,6 +2,7 @@ import React from 'react'
 import { AlertTriangle, Sparkles } from 'lucide-react'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import type { AdminUserProofSummary } from '@/lib/admin/user-proof-service'
+import { formatDate } from '@/lib/admin/format'
 
 /**
  * Proof state for one learner in the admin user drawer (Admin R6 / C3).
@@ -30,13 +31,7 @@ const NUDGE_NAME: Record<NonNullable<AdminUserProofSummary['lastNudge']>['key'],
   'nudge.fellow_eligible': 'Fellow eligible',
 }
 
-/** Fixed locale and time zone so server and client render the same string. */
-export function formatProofDate(iso: string | null): string {
-  if (!iso) return '—'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
-}
+export const formatProofDate = (iso: string | null) => formatDate(iso)
 
 function portfolioLabel(portfolio: AdminUserProofSummary['portfolio']): { label: string; status: string } {
   if (portfolio.isPublic) return { label: 'Public', status: 'success' }
@@ -61,7 +56,7 @@ export function UserProofPanel({ proof }: { proof: AdminUserProofSummary | null 
     >
       <h3
         id="user-proof-heading"
-        className="text-xs font-bold text-admin-fg-muted uppercase tracking-wider flex items-center gap-1.5"
+        className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5"
       >
         <Sparkles className="w-3.5 h-3.5 text-admin-accent" aria-hidden="true" />
         Proof state

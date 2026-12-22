@@ -31,6 +31,12 @@ vi.mock('@/lib/admin/guard', () => ({
 
 vi.mock('@/lib/auth', () => ({ getAuthenticatedUserFromRequest: vi.fn(async () => null) }))
 
+const signalsOverride = vi.fn<() => Promise<never> | undefined>(() => undefined)
+vi.mock('@/lib/admin/ops-signals', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/admin/ops-signals')>()
+  return { ...actual, loadOpsSignals: () => signalsOverride() ?? actual.loadOpsSignals() }
+})
+
 const getSystemHealth = vi.fn(async () => ({
   status: 'healthy',
   databaseLatencyMs: 5,
@@ -314,7 +320,7 @@ describe('swallowed failures are recorded', () => {
   })
 
   it('getHealthOverview logs and returns failed: true', async () => {
-    getSystemHealth.mockRejectedValueOnce(new Error('db unreachable'))
+    signalsOverride.mockReturnValueOnce(Promise.reject(new Error('db unreachable')))
     const result = await SystemService.getHealthOverview()
     expect(result.failed).toBe(true)
     expect(result.overallStatus).toBe('unknown')

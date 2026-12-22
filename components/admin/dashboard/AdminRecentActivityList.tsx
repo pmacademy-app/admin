@@ -44,16 +44,16 @@ export function AdminRecentActivityList({ items }: AdminRecentActivityListProps)
                 <p className="text-xs text-admin-fg">
                   <span className="font-semibold">{item.userName}</span>{' '}
                   <span className="text-admin-fg-muted">{item.activity}</span>{' '}
-                  <span className="font-mono text-admin-accent">{item.entity}</span>
+                  <span className="tabular-nums text-admin-accent">{item.entity}</span>
                 </p>
-                <span className="text-[10px] font-mono text-admin-fg-muted shrink-0">
+                <span className="text-xs tabular-nums text-admin-fg-muted shrink-0">
                   {mounted ? timeAgo(item.timestamp) : ''}
                 </span>
               </div>
               {item.href && (
                 <Link
                   href={item.href}
-                  className="inline-block mt-0.5 text-[11px] font-semibold text-admin-accent hover:underline"
+                  className="inline-block mt-0.5 text-xs font-semibold text-admin-accent hover:underline"
                 >
                   View →
                 </Link>

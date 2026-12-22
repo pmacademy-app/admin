@@ -221,7 +221,7 @@ export function OnboardingSettingsSection({
           {/* Not wired: the onboarding route never reads this flag, so the toggle stays
               read-only until it does. The option editor below is live. */}
           <div className="flex items-center gap-2">
-            <span className="text-[11px] text-admin-fg-muted">Not used by the app yet</span>
+            <span className="text-xs text-admin-fg-muted">Not used by the app yet</span>
             <AdminToggle
               pressed={data.enabled}
               disabled
@@ -276,7 +276,7 @@ export function OnboardingSettingsSection({
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="text-xs truncate">{grp.label}</span>
-                    <span className="ml-auto text-[10px] font-mono opacity-70">{count}</span>
+                    <span className="ml-auto text-xs tabular-nums opacity-70">{count}</span>
                   </button>
                 )
               })}
@@ -297,7 +297,7 @@ export function OnboardingSettingsSection({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-admin-surface border border-admin-border text-admin-fg-muted shrink-0">
+                      <span className="px-1.5 py-0.5 rounded text-xs tabular-nums font-bold bg-admin-surface border border-admin-border text-admin-fg-muted shrink-0">
                         #{optIndex + 1}
                       </span>
                       <span className="text-xs font-mono font-semibold text-admin-accent truncate">
@@ -307,7 +307,7 @@ export function OnboardingSettingsSection({
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <div className="flex items-center gap-1 mr-1">
-                        <span className="text-[10px] text-admin-fg-muted">Active:</span>
+                        <span className="text-xs text-admin-fg-muted">Active:</span>
                         <AdminToggle
                           pressed={opt.enabled !== false}
                           onPressedChange={(enabled) =>
@@ -350,7 +350,7 @@ export function OnboardingSettingsSection({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                     <div>
-                      <label className="text-[11px] font-medium text-admin-fg block mb-0.5">Title / Option Label</label>
+                      <label className="text-xs font-medium text-admin-fg block mb-0.5">Title / Option Label</label>
                       <input
                         type="text"
                         value={opt.label}
@@ -363,7 +363,7 @@ export function OnboardingSettingsSection({
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] font-medium text-admin-fg block mb-0.5">Badge Text</label>
+                      <label className="text-xs font-medium text-admin-fg block mb-0.5">Badge Text</label>
                       <input
                         type="text"
                         value={opt.badge || ''}
@@ -378,7 +378,7 @@ export function OnboardingSettingsSection({
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-medium text-admin-fg block mb-0.5">Description Subtitle</label>
+                    <label className="text-xs font-medium text-admin-fg block mb-0.5">Description Subtitle</label>
                     <input
                       type="text"
                       value={opt.description || ''}
@@ -404,26 +404,26 @@ export function OnboardingSettingsSection({
                 <Sparkles className="w-3.5 h-3.5 text-admin-accent" />
                 Onboarding Screen Preview
               </span>
-              <span className="text-[10px] font-mono text-admin-fg-muted">Single screen</span>
+              <span className="text-xs tabular-nums text-admin-fg-muted">Single screen</span>
             </div>
 
             <div className="rounded-2xl border border-admin-border bg-admin-bg p-5 shadow-md space-y-5">
               <div className="text-center space-y-1">
                 <h4 className="text-base font-bold text-admin-fg font-serif">Let&apos;s set up your path</h4>
-                <p className="text-[11px] text-admin-fg-muted">
+                <p className="text-xs text-admin-fg-muted">
                   Two quick choices and you&apos;re learning. Profile &amp; portfolio come later in Settings.
                 </p>
               </div>
 
               {/* Goal preview */}
               <div className="space-y-1.5">
-                <span className="text-[11px] font-semibold text-admin-fg flex items-center justify-between">
+                <span className="text-xs font-semibold text-admin-fg flex items-center justify-between">
                   <span>Primary goal</span>
-                  <span className="text-[10px] text-admin-accent font-mono">Required</span>
+                  <span className="text-xs text-admin-accent tabular-nums">Required</span>
                 </span>
                 <div className="space-y-1.5">
                   {enabledGoals.length === 0 ? (
-                    <p className="text-[11px] text-admin-fg-muted italic">No active goal options.</p>
+                    <p className="text-xs text-admin-fg-muted italic">No active goal options.</p>
                   ) : (
                     enabledGoals.map((option, i) => {
                       const Icon = getIconComponent(option.icon, Target)
@@ -445,13 +445,13 @@ export function OnboardingSettingsSection({
                             <div className="flex items-center justify-between gap-1">
                               <p className="text-xs font-bold text-admin-fg truncate">{option.label}</p>
                               {option.badge && (
-                                <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted border border-admin-border">
+                                <span className="text-xs capitalize font-bold px-1.5 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted border border-admin-border">
                                   {option.badge}
                                 </span>
                               )}
                             </div>
                             {option.description && (
-                              <p className="text-[10px] text-admin-fg-muted mt-0.5 leading-snug line-clamp-2">
+                              <p className="text-xs text-admin-fg-muted mt-0.5 leading-snug line-clamp-2">
                                 {option.description}
                               </p>
                             )}
@@ -466,13 +466,13 @@ export function OnboardingSettingsSection({
 
               {/* Experience preview */}
               <div className="space-y-1.5 pt-1 border-t border-admin-border/60">
-                <span className="text-[11px] font-semibold text-admin-fg flex items-center justify-between">
+                <span className="text-xs font-semibold text-admin-fg flex items-center justify-between">
                   <span>Experience level</span>
-                  <span className="text-[10px] text-admin-accent font-mono">Required</span>
+                  <span className="text-xs text-admin-accent tabular-nums">Required</span>
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
                   {enabledExperience.length === 0 ? (
-                    <p className="text-[11px] text-admin-fg-muted italic col-span-2">No active experience options.</p>
+                    <p className="text-xs text-admin-fg-muted italic col-span-2">No active experience options.</p>
                   ) : (
                     enabledExperience.map((option, i) => {
                       const isFirst = i === 0
@@ -486,7 +486,7 @@ export function OnboardingSettingsSection({
                               : 'border-admin-border bg-admin-surface text-admin-fg-muted'
                           )}
                         >
-                          <span className="text-[11px] truncate">{option.label}</span>
+                          <span className="text-xs truncate">{option.label}</span>
                           {isFirst && <CheckCircle2 className="w-3 h-3 text-admin-accent shrink-0" />}
                         </div>
                       )
@@ -502,7 +502,7 @@ export function OnboardingSettingsSection({
                     <CurriculumModuleIcon slugOrIcon={previewRecommendation.slug} className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-muted flex items-center gap-1">
+                    <p className="text-xs font-medium text-admin-fg-muted flex items-center gap-1">
                       <GraduationCap className="w-3 h-3 text-admin-accent" /> Recommended start
                     </p>
                     <p className="text-xs font-bold text-admin-fg mt-0.5 truncate">{previewRecommendation.name}</p>
@@ -521,7 +521,7 @@ export function OnboardingSettingsSection({
               </div>
             </div>
 
-            <p className="text-[10px] text-admin-fg-muted text-center mt-2 px-2">
+            <p className="text-xs text-admin-fg-muted text-center mt-2 px-2">
               Preview highlights the first active option in each group. Username, avatar, bio and social
               links are intentionally deferred to Settings → Portfolio.
             </p>

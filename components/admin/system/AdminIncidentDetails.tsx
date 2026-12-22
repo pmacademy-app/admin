@@ -38,7 +38,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export function AdminRegressionBadge() {
   return (
     <span
-      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-admin-danger-soft text-admin-danger text-[10px] font-bold uppercase tracking-wider"
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-admin-danger-soft text-admin-danger text-xs font-bold capitalize"
       title="This error came back after it was resolved"
     >
       <RotateCcw className="w-3 h-3" aria-hidden="true" />
@@ -50,7 +50,7 @@ export function AdminRegressionBadge() {
 export function AdminIgnoredBadge() {
   return (
     <span
-      className="inline-flex items-center px-2 py-0.5 rounded border border-admin-border bg-admin-surface-raised text-admin-fg-muted text-[10px] font-bold uppercase tracking-wider"
+      className="inline-flex items-center px-2 py-0.5 rounded border border-admin-border bg-admin-surface-raised text-admin-fg-muted text-xs font-bold capitalize"
       title="On the monitoring ignore list: recorded, never alerts"
     >
       Ignored
@@ -86,14 +86,14 @@ export function AdminIncidentDetails({
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {fields.map((field) => (
             <div key={field.key} className="p-2.5 rounded-lg bg-admin-surface-raised border border-admin-border min-w-0">
-              <dt className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider">{field.label}</dt>
-              <dd className="mt-0.5 font-mono text-[11px] text-admin-fg break-all">{field.value}</dd>
+              <dt className="text-xs font-medium text-admin-fg-subtle">{field.label}</dt>
+              <dd className="mt-0.5 tabular-nums text-xs text-admin-fg break-all">{field.value}</dd>
             </div>
           ))}
           {userId && (
             <div className="p-2.5 rounded-lg bg-admin-surface-raised border border-admin-border min-w-0">
-              <dt className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider">User</dt>
-              <dd className="mt-0.5 font-mono text-[11px] break-all">
+              <dt className="text-xs font-medium text-admin-fg-subtle">User</dt>
+              <dd className="mt-0.5 font-mono text-xs break-all">
                 {UUID.test(userId) ? (
                   <Link href={`/admin/users/${userId}`} className="text-admin-accent hover:underline">
                     {userId}
@@ -109,9 +109,9 @@ export function AdminIncidentDetails({
 
       {stack && (
         <div>
-          <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider mb-1">Stack</p>
+          <p className="text-xs font-medium text-admin-fg-subtle mb-1">Stack</p>
           <pre
-            className="max-h-72 overflow-auto rounded-lg border border-admin-border bg-admin-bg p-3 font-mono text-[11px] leading-relaxed text-admin-fg whitespace-pre"
+            className="max-h-72 overflow-auto rounded-lg border border-admin-border bg-admin-bg p-3 font-mono text-xs leading-relaxed text-admin-fg whitespace-pre"
             tabIndex={0}
             aria-label="Stack trace"
           >
@@ -122,9 +122,9 @@ export function AdminIncidentDetails({
 
       {hasRest && (
         <div>
-          <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider mb-1">Other details</p>
+          <p className="text-xs font-medium text-admin-fg-subtle mb-1">Other details</p>
           <pre
-            className="max-h-60 overflow-auto rounded-lg border border-admin-border bg-admin-bg p-3 font-mono text-[11px] leading-relaxed text-admin-fg-muted whitespace-pre-wrap break-all"
+            className="max-h-60 overflow-auto rounded-lg border border-admin-border bg-admin-bg p-3 font-mono text-xs leading-relaxed text-admin-fg-muted whitespace-pre-wrap break-all"
             tabIndex={0}
             aria-label="Other details"
           >
@@ -134,7 +134,7 @@ export function AdminIncidentDetails({
       )}
 
       {!stack && fields.length === 0 && !userId && !hasRest && (
-        <p className="text-[11px] text-admin-fg-muted">No further details were recorded for this error.</p>
+        <p className="text-xs text-admin-fg-muted">No further details were recorded for this error.</p>
       )}
     </div>
   )

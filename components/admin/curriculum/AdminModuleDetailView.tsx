@@ -10,6 +10,7 @@ import { AdminProgressBar } from '@/components/admin/ui/AdminProgressBar'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import type { AdminLessonOverview, AdminModuleDetail } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AdminModuleDetailViewProps {
   module: AdminModuleDetail
@@ -30,14 +31,14 @@ export function AdminModuleDetailView({ module, initialLoadFailed = false }: Adm
     {
       header: '#',
       accessorKey: 'order',
-      className: 'w-12 text-admin-fg-subtle font-mono',
+      className: 'w-12 text-admin-fg-subtle tabular-nums',
     },
     {
       header: 'Lesson',
       cell: (lesson) => (
         <div className="min-w-0">
           <p className="font-semibold text-admin-fg truncate">{lesson.title}</p>
-          <p className="text-[11px] text-admin-fg-muted font-mono truncate">{lesson.slug}</p>
+          <p className="text-xs text-admin-fg-muted font-mono truncate">{lesson.slug}</p>
         </div>
       ),
     },
@@ -48,7 +49,7 @@ export function AdminModuleDetailView({ module, initialLoadFailed = false }: Adm
           {lesson.types.map((type) => (
             <span
               key={type}
-              className="px-1.5 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-[10px] font-semibold text-admin-fg-muted capitalize"
+              className="px-1.5 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-xs font-semibold text-admin-fg-muted capitalize"
             >
               {type}
             </span>
@@ -68,7 +69,7 @@ export function AdminModuleDetailView({ module, initialLoadFailed = false }: Adm
       header: 'Content Quality',
       cell: (lesson) => {
         if (lesson.clarityScore === null || lesson.clarityScore === undefined) {
-          return <span className="text-xs text-admin-fg-muted font-mono">—</span>
+          return <span className="text-xs text-admin-fg-muted tabular-nums">-</span>
         }
         return (
           <div className="flex flex-col gap-0.5">
@@ -77,13 +78,13 @@ export function AdminModuleDetailView({ module, initialLoadFailed = false }: Adm
                 <span className="text-warning">★</span> {lesson.clarityScore.toFixed(1)}
               </span>
               {lesson.clarityPct !== null && (
-                <span className="text-[10px] text-admin-fg-muted font-mono">
+                <span className="text-xs text-admin-fg-muted tabular-nums">
                   ({lesson.clarityPct}% clear)
                 </span>
               )}
             </div>
             {lesson.needsReview && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-warning w-fit">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-xs font-semibold text-warning w-fit">
                 Needs Review
               </span>
             )}
@@ -141,7 +142,7 @@ export function AdminModuleDetailView({ module, initialLoadFailed = false }: Adm
         />
         <AdminKpiCard
           title="Learners Started"
-          value={module.learnersStarted.toLocaleString()}
+          value={formatNumber(module.learnersStarted)}
           subtitle="Completed at least one lesson"
           icon={Users}
           iconColor="text-admin-accent"
@@ -182,7 +183,7 @@ export function AdminModuleDetailView({ module, initialLoadFailed = false }: Adm
         >
           <span>Needs Review</span>
           {needsReviewCount > 0 && (
-            <span className="px-1.5 py-0.2 text-[10px] font-mono rounded-full bg-amber-500/20 text-warning">
+            <span className="px-1.5 py-0.2 text-xs tabular-nums rounded-full bg-amber-500/20 text-warning">
               {needsReviewCount}
             </span>
           )}
@@ -202,7 +203,7 @@ export function AdminModuleDetailView({ module, initialLoadFailed = false }: Adm
               e.stopPropagation()
               router.push(`/admin/curriculum/${module.slug}/${lesson.id}`)
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors cursor-pointer"
           >
             <Eye className="w-3 h-3" />
             Preview

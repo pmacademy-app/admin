@@ -7,6 +7,7 @@ import {
   type ExperimentReadout,
   type ExperimentRunState,
 } from '@/lib/admin/experiment-readout-service'
+import { formatDateTime, formatNumber } from '@/lib/admin/format'
 
 interface ExperimentReadoutViewProps {
   data: ExperimentReadout
@@ -63,7 +64,7 @@ function ExperimentPanel<M extends ArmMeta>({
   const lowSample = (arm: M) => arm.n > 0 && arm.n < MIN_ARM_SAMPLE
 
   return (
-    <AdminSection title={title} icon={icon} meta={`n = ${totalN.toLocaleString('en-US')}`}>
+    <AdminSection title={title} icon={icon} meta={`n = ${formatNumber(totalN)}`}>
       <p className="text-xs text-admin-fg-muted -mt-1">{description}</p>
 
       {totalN === 0 ? (
@@ -78,7 +79,7 @@ function ExperimentPanel<M extends ArmMeta>({
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-[11px] uppercase tracking-wider text-admin-fg-muted">
+                <tr className="text-xs text-admin-fg-muted">
                   <th className="text-left font-semibold py-2 pr-4">Metric</th>
                   <th className="text-right font-semibold py-2 px-3">Control</th>
                   <th className="text-right font-semibold py-2 pl-3">Treatment</th>
@@ -87,12 +88,12 @@ function ExperimentPanel<M extends ArmMeta>({
               <tbody>
                 <tr className="border-t border-admin-border">
                   <td className="py-2 pr-4 font-semibold text-admin-fg">Sample size (n)</td>
-                  <td className="py-2 px-3 text-right font-mono text-admin-fg">
-                    {control.n.toLocaleString('en-US')}
+                  <td className="py-2 px-3 text-right tabular-nums text-admin-fg">
+                    {formatNumber(control.n)}
                     {lowSample(control) && <LowSampleTag />}
                   </td>
-                  <td className="py-2 pl-3 text-right font-mono text-admin-fg">
-                    {treatment.n.toLocaleString('en-US')}
+                  <td className="py-2 pl-3 text-right tabular-nums text-admin-fg">
+                    {formatNumber(treatment.n)}
                     {lowSample(treatment) && <LowSampleTag />}
                   </td>
                 </tr>
@@ -103,12 +104,12 @@ function ExperimentPanel<M extends ArmMeta>({
             </table>
           </div>
           {(lowSample(control) || lowSample(treatment)) && (
-            <p className="text-[11px] text-admin-warning">
+            <p className="text-xs text-admin-warning">
               One or more arms has fewer than {MIN_ARM_SAMPLE} learners, so rates shown are directional
               only and not a conclusion.
             </p>
           )}
-          {extraNote && <p className="text-[11px] text-admin-fg-muted">{extraNote}</p>}
+          {extraNote && <p className="text-xs text-admin-fg-muted">{extraNote}</p>}
         </>
       )}
     </AdminSection>
@@ -145,7 +146,7 @@ function NotRunningPanel({
 
 function LowSampleTag() {
   return (
-    <span className="ml-1.5 align-middle px-1.5 py-0.5 rounded bg-admin-warning-soft text-admin-warning text-[9px] font-bold uppercase border border-admin-warning/25">
+    <span className="ml-1.5 align-middle px-1.5 py-0.5 rounded bg-admin-warning-soft text-admin-warning text-xs font-bold capitalize border border-admin-warning/25">
       low n
     </span>
   )
@@ -164,7 +165,7 @@ function MetricRow<M extends ArmMeta>({
     const raw = metric.get(arm)
     if (arm.n === 0) return <span className="text-admin-fg-muted">No data</span>
     if (raw === null) return <span className="text-admin-fg-muted italic">n/a</span>
-    return <span className="font-mono">{metric.format(raw)}</span>
+    return <span className="tabular-nums">{metric.format(raw)}</span>
   }
   return (
     <tr className="border-t border-admin-border">
@@ -173,9 +174,9 @@ function MetricRow<M extends ArmMeta>({
           {metric.label}
         </span>
         {metric.primary && (
-          <span className="ml-1.5 text-[9px] font-bold uppercase text-admin-accent">primary</span>
+          <span className="ml-1.5 text-xs font-semibold text-admin-accent">primary</span>
         )}
-        {metric.hint && <span className="block text-[10px] text-admin-fg-muted">{metric.hint}</span>}
+        {metric.hint && <span className="block text-xs text-admin-fg-muted">{metric.hint}</span>}
       </td>
       <td className="py-2 px-3 text-right text-admin-fg">{render(control)}</td>
       <td className="py-2 pl-3 text-right text-admin-fg">{render(treatment)}</td>
@@ -278,9 +279,9 @@ export function ExperimentReadoutView({ data }: ExperimentReadoutViewProps) {
         extraNote={`Required lessons. Control: ${data.capstoneThreshold.control.requiredLessons}, treatment: ${data.capstoneThreshold.treatment.requiredLessons}.`}
       />
 
-      <p className="text-[11px] text-admin-fg-muted flex items-center gap-1.5">
+      <p className="text-xs text-admin-fg-muted flex items-center gap-1.5">
         <FlaskConical className="w-3 h-3 shrink-0" />
-        Generated {new Date(data.generatedAt).toLocaleString()} · population {data.populationSize.toLocaleString('en-US')} learners · cached ~5 min.
+        Generated {formatDateTime(data.generatedAt)} · population {formatNumber(data.populationSize)} learners · cached ~5 min.
       </p>
     </div>
   )

@@ -8,12 +8,12 @@ import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminErrorSeverityBadge, AdminErrorStatusBadge } from '@/components/admin/system/AdminErrorBadges'
 import { AdminErrorDetailDrawer } from '@/components/admin/system/AdminErrorDetailDrawer'
 import { AdminIgnoredBadge, AdminRegressionBadge } from '@/components/admin/system/AdminIncidentDetails'
-import { useIsMounted } from '@/lib/admin/use-is-mounted'
 import { useApiQuery } from '@/lib/api/hooks'
 import { ADMIN_LIST_SWR_CONFIG } from '@/components/admin/shell/admin-swr-config'
 import type { AdminErrorGroup, AdminErrorGroupResult } from '@/lib/admin/types'
 import type { AdminSystemErrorsResponse } from '@/lib/api/contracts/admin'
 import type { ErrorCategory } from '@/lib/monitoring/logger'
+import { formatDateTime } from '@/lib/admin/format'
 
 interface AdminSystemErrorsViewProps {
   initial: AdminErrorGroupResult
@@ -41,8 +41,6 @@ export function AdminSystemErrorsView({ initial }: AdminSystemErrorsViewProps) {
   const [showIgnored, setShowIgnored] = useState(false)
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<AdminErrorGroup | null>(null)
-  const mounted = useIsMounted()
-
   const query = new URLSearchParams({
     severity,
     category,
@@ -74,15 +72,6 @@ export function AdminSystemErrorsView({ initial }: AdminSystemErrorsViewProps) {
     void revalidateErrors()
   }, [revalidateErrors])
 
-  const formatDateTime = (iso: string) => {
-    if (!mounted || !iso) return ''
-    try {
-      return new Date(iso).toLocaleString()
-    } catch {
-      return iso
-    }
-  }
-
   const columns: Column<AdminErrorGroup>[] = [
     {
       header: 'Severity',
@@ -97,7 +86,7 @@ export function AdminSystemErrorsView({ initial }: AdminSystemErrorsViewProps) {
             {g.regression && <AdminRegressionBadge />}
             {g.ignored && <AdminIgnoredBadge />}
           </div>
-          <p className="text-[11px] text-admin-fg-muted truncate max-w-[320px]">{g.message}</p>
+          <p className="text-xs text-admin-fg-muted truncate max-w-[320px]">{g.message}</p>
         </div>
       ),
     },
@@ -105,27 +94,27 @@ export function AdminSystemErrorsView({ initial }: AdminSystemErrorsViewProps) {
       header: 'Area',
       cell: (g) => (
         <div className="flex flex-col items-start gap-1">
-          <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-[10px] font-mono uppercase">
+          <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-xs tabular-nums capitalize">
             {g.category}
           </span>
-          {g.app && <span className="text-[10px] font-mono text-admin-fg-subtle">{g.app}</span>}
+          {g.app && <span className="text-xs tabular-nums text-admin-fg-subtle">{g.app}</span>}
         </div>
       ),
     },
     {
       header: 'Occurrences',
-      cell: (g) => <span className="font-mono text-xs text-admin-fg">{g.occurrences}</span>,
+      cell: (g) => <span className="tabular-nums text-xs text-admin-fg">{g.occurrences}</span>,
     },
     {
       header: 'First Seen',
       cell: (g) => (
-        <span className="font-mono text-[11px] text-admin-fg-muted">{formatDateTime(g.firstSeen)}</span>
+        <span className="tabular-nums text-xs text-admin-fg-muted">{formatDateTime(g.firstSeen)}</span>
       ),
     },
     {
       header: 'Last Seen',
       cell: (g) => (
-        <span className="font-mono text-[11px] text-admin-fg-muted">{formatDateTime(g.lastSeen)}</span>
+        <span className="tabular-nums text-xs text-admin-fg-muted">{formatDateTime(g.lastSeen)}</span>
       ),
     },
     {
@@ -236,7 +225,7 @@ export function AdminSystemErrorsView({ initial }: AdminSystemErrorsViewProps) {
               placeholder="commit (12 chars)"
               maxLength={40}
               spellCheck={false}
-              className="w-36 px-2.5 py-1 text-xs font-mono rounded-lg border border-admin-border bg-admin-surface text-admin-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/30"
+              className="w-36 px-2.5 py-1 text-xs tabular-nums rounded-lg border border-admin-border bg-admin-surface text-admin-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/30"
             />
           </form>
           <label className="flex items-center gap-1.5 text-xs text-admin-fg-muted font-medium cursor-pointer">
@@ -266,7 +255,7 @@ export function AdminSystemErrorsView({ initial }: AdminSystemErrorsViewProps) {
       </div>
 
       {data.ignoreListUnavailable && (
-        <p className="text-[11px] text-warning">
+        <p className="text-xs text-warning">
           The ignore list could not be read, so ignored groups are shown too.
         </p>
       )}

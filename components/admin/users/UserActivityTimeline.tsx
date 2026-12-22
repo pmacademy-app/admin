@@ -11,6 +11,7 @@ import {
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import type { AdminUserActivityItem, AdminUserActivityType } from '@/lib/admin/types'
 import { cn } from '@/lib/utils'
+import { formatDate } from '@/lib/admin/format'
 
 const TYPE_META: Record<AdminUserActivityType, { icon: React.ElementType; color: string; dot: string }> = {
   lesson_completed: { icon: CheckCircle2, color: 'text-admin-success', dot: 'bg-admin-success' },
@@ -31,7 +32,7 @@ function formatTimestamp(iso: string): string {
   if (hours < 24) return `${hours}h ago`
   const days = Math.floor(hours / 24)
   if (days < 30) return `${days}d ago`
-  return date.toLocaleDateString()
+  return formatDate(date)
 }
 
 /**
@@ -68,9 +69,9 @@ export function UserActivityTimeline({ items }: { items: AdminUserActivityItem[]
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-admin-fg">{item.label}</p>
-                <p className="text-[11px] text-admin-fg-muted truncate">{item.detail}</p>
+                <p className="text-xs text-admin-fg-muted truncate">{item.detail}</p>
               </div>
-              <span className="text-[10px] font-mono text-admin-fg-subtle shrink-0">
+              <span className="text-xs tabular-nums text-admin-fg-subtle shrink-0">
                 {formatTimestamp(item.timestamp)}
               </span>
             </div>

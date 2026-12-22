@@ -102,6 +102,15 @@ export const ADMIN_NAV_BUILT = ADMIN_NAV.map((group) => ({
   items: group.items.filter((item) => item.built),
 })).filter((group) => group.items.length > 0)
 
+/** The built navigation without the hrefs in `hidden` (features this database is not set up for). */
+export function visibleNav(hidden: readonly string[] = []): AdminNavGroup[] {
+  if (hidden.length === 0) return ADMIN_NAV_BUILT
+  return ADMIN_NAV_BUILT.map((group) => ({
+    label: group.label,
+    items: group.items.filter((item) => !hidden.includes(item.href)),
+  })).filter((group) => group.items.length > 0)
+}
+
 /** All nav hrefs, longest first — used to resolve the most specific active match. */
 const ALL_NAV_HREFS = ADMIN_NAV.flatMap((group) => group.items.map((item) => item.href)).sort(
   (a, b) => b.length - a.length

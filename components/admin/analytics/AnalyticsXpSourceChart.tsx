@@ -5,6 +5,7 @@ import { Zap } from 'lucide-react'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import type { AdminXpSourceDistribution } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AnalyticsXpSourceChartProps {
   data: AdminXpSourceDistribution[]
@@ -49,7 +50,7 @@ export function AnalyticsXpSourceChart({ data }: AnalyticsXpSourceChartProps) {
                   key={item.source}
                   className={`h-full ${colorClass} transition-[width] duration-500 motion-reduce:transition-none`}
                   style={{ width: `${item.percentage}%` }}
-                  title={`${item.label}: ${item.xp.toLocaleString()} XP (${item.percentage}%)`}
+                  title={`${item.label}: ${formatNumber(item.xp)} XP (${item.percentage}%)`}
                 />
               )
             })}
@@ -65,9 +66,9 @@ export function AnalyticsXpSourceChart({ data }: AnalyticsXpSourceChartProps) {
                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${colorClass}`} />
                     <span className="font-semibold text-admin-fg truncate">{item.label}</span>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0 font-mono">
-                    <span className="font-bold text-admin-fg">{item.xp.toLocaleString()} XP</span>
-                    <span className="w-12 text-right text-admin-fg-muted text-[11px] font-semibold">
+                  <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                    <span className="font-bold text-admin-fg">{formatNumber(item.xp)} XP</span>
+                    <span className="w-12 text-right text-admin-fg-muted text-xs font-semibold">
                       {item.percentage}%
                     </span>
                   </div>

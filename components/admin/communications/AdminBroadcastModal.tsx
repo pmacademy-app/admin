@@ -139,7 +139,7 @@ export function AdminBroadcastModal({ open, onClose }: AdminBroadcastModalProps)
                   placeholder="UUID e.g. a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
                   value={targetUserId}
                   onChange={(e) => setTargetUserId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
+                  className="w-full px-3 py-2 text-xs tabular-nums rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
                 />
               </div>
             )}
@@ -153,7 +153,7 @@ export function AdminBroadcastModal({ open, onClose }: AdminBroadcastModalProps)
                   placeholder="Cohort ID or Slug"
                   value={cohortId}
                   onChange={(e) => setCohortId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
+                  className="w-full px-3 py-2 text-xs tabular-nums rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
                 />
               </div>
             )}
@@ -200,7 +200,7 @@ export function AdminBroadcastModal({ open, onClose }: AdminBroadcastModalProps)
                   placeholder="/academy or https://..."
                   value={actionUrl}
                   onChange={(e) => setActionUrl(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent font-mono"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent tabular-nums"
                 />
               </div>
               <div className="space-y-1.5">
@@ -224,7 +224,7 @@ export function AdminBroadcastModal({ open, onClose }: AdminBroadcastModalProps)
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-xs font-bold text-admin-accent-contrast bg-admin-accent hover:bg-admin-accent/90 rounded-lg inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
+                className="px-4 py-2 text-xs font-bold text-admin-accent-fg bg-admin-accent hover:bg-admin-accent/90 rounded-lg inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
               >
                 Review & Confirm Send
               </button>
@@ -233,18 +233,18 @@ export function AdminBroadcastModal({ open, onClose }: AdminBroadcastModalProps)
         ) : (
           <div className="space-y-4">
             <div className="p-4 rounded-xl bg-admin-surface-raised border border-admin-border space-y-3">
-              <h3 className="text-xs font-bold text-admin-fg uppercase tracking-wider flex items-center gap-2">
+              <h3 className="text-xs font-semibold text-admin-fg flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-admin-warning" />
                 Confirm Notification Broadcast
               </h3>
               <div className="space-y-2 text-xs text-admin-fg">
                 <div className="flex justify-between border-b border-admin-border pb-1">
                   <span className="text-admin-fg-muted">Audience:</span>
-                  <span className="font-bold uppercase font-mono">{audience}</span>
+                  <span className="font-bold capitalize tabular-nums">{audience}</span>
                 </div>
                 <div className="flex justify-between border-b border-admin-border pb-1">
                   <span className="text-admin-fg-muted">Channel:</span>
-                  <span className="font-bold font-mono">{channel}</span>
+                  <span className="font-bold tabular-nums">{channel}</span>
                 </div>
                 <div className="flex justify-between border-b border-admin-border pb-1">
                   <span className="text-admin-fg-muted">Subject:</span>
@@ -252,7 +252,7 @@ export function AdminBroadcastModal({ open, onClose }: AdminBroadcastModalProps)
                 </div>
                 <div className="flex justify-between border-b border-admin-border pb-1">
                   <span className="text-admin-fg-muted">Idempotency Key:</span>
-                  <span className="font-mono text-[10px] text-admin-accent">{idempotencyKey}</span>
+                  <span className="font-mono text-xs text-admin-accent">{idempotencyKey}</span>
                 </div>
               </div>
               <div className="p-3 rounded-lg bg-admin-bg/60 border border-admin-border text-xs text-admin-fg-muted">

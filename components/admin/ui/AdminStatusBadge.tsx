@@ -91,7 +91,7 @@ export function AdminStatusBadge({ status, label, dot = true, className, ...prop
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border tracking-tight transition-colors',
+        'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tracking-tight transition-colors',
         badgeStyle,
         className
       )}

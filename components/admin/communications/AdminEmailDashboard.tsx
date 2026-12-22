@@ -27,6 +27,7 @@ import type {
   AdminEmailHistoryResult,
   AdminEmailVolumePoint,
 } from '@/lib/admin/communications-service'
+import { formatDateTime, formatNumber } from '@/lib/admin/format'
 
 interface AdminEmailDashboardProps {
   history: AdminEmailHistoryResult
@@ -96,14 +97,14 @@ export function AdminEmailDashboard({
       cell: (item) => (
         <div className="min-w-0">
           {item.toName && <p className="text-xs font-bold text-admin-fg truncate">{item.toName}</p>}
-          <p className="font-mono text-[11px] text-admin-fg-muted truncate">{item.toEmail}</p>
+          <p className="tabular-nums text-xs text-admin-fg-muted truncate">{item.toEmail}</p>
         </div>
       ),
     },
     {
       header: 'Template',
       cell: (item) => (
-        <span className="font-mono text-[11px] text-admin-accent font-semibold">{item.templateKey}</span>
+        <span className="font-mono text-xs text-admin-accent font-semibold">{item.templateKey}</span>
       ),
     },
     {
@@ -115,7 +116,7 @@ export function AdminEmailDashboard({
       className: 'text-right',
       headerClassName: 'text-right',
       cell: (item) => (
-        <span className="font-mono text-[11px] text-admin-fg-muted">
+        <span className="tabular-nums text-xs text-admin-fg-muted">
           {item.attemptCount}/{item.maxAttempts}
         </span>
       ),
@@ -123,8 +124,8 @@ export function AdminEmailDashboard({
     {
       header: 'Created',
       cell: (item) => (
-        <span className="font-mono text-[11px] text-admin-fg-muted">
-          {new Date(item.createdAt).toLocaleString()}
+        <span className="tabular-nums text-xs text-admin-fg-muted">
+          {formatDateTime(item.createdAt)}
         </span>
       ),
     },
@@ -134,10 +135,10 @@ export function AdminEmailDashboard({
     <div className="space-y-6">
       {/* KPI row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <AdminKpiCard title="Delivered" value={queueCounts.delivered.toLocaleString()} subtitle="Successfully delivered" icon={Mail} iconColor="text-admin-success" />
-        <AdminKpiCard title="Pending" value={queueCounts.pending.toLocaleString()} subtitle="Awaiting worker pickup" icon={Clock} iconColor="text-admin-warning" />
-        <AdminKpiCard title="Failed" value={queueCounts.failed.toLocaleString()} subtitle="Delivery failures" icon={AlertTriangle} iconColor="text-admin-danger" />
-        <AdminKpiCard title="Dead Letter" value={queueCounts.deadLetter.toLocaleString()} subtitle="Exhausted retries" icon={Send} iconColor="text-admin-info" />
+        <AdminKpiCard title="Delivered" value={formatNumber(queueCounts.delivered)} subtitle="Successfully delivered" icon={Mail} iconColor="text-admin-success" />
+        <AdminKpiCard title="Pending" value={formatNumber(queueCounts.pending)} subtitle="Awaiting worker pickup" icon={Clock} iconColor="text-admin-warning" />
+        <AdminKpiCard title="Failed" value={formatNumber(queueCounts.failed)} subtitle="Delivery failures" icon={AlertTriangle} iconColor="text-admin-danger" />
+        <AdminKpiCard title="Dead Letter" value={formatNumber(queueCounts.deadLetter)} subtitle="Exhausted retries" icon={Send} iconColor="text-admin-info" />
       </div>
 
       {/* Volume chart */}
@@ -209,7 +210,7 @@ export function AdminEmailDashboard({
       <AdminSection
         title="Email History"
         icon={FileText}
-        meta={`${history.total.toLocaleString()} records`}
+        meta={`${formatNumber(history.total)} records`}
         bodyClassName="space-y-4"
       >
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -223,7 +224,7 @@ export function AdminEmailDashboard({
                 className={cn(
                   'px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer',
                   status === tab.key
-                    ? 'bg-admin-accent text-admin-accent-contrast'
+                    ? 'bg-admin-accent text-admin-accent-fg'
                     : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
                 )}
               >
@@ -280,13 +281,13 @@ export function AdminEmailDashboard({
                 <span className="text-xs text-admin-fg-muted">Status:</span>
                 <AdminEmailStatusBadge status={selected.status} />
               </div>
-              <span className="font-mono text-[10px] text-admin-fg-subtle">{selected.id}</span>
+              <span className="font-mono text-xs text-admin-fg-subtle">{selected.id}</span>
             </div>
 
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-admin-bg p-3 rounded-xl border border-admin-border">
               <div>
                 <dt className="text-admin-fg-muted">Recipient</dt>
-                <dd className="font-mono text-admin-fg font-semibold break-all">{selected.toEmail}</dd>
+                <dd className="tabular-nums text-admin-fg font-semibold break-all">{selected.toEmail}</dd>
               </div>
               <div>
                 <dt className="text-admin-fg-muted">Template</dt>
@@ -294,15 +295,15 @@ export function AdminEmailDashboard({
               </div>
               <div>
                 <dt className="text-admin-fg-muted">Created</dt>
-                <dd className="text-admin-fg">{new Date(selected.createdAt).toLocaleString()}</dd>
+                <dd className="text-admin-fg">{formatDateTime(selected.createdAt)}</dd>
               </div>
               <div>
                 <dt className="text-admin-fg-muted">Last updated</dt>
-                <dd className="text-admin-fg">{new Date(selected.updatedAt).toLocaleString()}</dd>
+                <dd className="text-admin-fg">{formatDateTime(selected.updatedAt)}</dd>
               </div>
               <div>
                 <dt className="text-admin-fg-muted">Attempts</dt>
-                <dd className="font-mono text-admin-fg">
+                <dd className="tabular-nums text-admin-fg">
                   {selected.attemptCount} / {selected.maxAttempts}
                 </dd>
               </div>
@@ -310,8 +311,8 @@ export function AdminEmailDashboard({
 
             {selected.errorMessage && (
               <div className="p-3 rounded-xl bg-admin-danger-soft border border-admin-danger/25">
-                <p className="text-[11px] font-bold text-admin-danger uppercase tracking-wider mb-1">Error</p>
-                <p className="text-xs text-admin-fg font-mono break-all">{selected.errorMessage}</p>
+                <p className="text-xs font-semibold text-admin-danger mb-1">Error</p>
+                <p className="text-xs text-admin-fg tabular-nums break-all">{selected.errorMessage}</p>
               </div>
             )}
 

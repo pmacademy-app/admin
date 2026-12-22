@@ -10,6 +10,7 @@ import { useAdminToast } from '@/components/admin/shell/admin-toast'
 import { apiPatch } from '@/lib/api/client'
 import type { TestimonialItem } from '@/lib/admin/feedback-service'
 import type { ModerationParamsPatch } from '@/components/admin/moderation/ModerationWorkspace'
+import { formatDate } from '@/lib/admin/format'
 
 interface FeedbackModerationViewProps {
   /** One server page, already filtered by `status` (getModerationQueuePage). */
@@ -110,14 +111,14 @@ export function FeedbackModerationView({
       cell: (item) => (
         <div>
           <p className="font-bold text-admin-fg text-xs">{item.authorName}</p>
-          <p className="text-[11px] text-admin-fg-muted font-mono">{item.authorRole}</p>
+          <p className="text-xs text-admin-fg-muted tabular-nums">{item.authorRole}</p>
         </div>
       ),
     },
     {
       header: 'Source Trigger',
       cell: (item) => (
-        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-accent font-mono text-[10px] border border-admin-border">
+        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-accent tabular-nums text-xs border border-admin-border">
           {item.sourceEvent}
         </span>
       ),
@@ -138,13 +139,13 @@ export function FeedbackModerationView({
               <div className="flex gap-2">
                 <button
                   onClick={() => handleAction(item.id, 'edit', editedText)}
-                  className="px-2 py-1 bg-admin-success hover:bg-admin-success/90 text-admin-fg text-[10px] font-bold rounded flex items-center gap-1"
+                  className="px-2 py-1 bg-admin-success hover:bg-admin-success/90 text-admin-fg text-xs font-bold rounded flex items-center gap-1"
                 >
                   <Check className="w-3 h-3" /> Save Content
                 </button>
                 <button
                   onClick={() => setEditingId(null)}
-                  className="px-2 py-1 bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted text-[10px] font-bold rounded flex items-center gap-1"
+                  className="px-2 py-1 bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted text-xs font-bold rounded flex items-center gap-1"
                 >
                   <X className="w-3 h-3" /> Cancel
                 </button>
@@ -173,7 +174,7 @@ export function FeedbackModerationView({
             label={item.status.toUpperCase()}
           />
           {item.isPublished && (
-            <span className="block px-1.5 py-0.5 rounded bg-admin-success-soft text-admin-success text-[9px] font-bold border border-admin-success/25 text-center">
+            <span className="block px-1.5 py-0.5 rounded bg-admin-success-soft text-admin-success text-xs font-bold border border-admin-success/25 text-center">
               Published on Site
             </span>
           )}
@@ -183,8 +184,8 @@ export function FeedbackModerationView({
     {
       header: 'Submitted',
       cell: (item) => (
-        <span className="text-admin-fg-muted font-mono text-[11px]">
-          {new Date(item.createdAt).toLocaleDateString()}
+        <span className="text-admin-fg-muted tabular-nums text-xs">
+          {formatDate(item.createdAt)}
         </span>
       ),
     },
@@ -219,7 +220,7 @@ export function FeedbackModerationView({
                 onClick={() => handleAction(item.id, 'approve')}
                 disabled={isLoading}
                 title="Approve Testimonial"
-                className="px-2 py-1 rounded bg-admin-success-soft hover:bg-admin-success/20 text-admin-success text-[10px] font-bold border border-admin-success/25 flex items-center gap-1 transition-colors"
+                className="px-2 py-1 rounded bg-admin-success-soft hover:bg-admin-success/20 text-admin-success text-xs font-bold border border-admin-success/25 flex items-center gap-1 transition-colors"
               >
                 <CheckCircle className="w-3 h-3" /> Approve
               </button>
@@ -231,7 +232,7 @@ export function FeedbackModerationView({
                 onClick={() => handleAction(item.id, 'publish')}
                 disabled={isLoading}
                 title="Publish to Marketing Site"
-                className="px-2 py-1 rounded bg-admin-info-soft hover:bg-admin-info/20 text-admin-info text-[10px] font-bold border border-admin-info/25 flex items-center gap-1 transition-colors"
+                className="px-2 py-1 rounded bg-admin-info-soft hover:bg-admin-info/20 text-admin-info text-xs font-bold border border-admin-info/25 flex items-center gap-1 transition-colors"
               >
                 <Eye className="w-3 h-3" /> Publish
               </button>
@@ -242,7 +243,7 @@ export function FeedbackModerationView({
                 onClick={() => handleAction(item.id, 'unpublish')}
                 disabled={isLoading}
                 title="Unpublish from Marketing Site"
-                className="px-2 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-[10px] font-bold border border-admin-border flex items-center gap-1 transition-colors"
+                className="px-2 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-xs font-bold border border-admin-border flex items-center gap-1 transition-colors"
               >
                 <EyeOff className="w-3 h-3" /> Unpublish
               </button>
@@ -253,7 +254,7 @@ export function FeedbackModerationView({
                 onClick={() => handleAction(item.id, 'reject')}
                 disabled={isLoading}
                 title="Reject Testimonial"
-                className="px-2 py-1 rounded bg-admin-danger-soft hover:bg-admin-danger/20 text-admin-danger text-[10px] font-bold border border-admin-danger/25 flex items-center gap-1 transition-colors"
+                className="px-2 py-1 rounded bg-admin-danger-soft hover:bg-admin-danger/20 text-admin-danger text-xs font-bold border border-admin-danger/25 flex items-center gap-1 transition-colors"
               >
                 <XCircle className="w-3 h-3" /> Reject
               </button>

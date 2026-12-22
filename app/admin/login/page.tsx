@@ -126,7 +126,7 @@ export default function AdminLoginPage() {
 
         <div className="relative max-w-md space-y-8">
           <div className="space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/85">Admin console</p>
+            <p className="text-xs font-semibold text-white/85">Admin console</p>
             <h2 className="text-3xl font-bold leading-tight tracking-tight text-balance xl:text-4xl">
               Run Prodily from your desk or your phone.
             </h2>

@@ -4,6 +4,7 @@ import React from 'react'
 import { AdminDrawer } from '@/components/admin/ui/AdminDrawer'
 import { AdminDetailItem } from '@/components/admin/ui/AdminDetailItem'
 import type { AdminAuditEntry } from '@/lib/admin/types'
+import { formatDateTime } from '@/lib/admin/format'
 
 interface AdminAuditEntryDrawerProps {
   entry: AdminAuditEntry | null
@@ -30,22 +31,22 @@ export function AdminAuditEntryDrawer({ entry, open, onOpenChange }: AdminAuditE
             <AdminDetailItem label="Admin" value={<span className="text-xs text-admin-fg">{entry.adminEmail}</span>} />
             <AdminDetailItem
               label="Action"
-              value={<span className="font-mono text-[11px] text-admin-accent font-semibold">{entry.action}</span>}
+              value={<span className="font-mono text-xs text-admin-accent font-semibold">{entry.action}</span>}
             />
             <AdminDetailItem label="Target" value={<span className="text-xs text-admin-fg">{entry.targetResource}</span>} />
             <AdminDetailItem
               label="Target ID"
               value={
                 entry.targetId ? (
-                  <span className="font-mono text-[11px] text-admin-fg-muted break-all">{entry.targetId}</span>
+                  <span className="font-mono text-xs text-admin-fg-muted break-all">{entry.targetId}</span>
                 ) : (
-                  <span className="text-xs text-admin-fg-subtle">—</span>
+                  <span className="text-xs text-admin-fg-subtle">-</span>
                 )
               }
             />
             <AdminDetailItem
               label="Timestamp"
-              value={<span className="font-mono text-[11px] text-admin-fg-muted">{new Date(entry.createdAt).toLocaleString()}</span>}
+              value={<span className="tabular-nums text-xs text-admin-fg-muted">{formatDateTime(entry.createdAt)}</span>}
             />
             <AdminDetailItem
               label="Status"
@@ -55,8 +56,8 @@ export function AdminAuditEntryDrawer({ entry, open, onOpenChange }: AdminAuditE
 
           {entry.details && (
             <div>
-              <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider mb-1.5">Context</p>
-              <pre className="p-3 rounded-lg bg-admin-bg/60 border border-admin-border text-[11px] font-mono text-admin-fg-muted overflow-x-auto whitespace-pre-wrap break-all">
+              <p className="text-xs font-medium text-admin-fg-subtle mb-1.5">Context</p>
+              <pre className="p-3 rounded-lg bg-admin-bg/60 border border-admin-border text-xs font-mono text-admin-fg-muted overflow-x-auto whitespace-pre-wrap break-all">
                 {JSON.stringify(entry.details, null, 2)}
               </pre>
             </div>

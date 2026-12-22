@@ -190,7 +190,7 @@ export default async function AdminCommunicationsPage({ searchParams }: PageProp
           </div>
 
           <div className="p-6 rounded-xl bg-admin-surface border border-admin-border space-y-4 shadow-xl">
-            <h2 className="text-sm font-bold text-admin-fg uppercase tracking-wider">Event Routing Matrix</h2>
+            <h2 className="text-sm font-semibold text-admin-fg">Event Routing Matrix</h2>
             <div className="space-y-3 text-xs">
               <div className="p-4 rounded-lg bg-admin-bg/60 border border-admin-border flex items-center justify-between">
                 <div>

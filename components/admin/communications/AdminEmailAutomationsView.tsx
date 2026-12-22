@@ -25,6 +25,7 @@ import type {
 import type { AdminLifecycleMetrics } from '@/lib/admin/communications-service'
 import { AdminNudgeReadoutCard } from '@/components/admin/dashboard/AdminNudgeReadoutCard'
 import { AdminLifecyclePreviewButton } from '@/components/admin/communications/AdminLifecyclePreviewButton'
+import { formatDateTime } from '@/lib/admin/format'
 
 interface AdminEmailAutomationsViewProps {
   initialState: EmailAutomationsState
@@ -242,7 +243,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
         <div className="flex items-center gap-8">
           <div className="text-right">
             <span className="text-xs text-admin-fg-muted">Resend Account Outbound</span>
-            <div className="text-xl font-mono font-bold text-admin-fg">
+            <div className="text-xl tabular-nums font-bold text-admin-fg">
               {state.resendOutboundCount} <span className="text-xs text-admin-fg-muted">/ 100 max</span>
             </div>
           </div>
@@ -255,7 +256,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
                 value={state.dailyLimit}
                 disabled={loadingKey === 'daily_limit'}
                 onChange={(e) => handleUpdateDailyLimit(Number(e.target.value))}
-                className="px-3 py-1.5 rounded-lg border border-admin-border bg-admin-bg text-admin-fg text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-admin-accent cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-admin-border bg-admin-bg text-admin-fg text-xs tabular-nums font-bold focus:outline-none focus:ring-2 focus:ring-admin-accent cursor-pointer"
               >
                 <option value={50}>50 / day</option>
                 <option value={75}>75 / day</option>
@@ -272,7 +273,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
       <div className="space-y-4">
         <div className="flex items-center gap-2">
           <Lock className="w-4 h-4 text-admin-accent" />
-          <h3 className="text-sm font-bold text-admin-fg uppercase tracking-wider">Critical Auth Notifications</h3>
+          <h3 className="text-sm font-semibold text-admin-fg">Critical Auth Notifications</h3>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {criticalAuth.map((item) => (
@@ -280,11 +281,11 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="font-bold text-sm text-admin-fg">{item.name}</span>
-                  <span className="text-[10px] font-mono text-admin-accent font-semibold">(`{item.key}`)</span>
+                  <span className="text-xs font-mono text-admin-accent font-semibold">(`{item.key}`)</span>
                 </div>
                 <p className="text-xs text-admin-fg-muted leading-relaxed">{item.description}</p>
               </div>
-              <span className="px-2.5 py-1 rounded-md text-[10px] font-bold bg-admin-accent/20 text-admin-accent border border-admin-accent/30 shrink-0">
+              <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-admin-accent/20 text-admin-accent border border-admin-accent/30 shrink-0">
                 Always Active
               </span>
             </div>
@@ -296,7 +297,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
       <div className="space-y-4">
         <div className="flex items-center gap-2">
           <Calendar className="w-4 h-4 text-admin-accent" />
-          <h3 className="text-sm font-bold text-admin-fg uppercase tracking-wider">Automated Digest Schedules &amp; Triggers</h3>
+          <h3 className="text-sm font-semibold text-admin-fg">Automated Digest Schedules &amp; Triggers</h3>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -306,7 +307,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
               <div className="space-y-0.5">
                 <h4 className="text-sm font-bold text-admin-fg flex items-center gap-2">
                   <span>Weekly Recap Digest</span>
-                  <span className="text-[10px] font-mono text-admin-accent">(`learning.weekly_recap`)</span>
+                  <span className="text-xs tabular-nums text-admin-accent">(`learning.weekly_recap`)</span>
                 </h4>
                 <p className="text-xs text-admin-fg-muted">
                   Sends weekly summary of XP, lessons, and streaks to active learners.
@@ -336,7 +337,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
 
             <div className="grid grid-cols-2 gap-3 pt-2 border-t border-admin-border">
               <div>
-                <label className="block text-[11px] font-semibold text-admin-fg-muted mb-1">Dispatch Day (UTC)</label>
+                <label className="block text-xs font-semibold text-admin-fg-muted mb-1">Dispatch Day (UTC)</label>
                 <select
                   value={schedules.weeklyRecap.dayOfWeek}
                   onChange={(e) =>
@@ -356,7 +357,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-admin-fg-muted mb-1">Dispatch Time (UTC)</label>
+                <label className="block text-xs font-semibold text-admin-fg-muted mb-1">Dispatch Time (UTC)</label>
                 <select
                   value={schedules.weeklyRecap.hourUtc}
                   onChange={(e) =>
@@ -377,9 +378,9 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-admin-border text-xs">
-              <span className="text-[11px] text-admin-fg-muted">
+              <span className="text-xs text-admin-fg-muted">
                 {schedules.weeklyRecap.lastRunAt
-                  ? `Last run: ${new Date(schedules.weeklyRecap.lastRunAt).toLocaleString()}`
+                  ? `Last run: ${formatDateTime(schedules.weeklyRecap.lastRunAt)}`
                   : 'No execution recorded yet'}
               </span>
 
@@ -421,7 +422,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
               <div className="space-y-0.5">
                 <h4 className="text-sm font-bold text-admin-fg flex items-center gap-2">
                   <span>Daily Study Reminder</span>
-                  <span className="text-[10px] font-mono text-admin-accent">(`learning.daily_reminder`)</span>
+                  <span className="text-xs tabular-nums text-admin-accent">(`learning.daily_reminder`)</span>
                 </h4>
                 <p className="text-xs text-admin-fg-muted">
                   Sends daily SRS review reminders and streak freeze alerts to active learners.
@@ -451,14 +452,14 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
 
             <div className="grid grid-cols-2 gap-3 pt-2 border-t border-admin-border">
               <div>
-                <label className="block text-[11px] font-semibold text-admin-fg-muted mb-1">Cadence</label>
+                <label className="block text-xs font-semibold text-admin-fg-muted mb-1">Cadence</label>
                 <div className="px-3 py-2 rounded-lg border border-admin-border bg-admin-bg/60 text-admin-fg text-xs font-semibold">
                   Every Day
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-admin-fg-muted mb-1">Dispatch Time (UTC)</label>
+                <label className="block text-xs font-semibold text-admin-fg-muted mb-1">Dispatch Time (UTC)</label>
                 <select
                   value={schedules.dailyReminder.hourUtc}
                   onChange={(e) =>
@@ -479,9 +480,9 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-admin-border text-xs">
-              <span className="text-[11px] text-admin-fg-muted">
+              <span className="text-xs text-admin-fg-muted">
                 {schedules.dailyReminder.lastRunAt
-                  ? `Last run: ${new Date(schedules.dailyReminder.lastRunAt).toLocaleString()}`
+                  ? `Last run: ${formatDateTime(schedules.dailyReminder.lastRunAt)}`
                   : 'No execution recorded yet'}
               </span>
 
@@ -523,7 +524,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
       <div className="space-y-4">
         <div className="flex items-center gap-2">
           <Mail className="w-4 h-4 text-admin-accent" />
-          <h3 className="text-sm font-bold text-admin-fg uppercase tracking-wider">Transactional Automations</h3>
+          <h3 className="text-sm font-semibold text-admin-fg">Transactional Automations</h3>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {optionalTransactional.map((item) => (
@@ -542,7 +543,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <Repeat className="w-4 h-4 text-admin-accent" />
-            <h3 className="text-sm font-bold text-admin-fg uppercase tracking-wider">Lifecycle Reactivation Sequences</h3>
+            <h3 className="text-sm font-semibold text-admin-fg">Lifecycle Reactivation Sequences</h3>
           </div>
 
           {/* Read-only experiment design banner — holdout is code-controlled */}
@@ -580,8 +581,8 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
           {lifecycleMetrics && (
             <div className="rounded-xl border border-admin-border bg-admin-surface overflow-hidden">
               <div className="px-4 py-3 border-b border-admin-border">
-                <h4 className="text-xs font-bold text-admin-fg uppercase tracking-wider">Sequence Metrics</h4>
-                <p className="text-[11px] text-admin-fg-muted mt-0.5">
+                <h4 className="text-xs font-semibold text-admin-fg">Sequence Metrics</h4>
+                <p className="text-xs text-admin-fg-muted mt-0.5">
                   Treatment sends and recorded holdout assignments, derived from the email queue and
                   notification events.
                 </p>
@@ -609,14 +610,14 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
                         <tr key={item.key} className="border-b border-admin-border/60 last:border-0">
                           <td className="px-4 py-2.5">
                             <span className="font-semibold text-admin-fg">{item.name}</span>
-                            <span className="block text-[10px] font-mono text-admin-fg-subtle">{item.key}</span>
+                            <span className="block text-xs font-mono text-admin-fg-subtle">{item.key}</span>
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-admin-fg">{treated}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-admin-success">{m?.delivered ?? 0}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-admin-danger">{m?.failed ?? 0}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-admin-fg">{holdout}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-admin-fg-muted">
-                            {treatedPct === null ? '—' : `${treatedPct}% / ${100 - treatedPct}%`}
+                          <td className="px-4 py-2.5 text-right tabular-nums text-admin-fg">{treated}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-admin-success">{m?.delivered ?? 0}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-admin-danger">{m?.failed ?? 0}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-admin-fg">{holdout}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-admin-fg-muted">
+                            {treatedPct === null ? '-' : `${treatedPct}% / ${100 - treatedPct}%`}
                           </td>
                         </tr>
                       )
@@ -624,7 +625,7 @@ export function AdminEmailAutomationsView({ initialState, lifecycleMetrics }: Ad
                   </tbody>
                 </table>
               </div>
-              <div className="px-4 py-2.5 border-t border-admin-border text-[11px] text-admin-fg-subtle">
+              <div className="px-4 py-2.5 border-t border-admin-border text-xs text-admin-fg-subtle">
                 &ldquo;Observed split&rdquo; is treatment vs holdout among assigned users; it converges on
                 ≈{100 - holdoutPercent}% / ≈{holdoutPercent}% as volume grows. Empty until the lifecycle
                 cron has run.
@@ -667,9 +668,9 @@ function AutomationCard({
       <div className="space-y-1">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-bold text-sm text-admin-fg">{item.name}</span>
-          <span className="text-[10px] font-mono text-admin-fg-subtle">(`{item.key}`)</span>
+          <span className="text-xs font-mono text-admin-fg-subtle">(`{item.key}`)</span>
           {item.isDeferred && (
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-admin-surface-raised text-admin-fg-muted border border-admin-border">
+            <span className="px-2 py-0.5 rounded text-xs font-bold bg-admin-surface-raised text-admin-fg-muted border border-admin-border">
               Deferred (Post-Launch)
             </span>
           )}

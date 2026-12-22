@@ -92,7 +92,7 @@ export function SecurityDigestControls({ defaultDay, maxDay }: { defaultDay: str
           Generate now
         </Button>
       </div>
-      <label className="flex items-center gap-1.5 text-[11px] text-admin-fg-muted">
+      <label className="flex items-center gap-1.5 text-xs text-admin-fg-muted">
         <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
         Resend the alert even if it already went out for this day
       </label>
@@ -100,7 +100,7 @@ export function SecurityDigestControls({ defaultDay, maxDay }: { defaultDay: str
         {message && (
           <p
             data-testid="security-digest-message"
-            className={`text-[11px] ${message.tone === 'ok' ? 'text-admin-success' : 'text-admin-danger'}`}
+            className={`text-xs ${message.tone === 'ok' ? 'text-admin-success' : 'text-admin-danger'}`}
           >
             {message.text}
           </p>

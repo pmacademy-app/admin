@@ -18,6 +18,7 @@ import {
   type BuilderContributionRow,
   type ContributionStatus,
 } from '@/lib/builders/contribution-schema'
+import { formatDate, formatNumber } from '@/lib/admin/format'
 
 export type BuildersListItem = Pick<
   BuilderContributionRow,
@@ -39,11 +40,6 @@ export interface BuildersWorkspaceProps {
 
 const BASE_PATH = '/admin/builders'
 const FILTER_KEYS = ['status', 'type', 'from', 'to', 'q', 'sort'] as const
-
-function formatDate(iso: string): string {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString(undefined, { dateStyle: 'medium' })
-}
 
 /**
  * Builders workspace: the contribution queue. Filters, sort, page and the open contribution
@@ -77,7 +73,7 @@ export function BuildersWorkspace({ list, kpis, detail }: BuildersWorkspaceProps
       header: 'Reference and title',
       cell: (row) => (
         <div className="min-w-0">
-          <p className="font-mono text-[11px] font-semibold text-admin-accent">{row.reference}</p>
+          <p className="tabular-nums text-xs font-semibold text-admin-accent">{row.reference}</p>
           <p className="break-words font-semibold text-admin-fg md:max-w-xs md:truncate">{row.title}</p>
         </div>
       ),
@@ -87,7 +83,7 @@ export function BuildersWorkspace({ list, kpis, detail }: BuildersWorkspaceProps
       cell: (row) => (
         <div className="min-w-0">
           <p className="truncate font-medium text-admin-fg">{row.name}</p>
-          <p className="truncate font-mono text-[11px] text-admin-fg-muted">{row.email}</p>
+          <p className="truncate tabular-nums text-xs text-admin-fg-muted">{row.email}</p>
         </div>
       ),
     },
@@ -103,16 +99,16 @@ export function BuildersWorkspace({ list, kpis, detail }: BuildersWorkspaceProps
     },
     {
       header: 'Submitted',
-      cell: (row) => <span className="font-mono text-[11px]">{formatDate(row.created_at)}</span>,
+      cell: (row) => <span className="tabular-nums text-xs">{formatDate(row.created_at)}</span>,
     },
     {
       header: 'Last updated',
-      cell: (row) => <span className="font-mono text-[11px]">{formatDate(row.updated_at)}</span>,
+      cell: (row) => <span className="tabular-nums text-xs">{formatDate(row.updated_at)}</span>,
     },
   ]
 
   const totalPages = Math.max(1, Math.ceil(list.total / list.pageSize))
-  const kpiValue = (n: number) => (kpis.failed ? 'n/a' : n.toLocaleString())
+  const kpiValue = (n: number) => (kpis.failed ? 'n/a' : formatNumber(n))
 
   return (
     <AdminPageShell
@@ -126,21 +122,21 @@ export function BuildersWorkspace({ list, kpis, detail }: BuildersWorkspaceProps
           <AdminKpiCard
             title="In review"
             value={kpiValue(kpis.byStatus.under_review + kpis.byStatus.needs_info)}
-            subtitle={kpis.failed ? 'Counts unavailable' : `${kpis.byStatus.needs_info.toLocaleString()} need more info`}
+            subtitle={kpis.failed ? 'Counts unavailable' : `${formatNumber(kpis.byStatus.needs_info)} need more info`}
             icon={Search}
             iconColor="text-admin-warning"
           />
           <AdminKpiCard
             title="Accepted"
             value={kpiValue(kpis.byStatus.accepted)}
-            subtitle={kpis.failed ? 'Counts unavailable' : `${kpis.byStatus.shipped.toLocaleString()} shipped`}
+            subtitle={kpis.failed ? 'Counts unavailable' : `${formatNumber(kpis.byStatus.shipped)} shipped`}
             icon={CheckCircle2}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="Total"
             value={kpiValue(kpis.total)}
-            subtitle={kpis.failed ? 'Counts unavailable' : `${kpis.byStatus.closed.toLocaleString()} closed`}
+            subtitle={kpis.failed ? 'Counts unavailable' : `${formatNumber(kpis.byStatus.closed)} closed`}
             icon={Rocket}
             iconColor="text-admin-accent"
           />
@@ -162,7 +158,7 @@ export function BuildersWorkspace({ list, kpis, detail }: BuildersWorkspaceProps
         />
       ) : (
         <>
-          <p className="text-xs font-mono text-admin-fg-subtle">{list.total.toLocaleString()} contributions</p>
+          <p className="text-xs tabular-nums text-admin-fg-subtle">{formatNumber(list.total)} contributions</p>
           <AdminDataTable
             columns={columns}
             data={list.items}

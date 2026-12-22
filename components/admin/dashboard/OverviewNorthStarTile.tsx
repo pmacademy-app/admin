@@ -3,14 +3,9 @@ import { Target, TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import { loadNorthStar, type NorthStarSummary } from '@/lib/admin/north-star-service'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { cn } from '@/lib/utils'
+import { formatDateKey, formatNumber } from '@/lib/admin/format'
 
-function formatWeek(isoDate: string): string {
-  return new Date(`${isoDate}T00:00:00Z`).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  })
-}
+const formatWeek = (isoDate: string) => formatDateKey(isoDate, 'short')
 
 function TrendBadge({ delta, trendPct }: Pick<NorthStarSummary, 'delta' | 'trendPct'>) {
   const direction = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
@@ -43,7 +38,7 @@ export function NorthStarTileView({ summary, failed }: { summary: NorthStarSumma
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="north-star-title" className="text-xs font-semibold text-admin-fg-muted uppercase tracking-wider">
+          <h2 id="north-star-title" className="text-xs font-medium text-admin-fg-muted">
             North star: weekly mastering learners
           </h2>
           <p className="text-xs text-admin-fg-muted mt-1">
@@ -56,17 +51,17 @@ export function NorthStarTileView({ summary, failed }: { summary: NorthStarSumma
       </div>
 
       {failed ? (
-        <p className="text-3xl font-extrabold text-admin-fg tracking-tight">Unavailable</p>
+        <p className="text-3xl font-bold text-admin-fg tracking-tight">Unavailable</p>
       ) : (
         <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
           <div>
-            <p className="text-3xl font-extrabold text-admin-fg tracking-tight">{summary.thisWeek.toLocaleString()}</p>
+            <p className="text-3xl font-bold text-admin-fg tracking-tight">{formatNumber(summary.thisWeek)}</p>
             <p className="text-xs text-admin-fg-muted font-medium">
               This week so far (from {formatWeek(summary.thisWeekStart)})
             </p>
           </div>
           <div>
-            <p className="text-xl font-bold text-admin-fg">{summary.lastWeek.toLocaleString()}</p>
+            <p className="text-xl font-bold text-admin-fg">{formatNumber(summary.lastWeek)}</p>
             <p className="text-xs text-admin-fg-muted font-medium">Last week (from {formatWeek(summary.lastWeekStart)})</p>
           </div>
           <TrendBadge delta={summary.delta} trendPct={summary.trendPct} />

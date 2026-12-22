@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import type { AdminFunnelStage } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AdminFunnelChartProps {
   stages: AdminFunnelStage[]
@@ -32,11 +33,11 @@ export function AdminFunnelChart({ stages }: AdminFunnelChartProps) {
                   <span className="font-semibold text-admin-fg">{stage.label}</span>
                   <span className="flex items-center gap-2">
                     {stage.pctOfPrevious !== null && (
-                      <span className="text-[10px] font-mono text-admin-fg-muted">
+                      <span className="text-xs tabular-nums text-admin-fg-muted">
                         {stage.pctOfPrevious}% of prev
                       </span>
                     )}
-                    <span className="font-mono font-bold text-admin-fg">{stage.count.toLocaleString()}</span>
+                    <span className="tabular-nums font-bold text-admin-fg">{formatNumber(stage.count)}</span>
                   </span>
                 </div>
                 <div className="h-2.5 rounded-full bg-admin-bg border border-admin-border overflow-hidden">
@@ -48,7 +49,7 @@ export function AdminFunnelChart({ stages }: AdminFunnelChartProps) {
                     style={{ width: `${width}%` }}
                   />
                 </div>
-                <div className="text-[10px] font-mono text-admin-fg-muted">
+                <div className="text-xs tabular-nums text-admin-fg-muted">
                   {stage.pctOverall}% of registered
                 </div>
               </div>

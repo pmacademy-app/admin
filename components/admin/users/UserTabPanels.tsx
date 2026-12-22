@@ -27,16 +27,7 @@ import { UserActivityTimeline } from '@/components/admin/users/UserActivityTimel
 import { SendProductionEmailModal } from '@/components/admin/communications/SendProductionEmailModal'
 import type { AdminUserDetail } from '@/lib/admin/types'
 import { cn } from '@/lib/utils'
-
-function formatDate(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleString()
-}
-
-function formatDateShort(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleDateString()
-}
+import { formatDate, formatDateTime } from '@/lib/admin/format'
 
 /* ─── Overview ─────────────────────────────────────────────────────────── */
 
@@ -55,16 +46,16 @@ function OverviewTab({ user }: { user: AdminUserDetail }) {
         <AdminProgressBar value={user.kpis.courseProgressPct} label="Course completion" />
         <div className="grid grid-cols-3 gap-3 pt-1">
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-extrabold text-admin-fg">{user.learning.lessonsCompleted}</p>
-            <p className="text-[10px] uppercase tracking-wider text-admin-fg-muted font-bold">Lessons</p>
+            <p className="text-lg font-bold text-admin-fg">{user.learning.lessonsCompleted}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Lessons</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-extrabold text-admin-fg">{user.learning.quizAttempts}</p>
-            <p className="text-[10px] uppercase tracking-wider text-admin-fg-muted font-bold">Quizzes</p>
+            <p className="text-lg font-bold text-admin-fg">{user.learning.quizAttempts}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Quizzes</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-extrabold text-admin-fg">{user.achievements.badges.length}</p>
-            <p className="text-[10px] uppercase tracking-wider text-admin-fg-muted font-bold">Badges</p>
+            <p className="text-lg font-bold text-admin-fg">{user.achievements.badges.length}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Badges</p>
           </div>
         </div>
       </AdminSection>
@@ -82,7 +73,7 @@ function OverviewTab({ user }: { user: AdminUserDetail }) {
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-admin-fg truncate">{latestBadge.name}</p>
-                <p className="text-[11px] text-admin-fg-muted">{formatDateShort(latestBadge.earnedAt)}</p>
+                <p className="text-xs text-admin-fg-muted">{formatDate(latestBadge.earnedAt)}</p>
               </div>
             </div>
           ) : (
@@ -94,8 +85,8 @@ function OverviewTab({ user }: { user: AdminUserDetail }) {
           {latestCert ? (
             <div className="space-y-1.5">
               <p className="text-sm font-bold text-admin-fg font-mono">{latestCert.code}</p>
-              <p className="text-[11px] text-admin-fg-muted capitalize">{latestCert.type.replace(/_/g, ' ')}</p>
-              <p className="text-[11px] text-admin-fg-muted">{formatDateShort(latestCert.issuedAt)}</p>
+              <p className="text-xs text-admin-fg-muted capitalize">{latestCert.type.replace(/_/g, ' ')}</p>
+              <p className="text-xs text-admin-fg-muted">{formatDate(latestCert.issuedAt)}</p>
             </div>
           ) : (
             <AdminEmptyState icon={ScrollText} title="No certificates yet" className="py-6" />
@@ -138,25 +129,25 @@ function LearningTab({ user, onResetModule }: { user: AdminUserDetail; onResetMo
         <AdminProgressBar value={user.learning.courseProgressPct} label="Overall completion" />
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-extrabold text-admin-fg">
+            <p className="text-lg font-bold text-admin-fg">
               {user.learning.lessonsCompleted}
               <span className="text-xs text-admin-fg-muted font-semibold">/{user.learning.lessonsTotal}</span>
             </p>
-            <p className="text-[10px] uppercase tracking-wider text-admin-fg-muted font-bold">Lessons</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Lessons</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-extrabold text-admin-fg">{user.learning.quizAttempts}</p>
-            <p className="text-[10px] uppercase tracking-wider text-admin-fg-muted font-bold">Quiz attempts</p>
+            <p className="text-lg font-bold text-admin-fg">{user.learning.quizAttempts}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Quiz attempts</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-extrabold text-admin-fg">
-              {user.learning.quizAvgScore === null ? '—' : `${user.learning.quizAvgScore}%`}
+            <p className="text-lg font-bold text-admin-fg">
+              {user.learning.quizAvgScore === null ? '-' : `${user.learning.quizAvgScore}%`}
             </p>
-            <p className="text-[10px] uppercase tracking-wider text-admin-fg-muted font-bold">Avg score</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Avg score</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-extrabold text-admin-fg">{user.learning.srsReviews}</p>
-            <p className="text-[10px] uppercase tracking-wider text-admin-fg-muted font-bold">SRS reviews</p>
+            <p className="text-lg font-bold text-admin-fg">{user.learning.srsReviews}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">SRS reviews</p>
           </div>
         </div>
       </AdminSection>
@@ -171,14 +162,14 @@ function LearningTab({ user, onResetModule }: { user: AdminUserDetail; onResetMo
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-admin-fg capitalize truncate">{mod.title.replace(/-/g, ' ')}</p>
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-mono text-admin-fg-subtle shrink-0">
+                    <span className="text-xs tabular-nums text-admin-fg-subtle shrink-0">
                       {mod.lessonsCompleted}/{mod.lessonsTotal}
                     </span>
                     {onResetModule && mod.lessonsCompleted > 0 && (
                       <button
                         type="button"
                         onClick={() => onResetModule(mod.slug, mod.title)}
-                        className="px-2 py-0.5 text-[10px] font-medium rounded bg-admin-warning-soft text-admin-warning border border-admin-warning/20 hover:bg-admin-warning/20 transition-colors cursor-pointer"
+                        className="px-2 py-0.5 text-xs font-medium rounded bg-admin-warning-soft text-admin-warning border border-admin-warning/20 hover:bg-admin-warning/20 transition-colors cursor-pointer"
                       >
                         Reset Module
                       </button>
@@ -227,7 +218,7 @@ function AchievementsTab({ user }: { user: AdminUserDetail }) {
                   </div>
                   <p className="text-xs font-bold text-admin-fg truncate">{badge.name}</p>
                 </div>
-                <p className="text-[10px] text-admin-fg-muted">{formatDateShort(badge.earnedAt)}</p>
+                <p className="text-xs text-admin-fg-muted">{formatDate(badge.earnedAt)}</p>
               </div>
             ))}
           </div>
@@ -243,9 +234,9 @@ function AchievementsTab({ user }: { user: AdminUserDetail }) {
               <div key={cert.id} className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-admin-fg font-mono truncate">{cert.code}</p>
-                  <p className="text-[10px] text-admin-fg-muted capitalize">{cert.type.replace(/_/g, ' ')}</p>
+                  <p className="text-xs text-admin-fg-muted capitalize">{cert.type.replace(/_/g, ' ')}</p>
                 </div>
-                <span className="text-[10px] font-mono text-admin-fg-subtle shrink-0">{formatDateShort(cert.issuedAt)}</span>
+                <span className="text-xs tabular-nums text-admin-fg-subtle shrink-0">{formatDate(cert.issuedAt)}</span>
               </div>
             ))}
           </div>
@@ -276,14 +267,14 @@ function AchievementsTab({ user }: { user: AdminUserDetail }) {
                   <p className="text-xs font-bold text-admin-fg capitalize truncate">
                     {c.moduleTitle.replace(/-/g, ' ')}
                   </p>
-                  <p className="text-[10px] text-admin-fg-muted">
-                    Submitted {formatDateShort(c.submittedAt)}
+                  <p className="text-xs text-admin-fg-muted">
+                    Submitted {formatDateTime(c.submittedAt)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <AdminStatusBadge status={c.status} />
                   {c.isPublic && (
-                    <span className="text-[10px] font-bold text-admin-success uppercase tracking-wider">
+                    <span className="text-xs font-semibold text-admin-success">
                       Public
                     </span>
                   )}
@@ -305,7 +296,7 @@ function CommunicationsTab({ user }: { user: AdminUserDetail }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-xs font-bold text-admin-fg uppercase tracking-wider">Learner Communications</h3>
+        <h3 className="text-xs font-semibold text-admin-fg">Learner Communications</h3>
         <button
           type="button"
           onClick={() => setModalOpen(true)}
@@ -326,7 +317,7 @@ function CommunicationsTab({ user }: { user: AdminUserDetail }) {
                 <p className="text-xs font-semibold text-admin-fg font-mono truncate">{email.templateKey}</p>
                 <div className="flex items-center gap-2 shrink-0">
                   <AdminStatusBadge status={email.status} />
-                  <span className="text-[10px] font-mono text-admin-fg-subtle">{formatDateShort(email.createdAt)}</span>
+                  <span className="text-xs tabular-nums text-admin-fg-subtle">{formatDateTime(email.createdAt)}</span>
                 </div>
               </div>
             ))}
@@ -349,19 +340,19 @@ function CommunicationsTab({ user }: { user: AdminUserDetail }) {
               <div key={notif.id} className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-admin-fg truncate">{notif.title}</p>
-                  <p className="text-[10px] text-admin-fg-muted capitalize">{notif.category}</p>
+                  <p className="text-xs text-admin-fg-muted capitalize">{notif.category}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {notif.isRead ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-admin-fg-subtle">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-admin-fg-subtle">
                       <CheckCircle2 className="w-3 h-3" /> Read
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-admin-info">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-admin-info">
                       <XCircle className="w-3 h-3" /> Unread
                     </span>
                   )}
-                  <span className="text-[10px] font-mono text-admin-fg-subtle">{formatDateShort(notif.createdAt)}</span>
+                  <span className="text-xs tabular-nums text-admin-fg-subtle">{formatDateTime(notif.createdAt)}</span>
                 </div>
               </div>
             ))}
@@ -378,11 +369,11 @@ function CommunicationsTab({ user }: { user: AdminUserDetail }) {
               <div key={contact.id} className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-admin-fg truncate">{contact.subject}</p>
-                  <p className="text-[10px] text-admin-fg-muted capitalize">{contact.category}</p>
+                  <p className="text-xs text-admin-fg-muted capitalize">{contact.category}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <AdminStatusBadge status={contact.status} />
-                  <span className="text-[10px] font-mono text-admin-fg-subtle">{formatDateShort(contact.createdAt)}</span>
+                  <span className="text-xs tabular-nums text-admin-fg-subtle">{formatDateTime(contact.createdAt)}</span>
                 </div>
               </div>
             ))}
@@ -397,7 +388,7 @@ function CommunicationsTab({ user }: { user: AdminUserDetail }) {
 
 function AccountTab({ user }: { user: AdminUserDetail }) {
   const rows: Array<{ label: string; value: React.ReactNode }> = [
-    { label: 'Email', value: <span className="font-mono select-all">{user.account.email}</span> },
+    { label: 'Email', value: <span className="tabular-nums select-all">{user.account.email}</span> },
     {
       label: 'Verification',
       value: (
@@ -407,8 +398,8 @@ function AccountTab({ user }: { user: AdminUserDetail }) {
         />
       ),
     },
-    { label: 'Signup date', value: <span className="font-mono">{formatDate(user.account.createdAt)}</span> },
-    { label: 'Last active', value: <span className="font-mono">{formatDate(user.account.lastActiveAt)}</span> },
+    { label: 'Signup date', value: <span className="tabular-nums">{formatDateTime(user.account.createdAt)}</span> },
+    { label: 'Last active', value: <span className="tabular-nums">{formatDateTime(user.account.lastActiveAt)}</span> },
     {
       label: 'Account status',
       value: (
@@ -418,9 +409,9 @@ function AccountTab({ user }: { user: AdminUserDetail }) {
         />
       ),
     },
-    { label: 'Auth provider', value: <span className="capitalize">{user.account.authProvider || '—'}</span> },
-    { label: 'Timezone', value: <span className="font-mono">{user.account.timezone || '—'}</span> },
-    { label: 'User ID', value: <span className="font-mono text-[11px] select-all">{user.id}</span> },
+    { label: 'Auth provider', value: <span className="capitalize">{user.account.authProvider || '-'}</span> },
+    { label: 'Timezone', value: <span className="font-mono">{user.account.timezone || '-'}</span> },
+    { label: 'User ID', value: <span className="font-mono text-xs select-all">{user.id}</span> },
   ]
 
   return (

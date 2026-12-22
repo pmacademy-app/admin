@@ -96,7 +96,7 @@ export function SendProductionEmailModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-admin-border pb-4">
           <div className="flex items-center gap-2.5">
-            <span className="px-2.5 py-1 rounded-full bg-admin-success-soft text-admin-success font-extrabold text-[11px] uppercase tracking-wider border border-admin-success/25">
+            <span className="px-2.5 py-1 rounded-full bg-admin-success-soft text-admin-success font-bold text-xs capitalize border border-admin-success/25">
               Production Email
             </span>
             <h3 className="text-base font-bold text-admin-fg">Send Real Learner Email</h3>
@@ -115,7 +115,7 @@ export function SendProductionEmailModal({
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
             <p className="font-bold">Production Infrastructure Warning</p>
-            <p className="mt-0.5 text-[11px] opacity-90">
+            <p className="mt-0.5 text-xs opacity-90">
               This action will dispatch a REAL email to <strong>{targetUser.email}</strong> via production Resend servers. Unlike Test Email, this affects real user accounts and logs in the audit trail.
             </p>
           </div>
@@ -129,7 +129,7 @@ export function SendProductionEmailModal({
           </div>
           <div className="flex justify-between">
             <span className="text-admin-fg-muted">Recipient Email:</span>
-            <span className="font-semibold text-admin-fg font-mono">{targetUser.email}</span>
+            <span className="font-semibold text-admin-fg tabular-nums">{targetUser.email}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-admin-fg-muted">Verification Status:</span>
@@ -141,7 +141,7 @@ export function SendProductionEmailModal({
 
         {/* Template Selection */}
         <div className="space-y-2">
-          <label className="block text-xs font-semibold text-admin-fg uppercase tracking-wider">
+          <label className="block text-xs font-semibold text-admin-fg">
             Select Production Template
           </label>
           <select
@@ -156,7 +156,7 @@ export function SendProductionEmailModal({
             ))}
           </select>
           {selectedTemplateObj?.isCritical && (
-            <p className="text-[11px] text-admin-success flex items-center gap-1 font-medium">
+            <p className="text-xs text-admin-success flex items-center gap-1 font-medium">
               <ShieldAlert className="w-3.5 h-3.5" />
               Critical Auth Template: Bypasses optional automation toggles &amp; global pause.
             </p>
@@ -166,13 +166,13 @@ export function SendProductionEmailModal({
         {/* Custom Direct Message Inputs */}
         {isDirectMessage && (
           <div className="space-y-3 p-3.5 rounded-xl bg-admin-bg/60 border border-admin-border animate-in fade-in duration-150">
-            <div className="flex items-center gap-1.5 text-admin-accent text-xs font-bold uppercase tracking-wider">
+            <div className="flex items-center gap-1.5 text-admin-accent text-xs font-semibold">
               <Mail className="w-3.5 h-3.5" />
               Custom Message Content
             </div>
 
             <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-admin-fg">
+              <label className="block text-xs font-semibold text-admin-fg">
                 Subject Line <span className="text-admin-danger">*</span>
               </label>
               <input
@@ -185,7 +185,7 @@ export function SendProductionEmailModal({
             </div>
 
             <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-admin-fg">
+              <label className="block text-xs font-semibold text-admin-fg">
                 Message Body <span className="text-admin-danger">*</span>
               </label>
               <textarea
@@ -199,8 +199,8 @@ export function SendProductionEmailModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-admin-fg">
-                  Action Button Label <span className="text-admin-fg-subtle text-[10px]">(Optional)</span>
+                <label className="block text-xs font-semibold text-admin-fg">
+                  Action Button Label <span className="text-admin-fg-subtle text-xs">(Optional)</span>
                 </label>
                 <input
                   type="text"
@@ -211,8 +211,8 @@ export function SendProductionEmailModal({
                 />
               </div>
               <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-admin-fg">
-                  Action URL <span className="text-admin-fg-subtle text-[10px]">(Optional)</span>
+                <label className="block text-xs font-semibold text-admin-fg">
+                  Action URL <span className="text-admin-fg-subtle text-xs">(Optional)</span>
                 </label>
                 <input
                   type="text"

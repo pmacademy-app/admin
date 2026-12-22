@@ -9,7 +9,7 @@ import { BrandMarkProdily } from '@/components/brand/BrandLogo'
 import { signOutAdmin } from '@/lib/admin/session'
 import type { AdminConsoleUser } from '@/components/admin/shell/AdminConsoleShell'
 import {
-  ADMIN_NAV_BUILT,
+  visibleNav,
   isAdminNavItemActive,
 } from '@/lib/admin/navigation'
 
@@ -18,6 +18,8 @@ export interface AdminSidebarProps {
   user?: AdminConsoleUser
   /** Live attention counts keyed by nav href (drives the badge dots). */
   attention?: Record<string, number>
+  /** Nav hrefs to leave out. */
+  hiddenNav?: string[]
 }
 
 /** Maps a nav href to its live attention count (0 = no badge). */
@@ -26,7 +28,7 @@ function badgeForHref(href: string, attention: Record<string, number> | undefine
   return attention[href] || 0
 }
 
-export function AdminSidebar({ user, attention }: AdminSidebarProps = {}) {
+export function AdminSidebar({ user, attention, hiddenNav = [] }: AdminSidebarProps = {}) {
   const pathname = usePathname()
   const router = useRouter()
   const [collapsed, setCollapsed] = useState(false)
@@ -85,7 +87,7 @@ export function AdminSidebar({ user, attention }: AdminSidebarProps = {}) {
 
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto p-3 space-y-4 scrollbar-thin scrollbar-thumb-admin-border">
-        {ADMIN_NAV_BUILT.map((group) => {
+        {visibleNav(hiddenNav).map((group) => {
           const groupCollapsed = collapsedGroups.has(group.label)
           const groupHasActive = group.items.some((item) => isAdminNavItemActive(item, pathname))
           return (
@@ -96,7 +98,7 @@ export function AdminSidebar({ user, attention }: AdminSidebarProps = {}) {
                   onClick={() => toggleGroup(group.label)}
                   aria-expanded={!groupCollapsed}
                   aria-label={`${group.label} section`}
-                  className="w-full flex items-center justify-between px-2 pb-1.5 text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider hover:text-admin-fg transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between px-2 pb-1.5 text-xs font-medium text-admin-fg-subtle hover:text-admin-fg transition-colors cursor-pointer"
                 >
                   <span className={cn(groupHasActive && !groupCollapsed && 'text-admin-accent')}>{group.label}</span>
                   <ChevronDown
@@ -139,7 +141,7 @@ export function AdminSidebar({ user, attention }: AdminSidebarProps = {}) {
                           <>
                             <span className="truncate">{item.name}</span>
                             {liveCount > 0 && (
-                              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-mono font-bold rounded bg-admin-warning-soft text-admin-warning">
+                              <span className="ml-auto px-1.5 py-0.5 text-xs tabular-nums font-bold rounded bg-admin-warning-soft text-admin-warning">
                                 {liveCount}
                               </span>
                             )}
@@ -176,7 +178,7 @@ export function AdminSidebar({ user, attention }: AdminSidebarProps = {}) {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-admin-fg truncate">{displayName}</p>
-              <p className="text-[10px] text-admin-fg-subtle truncate">{user.email}</p>
+              <p className="text-xs text-admin-fg-subtle truncate">{user.email}</p>
             </div>
             <button
               type="button"

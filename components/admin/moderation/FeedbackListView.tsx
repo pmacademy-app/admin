@@ -9,6 +9,7 @@ import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { useAdminToast } from '@/components/admin/shell/admin-toast'
 import { apiPatch } from '@/lib/api/client'
+import { formatDate, formatDateTime } from '@/lib/admin/format'
 
 export interface AdminFeedbackItem {
   id: string
@@ -76,15 +77,15 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
           <div className="flex items-center gap-1.5">
             <p className="font-bold text-admin-fg text-xs truncate max-w-[160px]">{item.authorName}</p>
             {!item.userId ? (
-              <span className="text-[9px] px-1 py-0.2 rounded bg-admin-surface text-admin-fg-subtle border border-admin-border">Anon</span>
+              <span className="text-xs px-1 py-0.2 rounded bg-admin-surface text-admin-fg-subtle border border-admin-border">Anon</span>
             ) : !item.userExists ? (
-              <span className="text-[9px] px-1 py-0.2 rounded bg-admin-danger/10 text-admin-danger border border-admin-danger/20">Deleted</span>
+              <span className="text-xs px-1 py-0.2 rounded bg-admin-danger/10 text-admin-danger border border-admin-danger/20">Deleted</span>
             ) : null}
           </div>
           {item.authorEmail ? (
-            <p className="text-[11px] text-admin-fg-muted font-mono truncate max-w-[180px]">{item.authorEmail}</p>
+            <p className="text-xs text-admin-fg-muted tabular-nums truncate max-w-[180px]">{item.authorEmail}</p>
           ) : (
-            <p className="text-[10px] text-admin-fg-subtle font-mono">{item.category}</p>
+            <p className="text-xs text-admin-fg-subtle tabular-nums">{item.category}</p>
           )}
         </div>
       ),
@@ -92,7 +93,7 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
     {
       header: 'Category',
       cell: (item) => (
-        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-accent font-mono text-[10px] border border-admin-border capitalize">
+        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-accent tabular-nums text-xs border border-admin-border capitalize">
           {item.category.replace('_', ' ')}
         </span>
       ),
@@ -100,7 +101,7 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
     {
       header: 'Source',
       cell: (item) => (
-        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border">
+        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border">
           {item.sourceEvent}
         </span>
       ),
@@ -114,7 +115,7 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
             {item.rating}/5
           </span>
         ) : (
-          <span className="text-admin-fg-subtle">—</span>
+          <span className="text-admin-fg-subtle">-</span>
         ),
     },
     {
@@ -129,8 +130,8 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
     {
       header: 'Submitted',
       cell: (item) => (
-        <span className="text-admin-fg-muted font-mono text-[11px]">
-          {new Date(item.createdAt).toLocaleDateString()}
+        <span className="text-admin-fg-muted tabular-nums text-xs">
+          {formatDate(item.createdAt)}
         </span>
       ),
     },
@@ -172,7 +173,7 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
                 />
               </div>
               {selected.authorEmail && (
-                <div className="flex items-center gap-1.5 text-xs text-admin-fg-muted font-mono">
+                <div className="flex items-center gap-1.5 text-xs text-admin-fg-muted tabular-nums">
                   <Mail className="w-3.5 h-3.5" />
                   <a href={`mailto:${selected.authorEmail}`} className="hover:text-admin-accent hover:underline">
                     {selected.authorEmail}
@@ -182,10 +183,10 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-accent font-mono text-[10px] border border-admin-border">
+              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-accent tabular-nums text-xs border border-admin-border">
                 {selected.category}
               </span>
-              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border">
+              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border">
                 {selected.sourceEvent}
               </span>
             </div>
@@ -208,7 +209,7 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
 
             {/* Status Actions */}
             <div className="space-y-2 pt-2 border-t border-admin-border">
-              <p className="text-xs font-semibold text-admin-fg-muted uppercase tracking-wider">Set Status</p>
+              <p className="text-xs font-medium text-admin-fg-muted">Set Status</p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <button
                   type="button"
@@ -245,8 +246,8 @@ export function FeedbackListView({ initialFeedback }: { initialFeedback: AdminFe
               </div>
             </div>
 
-            <p className="text-[11px] font-mono text-admin-fg-muted">
-              Submitted {new Date(selected.createdAt).toLocaleString()}
+            <p className="text-xs tabular-nums text-admin-fg-muted">
+              Submitted {formatDateTime(selected.createdAt)}
             </p>
           </div>
         ) : (

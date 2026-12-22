@@ -7,6 +7,7 @@ import { SettingRow } from '@/components/admin/settings/SettingRow'
 import { NumberInput } from '@/components/admin/ui/NumberInput'
 import type { LearningSettings } from '@/lib/admin/types'
 import type { SettingsSectionKey } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 /**
  * Stored LearningSettings fields that no runtime code reads yet. They have no inputs here;
@@ -93,7 +94,7 @@ export function LearningSettingsSection({
   const xpError = (field: XpField): string | undefined => {
     const draft = liveDraft(field)
     if (draft === undefined || parseXp(draft, field) !== null) return undefined
-    return `Enter a whole number from ${XP_MIN[field]} to ${XP_MAX.toLocaleString()}.`
+    return `Enter a whole number from ${XP_MIN[field]} to ${formatNumber(XP_MAX)}.`
   }
   const hasXpErrors = XP_FIELDS.some((field) => xpError(field) !== undefined)
 
@@ -254,7 +255,7 @@ export function LearningSettingsSection({
           onClick={onSave}
           disabled={!isDirty || isSaving || hasXpErrors}
           aria-describedby={hasXpErrors ? 'learning-settings-save-blocked' : undefined}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-admin-accent text-admin-bg hover:bg-admin-accent/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-admin-accent text-admin-accent-fg hover:bg-admin-accent/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
         >
           <Save className="w-3.5 h-3.5" />
           {isSaving ? 'Saving…' : 'Save Changes'}

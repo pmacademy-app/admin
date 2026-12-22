@@ -14,6 +14,17 @@ import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { fetchActiveUsers, fetchFunnelDistinctUsers } from './analytics-rpc'
+import {
+  buildAttentionItems,
+  databaseHealth,
+  emailHealth,
+  loadOpsSignals,
+  notificationsHealth,
+  queueHealth,
+  schedulerHealth,
+  type HealthResult,
+  type OpsSignals,
+} from './ops-signals'
 import type {
   AdminAttentionItem,
   AdminDashboardData,
@@ -156,7 +167,6 @@ export class DashboardService {
         const systemHealth = await AdminConsoleService.getSystemHealth().catch(() => ({
           status: 'down' as const,
           databaseLatencyMs: -1,
-          activeCronJobsCount: 0,
           queuePendingItemsCount: 0,
           failedNotifications24h: 0,
           lastCheckedAt: new Date().toISOString(),
@@ -197,7 +207,7 @@ export class DashboardService {
       loadDashboardVerifiedUsers(rangeKey, from, to),
       loadDashboardSeries(rangeKey, from, to),
       loadDashboardFunnel(),
-      loadDashboardAttention(rangeKey, from, to),
+      loadDashboardAttention(),
       loadDashboardRecentActivity(),
       loadDashboardSystemSnapshot(),
     ])
@@ -437,15 +447,13 @@ export function loadDashboardFunnel(): Promise<DashboardFunnelSlice> {
   return loadSlice('funnel', [], computeFunnel, () => ({ funnel: [] }))
 }
 
-/** Attention-center rows. Failed emails are range-scoped; the inbox counts are not. */
-export function loadDashboardAttention(
-  rangeKey: AdminDateRangeKey = '30d',
-  from?: string | null,
-  to?: string | null
-): Promise<DashboardAttentionSlice> {
-  return loadSlice('attention', rangeKeyParts(rangeKey, from, to), () => computeAttention(rangeKey, from, to), () => ({
-    attention: [],
-  }))
+/**
+ * What needs a person right now: the same rows and counts as the header bell. Not
+ * range-scoped. Not wrapped in `loadSlice`, because the signals carry their own 30s cache.
+ */
+export async function loadDashboardAttention(): Promise<DashboardAttentionSlice> {
+  const signals = await loadOpsSignals()
+  return { attention: buildAttentionItems(signals), failed: signals.partial }
 }
 
 /** The latest activity across certificates, signups, lessons and capstones. Not range-scoped. */
@@ -455,11 +463,10 @@ export function loadDashboardRecentActivity(): Promise<DashboardRecentActivitySl
   }))
 }
 
-/** Service status tiles. Probes the Auth admin API itself to decide the auth tile. Not range-scoped. */
-export function loadDashboardSystemSnapshot(): Promise<DashboardSystemSnapshotSlice> {
-  return loadSlice('system-snapshot', [], computeSystemSnapshot, () => ({
-    systemSnapshot: buildSystemSnapshot(null, null, false),
-  }))
+/** Service status tiles, from the same rules as the System page. Not range-scoped. */
+export async function loadDashboardSystemSnapshot(): Promise<DashboardSystemSnapshotSlice> {
+  const [authAvailable, signals] = await Promise.all([probeAuthAvailable(), loadOpsSignals()])
+  return { systemSnapshot: buildSystemSnapshot(signals, authAvailable), failed: false }
 }
 
 /* ─── Section computations (run inside unstable_cache; may throw) ──────────── */
@@ -694,87 +701,6 @@ async function computeFunnel(): Promise<Omit<DashboardFunnelSlice, 'failed'>> {
   }
 }
 
-async function computeAttention(
-  rangeKey: AdminDateRangeKey,
-  from?: string | null,
-  to?: string | null
-): Promise<Omit<DashboardAttentionSlice, 'failed'>> {
-  const { startIso, endIso } = rangeIsos(resolveDashboardRange(rangeKey, from, to))
-  const supabase = createServiceRoleClient()
-
-  const [failedEmailsRes, contactMessagesRes, testimonialsRes, alertsRes] = await Promise.all([
-    supabase
-      .from('email_queue')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'failed')
-      .gte('failed_at', startIso)
-      .lte('failed_at', endIso),
-    supabase.from('contact_messages').select('id', { count: 'exact', head: true }).eq('status', 'new'),
-    supabase.from('testimonials').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-    supabase.from('system_errors').select('id', { count: 'exact', head: true }).eq('status', 'new'),
-  ])
-
-  const failedEmails = countOf(failedEmailsRes, 'failed emails')
-  const contactMessages = countOf(contactMessagesRes, 'contact messages')
-  const testimonials = countOf(testimonialsRes, 'pending testimonials')
-  const alerts = countOf(alertsRes, 'system alerts')
-
-  return {
-    attention: [
-      {
-        id: 'failed-emails',
-        label: 'Failed Emails',
-        count: failedEmails,
-        severity: failedEmails > 0 ? 'critical' : 'healthy',
-        href: '/admin/communications?tab=queue',
-        actionLabel: 'Review',
-      },
-      {
-        id: 'contact-messages',
-        label: 'New Contact Messages',
-        count: contactMessages,
-        severity: contactMessages > 0 ? 'warning' : 'healthy',
-        href: '/admin/communications?tab=contact',
-        actionLabel: 'Open Inbox',
-      },
-      {
-        id: 'pending-testimonials',
-        label: 'Pending Testimonials',
-        count: testimonials,
-        severity: testimonials > 0 ? 'warning' : 'healthy',
-        href: '/admin/feedback',
-        actionLabel: 'Review',
-      },
-      {
-        id: 'system-alerts',
-        label: 'Active System Alerts',
-        count: alerts,
-        severity: alerts > 0 ? 'warning' : 'healthy',
-        href: '/admin/system',
-        actionLabel: 'View',
-      },
-    ],
-  }
-}
-
-async function computeSystemSnapshot(): Promise<Omit<DashboardSystemSnapshotSlice, 'failed'>> {
-  const [authAvailable, health, queue] = await Promise.all([
-    probeAuthAvailable(),
-    AdminConsoleService.getSystemHealth(),
-    AdminConsoleService.getEmailQueueOverview(),
-  ])
-  const systemSnapshot = buildSystemSnapshot(health, queue, authAvailable)
-  // A real "Auth unreachable", a degraded or down database probe, or an unreadable queue is
-  // still shown, but never cached: a cached tile would keep reading as it did for 90s.
-  const problems = [
-    !authAvailable && 'Auth API unreachable',
-    health.status !== 'healthy' && `database ${health.status}`,
-    queue.failed && 'email queue overview failed',
-  ].filter(Boolean)
-  if (problems.length > 0) throw new DegradedSliceError(problems.join('; '), { systemSnapshot })
-  return { systemSnapshot }
-}
-
 async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlice, 'failed'>> {
   const supabase = createServiceRoleClient()
   const limit = RECENT_ACTIVITY_LIMIT
@@ -929,8 +855,7 @@ async function countVerifiedUsers(
 }
 
 /**
- * A one-row Auth admin call: true when the Auth API answers without an error. Never
- * throws; computeSystemSnapshot turns a false into a `DegradedSliceError`.
+ * A one-row Auth admin call: true when the Auth API answers without an error. Never throws.
  */
 async function probeAuthAvailable(): Promise<boolean> {
   try {
@@ -941,52 +866,24 @@ async function probeAuthAvailable(): Promise<boolean> {
   }
 }
 
-type SystemHealth = Awaited<ReturnType<typeof AdminConsoleService.getSystemHealth>>
-type EmailQueueOverview = Awaited<ReturnType<typeof AdminConsoleService.getEmailQueueOverview>>
-
-/** Builds the status tiles. A null health/queue (loader failed) renders those tiles as unknown. */
-function buildSystemSnapshot(
-  health: SystemHealth | null,
-  queue: EmailQueueOverview | null,
-  authAvailable: boolean
-): AdminSystemSnapshotItem[] {
-  const lastChecked = health?.lastCheckedAt ?? new Date().toISOString()
-  const queueKnown = queue !== null && !queue.failed
-
+/** The status tiles, from the same rules as the System page. */
+function buildSystemSnapshot(signals: OpsSignals, authAvailable: boolean): AdminSystemSnapshotItem[] {
+  const tile = (id: string, label: string, health: HealthResult, href: string): AdminSystemSnapshotItem => ({
+    id,
+    label,
+    ...health,
+    lastChecked: signals.checkedAt,
+    href,
+  })
+  const auth: HealthResult = authAvailable
+    ? { status: 'healthy', summary: 'Reachable' }
+    : { status: 'degraded', summary: 'Not reachable' }
   return [
-    {
-      id: 'database',
-      label: 'Database',
-      status: health ? health.status : 'unknown',
-      lastChecked,
-      summary: health ? `${health.databaseLatencyMs} ms latency` : 'Status unavailable',
-      href: '/admin/system',
-    },
-    {
-      id: 'auth',
-      label: 'Authentication',
-      status: authAvailable ? 'healthy' : 'degraded',
-      lastChecked,
-      summary: authAvailable ? 'Supabase Auth & RLS enforced' : 'Auth API unreachable',
-      href: '/admin/system',
-    },
-    {
-      id: 'email',
-      label: 'Email',
-      status: !queueKnown ? 'unknown' : queue.failedCount > 0 ? 'degraded' : 'healthy',
-      lastChecked,
-      summary: !queueKnown ? 'Status unavailable' : queue.failedCount > 0 ? `${queue.failedCount} failed` : 'Operational',
-      href: '/admin/communications?tab=queue',
-    },
-    {
-      id: 'queue',
-      label: 'Queue',
-      status: !queueKnown ? 'unknown' : queue.pendingCount > 0 ? 'degraded' : 'healthy',
-      lastChecked,
-      summary: !queueKnown ? 'Status unavailable' : `${queue.pendingCount} pending`,
-      href: '/admin/communications?tab=queue',
-    },
-    { id: 'notifications', label: 'Notifications', status: 'unknown', lastChecked, summary: 'No telemetry yet', href: '/admin/notifications' },
-    { id: 'scheduler', label: 'Scheduler', status: 'unknown', lastChecked, summary: 'No telemetry yet', href: '/admin/system' },
+    tile('database', 'Database', databaseHealth(signals), '/admin/system'),
+    tile('auth', 'Sign-in', auth, '/admin/system'),
+    tile('email', 'Email', emailHealth(signals), '/admin/communications?tab=email'),
+    tile('queue', 'Email queue', queueHealth(signals), '/admin/communications?tab=queue'),
+    tile('notifications', 'In-app notifications', notificationsHealth(signals), '/admin/communications?tab=in-app'),
+    tile('scheduler', 'Scheduler', schedulerHealth(signals), '/admin/system'),
   ]
 }

@@ -23,6 +23,7 @@ import { ADMIN_LIST_SWR_CONFIG } from '@/components/admin/shell/admin-swr-config
 import { apiPost, apiDelete } from '@/lib/api/client'
 import type { AdminAnnouncementsResponse } from '@/lib/api/contracts/admin'
 import type { SystemAnnouncementItem } from '@/lib/admin/announcements-service'
+import { formatDate } from '@/lib/admin/format'
 
 interface AdminAnnouncementsViewProps {
   initialAnnouncements: SystemAnnouncementItem[]
@@ -128,7 +129,7 @@ export function AdminAnnouncementsView({ initialAnnouncements }: AdminAnnounceme
       cell: (item) => (
         <div className="min-w-0 max-w-xs sm:max-w-md">
           <p className="text-xs font-bold text-admin-fg truncate">{item.title}</p>
-          <p className="text-[11px] text-admin-fg-muted line-clamp-1">{item.content}</p>
+          <p className="text-xs text-admin-fg-muted line-clamp-1">{item.content}</p>
         </div>
       ),
     },
@@ -136,7 +137,7 @@ export function AdminAnnouncementsView({ initialAnnouncements }: AdminAnnounceme
       header: 'Type',
       cell: (item) => (
         <span
-          className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold border ${
+          className={`px-2 py-0.5 rounded text-[10px] tabular-nums uppercase font-bold border ${
             item.type === 'warning'
               ? 'bg-amber-500/10 text-warning border-amber-500/30'
               : item.type === 'critical'
@@ -153,7 +154,7 @@ export function AdminAnnouncementsView({ initialAnnouncements }: AdminAnnounceme
     {
       header: 'Audience',
       cell: (item) => (
-        <span className="text-[11px] font-mono text-admin-fg-muted uppercase">
+        <span className="text-xs tabular-nums text-admin-fg-muted capitalize">
           {item.targetAudience === 'cohort'
             ? `Cohort (${item.targetCohortId || 'unspecified'})`
             : item.targetAudience}
@@ -173,20 +174,20 @@ export function AdminAnnouncementsView({ initialAnnouncements }: AdminAnnounceme
     {
       header: 'Schedule / Expiry',
       cell: (item) => (
-        <div className="text-[11px] text-admin-fg-muted space-y-0.5">
+        <div className="text-xs text-admin-fg-muted space-y-0.5">
           {item.scheduledAt && (
             <p className="flex items-center gap-1">
               <Clock className="w-3 h-3 text-admin-accent" />
-              {new Date(item.scheduledAt).toLocaleDateString()}
+              {formatDate(item.scheduledAt)}
             </p>
           )}
           {item.expiresAt ? (
             <p className="flex items-center gap-1">
               <Calendar className="w-3 h-3 text-admin-fg-subtle" />
-              Exp: {new Date(item.expiresAt).toLocaleDateString()}
+              Exp: {formatDate(item.expiresAt)}
             </p>
           ) : (
-            <span className="text-admin-fg-subtle text-[10px]">No expiry</span>
+            <span className="text-admin-fg-subtle text-xs">No expiry</span>
           )}
         </div>
       ),
@@ -206,7 +207,7 @@ export function AdminAnnouncementsView({ initialAnnouncements }: AdminAnnounceme
               setSelectedItem(null)
               setEditorOpen(true)
             }}
-            className="px-3 py-1.5 rounded-lg bg-admin-accent text-admin-accent-contrast hover:bg-admin-accent/90 text-xs font-bold transition-colors shadow-md inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-admin-accent text-admin-accent-fg hover:bg-admin-accent/90 text-xs font-bold transition-colors shadow-md inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             New Announcement
@@ -223,7 +224,7 @@ export function AdminAnnouncementsView({ initialAnnouncements }: AdminAnnounceme
                 onClick={() => setStatusFilter(tab)}
                 className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer capitalize ${
                   statusFilter === tab
-                    ? 'bg-admin-accent text-admin-accent-contrast'
+                    ? 'bg-admin-accent text-admin-accent-fg'
                     : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
                 }`}
               >

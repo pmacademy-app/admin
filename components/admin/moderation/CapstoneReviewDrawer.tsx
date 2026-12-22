@@ -13,6 +13,7 @@ import { apiPost } from '@/lib/api/client'
 import { computeReviewAge } from '@/lib/admin/capstone-review-aging'
 import { getCapstoneDefinition } from '@/config/capstones'
 import type { AdminCapstoneRow } from '@/lib/admin/achievements-aggregation'
+import { formatDate, formatNumber } from '@/lib/admin/format'
 
 interface CapstoneReviewDrawerProps {
   capstoneId: string | null
@@ -116,27 +117,27 @@ export function CapstoneReviewDrawer({ capstoneId, capstone, isOpen, onClose }: 
                 label={capstone.status.toUpperCase()}
               />
               {capstone.isPublic ? (
-                <span className="px-2 py-0.5 rounded bg-admin-success-soft text-admin-success text-[10px] font-bold border border-admin-success/25">
+                <span className="px-2 py-0.5 rounded bg-admin-success-soft text-admin-success text-xs font-bold border border-admin-success/25">
                   Public on portfolio
                 </span>
               ) : (
                 capstone.status === 'reviewed' && (
-                  <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-[10px] font-bold border border-admin-border">
+                  <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-xs font-bold border border-admin-border">
                     Kept private
                   </span>
                 )
               )}
-              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border">
-                {capstone.wordCount.toLocaleString()} words
+              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border">
+                {formatNumber(capstone.wordCount)} words
               </span>
-              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border">
-                Submitted {new Date(capstone.submittedAt).toLocaleDateString()}
+              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border">
+                Submitted {formatDate(capstone.submittedAt)}
               </span>
               {(() => {
                 const age = computeReviewAge(capstone.submittedAt, capstone.reviewedAt)
                 return (
                   <span
-                    className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border"
+                    className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border"
                     title={
                       age.awaitingReview
                         ? 'Elapsed time since submission (not a review deadline).'
@@ -157,12 +158,12 @@ export function CapstoneReviewDrawer({ capstoneId, capstone, isOpen, onClose }: 
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-admin-fg truncate">{capstone.learnerName}</p>
-                  <p className="text-[11px] font-mono text-admin-fg-muted truncate">{capstone.moduleSlug}</p>
+                  <p className="text-xs font-mono text-admin-fg-muted truncate">{capstone.moduleSlug}</p>
                 </div>
               </div>
               <Link
                 href={`/admin/users?userId=${encodeURIComponent(capstone.userId || '')}`}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface hover:bg-admin-surface-raised text-admin-fg-muted hover:text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface hover:bg-admin-surface-raised text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors shrink-0"
               >
                 <User className="w-3 h-3" /> View learner
               </Link>
@@ -170,7 +171,7 @@ export function CapstoneReviewDrawer({ capstoneId, capstone, isOpen, onClose }: 
 
             {/* Content */}
             <div className="space-y-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-admin-fg-muted flex items-center gap-1.5">
+              <h3 className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5">
                 <FileCheck2 className="w-3.5 h-3.5" /> Submission Content
               </h3>
               <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 max-h-96 overflow-y-auto">
@@ -182,10 +183,10 @@ export function CapstoneReviewDrawer({ capstoneId, capstone, isOpen, onClose }: 
             {requirements.length > 0 && (
               <div className="space-y-3 pt-2 border-t border-admin-border">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-admin-fg-muted">
+                  <h3 className="text-xs font-medium text-admin-fg-muted">
                     Rubric Scoring (0 to 3)
                   </h3>
-                  <span className="text-[11px] text-admin-fg-muted font-mono">
+                  <span className="text-xs text-admin-fg-muted tabular-nums">
                     {Object.keys(scores).length} of {requirements.length} scored
                   </span>
                 </div>
@@ -197,7 +198,7 @@ export function CapstoneReviewDrawer({ capstoneId, capstone, isOpen, onClose }: 
                     >
                       <div>
                         <p className="text-xs font-bold text-admin-fg">{req.label}</p>
-                        <p className="text-[11px] text-admin-fg-muted leading-relaxed">{req.description}</p>
+                        <p className="text-xs text-admin-fg-muted leading-relaxed">{req.description}</p>
                       </div>
                       <div className="flex flex-wrap gap-2 pt-1" role="radiogroup" aria-label={req.label}>
                         {[0, 1, 2, 3].map((score) => {
@@ -229,10 +230,10 @@ export function CapstoneReviewDrawer({ capstoneId, capstone, isOpen, onClose }: 
             {/* Written Feedback */}
             <div className="space-y-2 pt-2 border-t border-admin-border">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-admin-fg-muted">
+                <h3 className="text-xs font-medium text-admin-fg-muted">
                   Written Feedback
                 </h3>
-                <span className="text-[11px] text-admin-fg-muted font-mono">
+                <span className="text-xs text-admin-fg-muted tabular-nums">
                   {feedback.length} / 4000
                 </span>
               </div>

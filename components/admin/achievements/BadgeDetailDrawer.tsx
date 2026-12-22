@@ -6,6 +6,7 @@ import { Award, Users, Target, ArrowRight } from 'lucide-react'
 import { AdminDrawer } from '@/components/admin/ui/AdminDrawer'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import type { AdminBadgeDetail } from '@/lib/admin/achievements-service'
+import { formatDate, formatNumber } from '@/lib/admin/format'
 
 interface BadgeDetailDrawerProps {
   badgeKey: string | null
@@ -44,24 +45,24 @@ export function BadgeDetailDrawer({ badgeKey, badge, isOpen, onClose }: BadgeDet
           {/* Award stats */}
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-              <span className="text-[11px] font-semibold text-admin-fg-muted uppercase tracking-wider flex items-center gap-1.5">
+              <span className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5">
                 <Award className="w-3.5 h-3.5 text-admin-accent" /> Earned By
               </span>
-              <p className="text-2xl font-extrabold text-admin-fg">{badge.awardCount.toLocaleString()}</p>
-              <span className="text-[11px] text-admin-fg-muted">learners</span>
+              <p className="text-2xl font-bold text-admin-fg">{formatNumber(badge.awardCount)}</p>
+              <span className="text-xs text-admin-fg-muted">learners</span>
             </div>
             <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-              <span className="text-[11px] font-semibold text-admin-fg-muted uppercase tracking-wider flex items-center gap-1.5">
+              <span className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5">
                 <Target className="w-3.5 h-3.5 text-admin-info" /> Target
               </span>
-              <p className="text-2xl font-extrabold text-admin-fg">{badge.targetGoal}</p>
-              <span className="text-[11px] text-admin-fg-muted">per criteria</span>
+              <p className="text-2xl font-bold text-admin-fg">{badge.targetGoal}</p>
+              <span className="text-xs text-admin-fg-muted">per criteria</span>
             </div>
           </div>
 
           {/* Recent earners */}
           <div className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-admin-fg-muted flex items-center gap-1.5">
+            <h3 className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5" /> Recent Earners
             </h3>
             {badge.earners.length === 0 ? (
@@ -76,13 +77,13 @@ export function BadgeDetailDrawer({ badgeKey, badge, isOpen, onClose }: BadgeDet
                   <li key={`${earner.userId}-${earner.earnedAt}`} className="flex items-center justify-between gap-3 bg-admin-surface px-4 py-3">
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-admin-fg truncate">{earner.learnerName}</p>
-                      <p className="text-[11px] font-mono text-admin-fg-muted">
-                        {new Date(earner.earnedAt).toLocaleDateString()}
+                      <p className="text-xs tabular-nums text-admin-fg-muted">
+                        {formatDate(earner.earnedAt)}
                       </p>
                     </div>
                     <Link
                       href={`/admin/users?userId=${encodeURIComponent(earner.userId)}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors shrink-0"
                     >
                       View learner <ArrowRight className="w-3 h-3" />
                     </Link>

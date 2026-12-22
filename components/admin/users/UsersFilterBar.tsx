@@ -57,7 +57,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
           <SlidersHorizontal className="w-3.5 h-3.5" />
           Filters
           {hasActiveFilters && (
-            <span className="px-1.5 rounded-full bg-admin-accent text-admin-accent-fg text-[10px] font-bold">
+            <span className="px-1.5 rounded-full bg-admin-accent text-admin-accent-fg text-xs font-bold">
               {activeChips.length}
             </span>
           )}
@@ -77,7 +77,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
         {activeChips.map((chip) => (
           <span
             key={chip}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-admin-surface-raised border border-admin-border text-[11px] font-semibold text-admin-fg-muted"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-admin-surface-raised border border-admin-border text-xs font-semibold text-admin-fg-muted"
           >
             {chip}
           </span>
@@ -89,7 +89,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
           {/* Row 1 — Basic account filters */}
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Verification</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Verification</span>
               <select
                 value={filters.verification || ''}
                 onChange={(e) => set({ verification: (e.target.value || undefined) as AdminUserFilters['verification'] })}
@@ -102,7 +102,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
             </label>
 
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Role</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Role</span>
               <select
                 value={filters.role || ''}
                 onChange={(e) => set({ role: (e.target.value || undefined) as AdminUserFilters['role'] })}
@@ -115,7 +115,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
             </label>
 
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Progress</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Progress</span>
               <select
                 value={filters.progress || ''}
                 onChange={(e) => set({ progress: (e.target.value || undefined) as AdminUserFilters['progress'] })}
@@ -129,7 +129,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
             </label>
 
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Onboarding</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Onboarding</span>
               <select
                 value={filters.onboardingStatus || ''}
                 onChange={(e) => set({ onboardingStatus: (e.target.value || undefined) as AdminUserFilters['onboardingStatus'] })}
@@ -142,7 +142,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
             </label>
 
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Min level</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Min level</span>
               <input
                 type="number"
                 min={1}
@@ -162,7 +162,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
           {/* Row 2 — Activity period */}
           <div className="grid grid-cols-2 md:grid-cols-2 xl:grid-cols-4 gap-3">
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Active in last</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Active in last</span>
               <select
                 value={filters.activeLastDays !== undefined ? String(filters.activeLastDays) : (filters.activity === 'active' ? '30' : '')}
                 onChange={(e) => {
@@ -180,7 +180,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
             </label>
 
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Inactive for</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Inactive for</span>
               <select
                 value={filters.inactiveLastDays !== undefined ? String(filters.inactiveLastDays) : (filters.activity === 'inactive' ? '30' : '')}
                 onChange={(e) => {
@@ -198,7 +198,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
             </label>
 
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Joined</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Joined</span>
               <div className="flex items-center gap-1.5">
                 <AdminDatePicker
                   value={filters.joinedFrom || ''}
@@ -217,7 +217,7 @@ export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilte
             </label>
 
             <label className="space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Last active</span>
+              <span className="text-xs font-medium text-admin-fg-subtle">Last active</span>
               <div className="flex items-center gap-1.5">
                 <AdminDatePicker
                   value={filters.activeFrom || ''}

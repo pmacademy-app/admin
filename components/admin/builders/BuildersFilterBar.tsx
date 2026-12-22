@@ -24,7 +24,7 @@ interface BuildersFilterBarProps {
 
 const selectClass =
   'h-9 w-full rounded-lg border border-admin-border bg-admin-surface px-2.5 text-xs text-admin-fg transition-colors outline-none focus-visible:border-admin-accent/60 focus-visible:ring-2 focus-visible:ring-admin-accent/30'
-const labelClass = 'text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle'
+const labelClass = 'text-xs font-medium text-admin-fg-subtle'
 
 /**
  * Builders filters: status, type, submitted date range, search and sort. The bar holds no

@@ -9,6 +9,7 @@ import { CapstoneReviewDrawer } from '@/components/admin/moderation/CapstoneRevi
 import { computeReviewAge, type ReviewAgeTier } from '@/lib/admin/capstone-review-aging'
 import type { AdminCapstoneListRow, AdminCapstoneRow } from '@/lib/admin/achievements-aggregation'
 import type { ModerationParamsPatch } from '@/components/admin/moderation/ModerationWorkspace'
+import { formatDate, formatNumber } from '@/lib/admin/format'
 
 interface CapstonesViewProps {
   /** One server page, already filtered and in review-aging order (getCapstonesPage). */
@@ -68,7 +69,7 @@ export function CapstonesView({
       cell: (c) => (
         <div>
           <p className="font-bold text-admin-fg text-xs">{c.learnerName}</p>
-          <p className="text-[11px] text-admin-fg-muted font-mono">{c.moduleSlug}</p>
+          <p className="text-xs text-admin-fg-muted font-mono">{c.moduleSlug}</p>
         </div>
       ),
     },
@@ -77,7 +78,7 @@ export function CapstonesView({
       cell: (c) => (
         <div className="max-w-xs">
           <p className="text-xs font-semibold text-admin-fg truncate">{c.capstoneTitle}</p>
-          <p className="text-[11px] text-admin-fg-muted truncate">{c.moduleTitle}</p>
+          <p className="text-xs text-admin-fg-muted truncate">{c.moduleTitle}</p>
         </div>
       ),
     },
@@ -106,27 +107,27 @@ export function CapstonesView({
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-admin-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50 rounded"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-admin-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50 rounded"
           >
             View public page
             <ExternalLink className="w-3 h-3" aria-hidden="true" />
             <span className="sr-only">(opens in a new tab)</span>
           </a>
         ) : (
-          <span className="text-[11px] text-admin-fg-muted" title="Shown once the capstone is reviewed and public and the learner's portfolio is public.">
+          <span className="text-xs text-admin-fg-muted" title="Shown once the capstone is reviewed and public and the learner's portfolio is public.">
             —
           </span>
         ),
     },
     {
       header: 'Words',
-      cell: (c) => <span className="text-admin-fg-muted font-mono text-[11px]">{c.wordCount.toLocaleString()}</span>,
+      cell: (c) => <span className="text-admin-fg-muted tabular-nums text-xs">{formatNumber(c.wordCount)}</span>,
     },
     {
       header: 'Submitted',
       cell: (c) => (
-        <span className="text-admin-fg-muted font-mono text-[11px]">
-          {new Date(c.submittedAt).toLocaleDateString()}
+        <span className="text-admin-fg-muted tabular-nums text-xs">
+          {formatDate(c.submittedAt)}
         </span>
       ),
     },
@@ -135,7 +136,7 @@ export function CapstonesView({
       cell: (c) => {
         const age = computeReviewAge(c.submittedAt, c.reviewedAt)
         return (
-          <span className={`font-mono text-[11px] ${AGE_TIER_CLASS[age.tier]}`} title={
+          <span className={`tabular-nums text-xs ${AGE_TIER_CLASS[age.tier]}`} title={
             age.awaitingReview
               ? 'Elapsed time since submission (not a review deadline).'
               : 'Time from submission to first review.'
@@ -168,7 +169,7 @@ export function CapstonesView({
         ))}
       </div>
 
-      <p className="text-[11px] text-admin-fg-muted">
+      <p className="text-xs text-admin-fg-muted">
         Publishing refreshes the share card for the learner&apos;s public capstone page.
       </p>
 

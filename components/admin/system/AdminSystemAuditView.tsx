@@ -9,11 +9,11 @@ import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
 import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
 import { AdminAuditEntryDrawer } from '@/components/admin/system/AdminAuditEntryDrawer'
-import { useIsMounted } from '@/lib/admin/use-is-mounted'
 import { useApiQuery } from '@/lib/api/hooks'
 import { ADMIN_LIST_SWR_CONFIG } from '@/components/admin/shell/admin-swr-config'
 import type { AdminAuditEntry, AdminAuditLogResult } from '@/lib/admin/types'
 import type { AdminSystemAuditLogResponse } from '@/lib/api/contracts/admin'
+import { formatDateTime } from '@/lib/admin/format'
 
 interface AdminSystemAuditViewProps {
   initial: AdminAuditLogResult
@@ -33,8 +33,6 @@ export function AdminSystemAuditView({ initial }: AdminSystemAuditViewProps) {
   const [to, setTo] = useState('')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<AdminAuditEntry | null>(null)
-  const mounted = useIsMounted()
-
   // Convert local date string (YYYY-MM-DD) to UTC ISO range for API.
   // The AdminDatePicker returns local dates; we convert to UTC midnight boundaries.
   const toUtcRange = (dateStr: string, endOfDay = false) => {
@@ -74,19 +72,10 @@ export function AdminSystemAuditView({ initial }: AdminSystemAuditViewProps) {
     void revalidateAudit()
   }, [revalidateAudit])
 
-  const formatDateTime = (iso: string) => {
-    if (!mounted || !iso) return ''
-    try {
-      return new Date(iso).toLocaleString()
-    } catch {
-      return iso
-    }
-  }
-
   const columns: Column<AdminAuditEntry>[] = [
     {
       header: 'Time',
-      cell: (e) => <span className="font-mono text-[11px] text-admin-fg-muted">{formatDateTime(e.createdAt)}</span>,
+      cell: (e) => <span className="tabular-nums text-xs text-admin-fg-muted">{formatDateTime(e.createdAt)}</span>,
     },
     {
       header: 'Admin',
@@ -94,14 +83,14 @@ export function AdminSystemAuditView({ initial }: AdminSystemAuditViewProps) {
     },
     {
       header: 'Action',
-      cell: (e) => <span className="font-mono text-[11px] text-admin-accent font-semibold">{e.action}</span>,
+      cell: (e) => <span className="font-mono text-xs text-admin-accent font-semibold">{e.action}</span>,
     },
     {
       header: 'Target',
       cell: (e) => (
         <div className="min-w-0">
           <p className="text-xs text-admin-fg">{e.targetResource}</p>
-          {e.targetId && <p className="text-[10px] font-mono text-admin-fg-subtle truncate max-w-[200px]">{e.targetId}</p>}
+          {e.targetId && <p className="text-xs font-mono text-admin-fg-subtle truncate max-w-[200px]">{e.targetId}</p>}
         </div>
       ),
     },
@@ -168,7 +157,7 @@ export function AdminSystemAuditView({ initial }: AdminSystemAuditViewProps) {
           />
         </div>
         <div className="flex items-center justify-between">
-          <p className="text-[11px] text-admin-fg-muted">{data.total} entries</p>
+          <p className="text-xs text-admin-fg-muted">{data.total} entries</p>
           <button
             type="button"
             onClick={refresh}
@@ -218,10 +207,10 @@ export function AdminSystemAuditView({ initial }: AdminSystemAuditViewProps) {
       {data.entries.length === 0 && !data.failed && !error && !loading && (
         <div className="p-4 rounded-xl bg-admin-info-soft border border-admin-info/25 flex items-start gap-3">
           <Info className="w-4 h-4 text-admin-info shrink-0 mt-0.5" />
-          <div className="text-[11px] text-admin-fg leading-relaxed space-y-1">
-            <p className="font-bold text-admin-info uppercase tracking-wider">Audit Logging</p>
+          <div className="text-xs text-admin-fg leading-relaxed space-y-1">
+            <p className="font-semibold text-admin-info">Audit Logging</p>
             <p>
-              The <span className="font-mono">admin_audit_logs</span> table exists but writes are not yet wired to
+              The <span className="tabular-nums">admin_audit_logs</span> table exists but writes are not yet wired to
               administrative actions. This view is read-only and will populate once persistence is enabled.
             </p>
           </div>

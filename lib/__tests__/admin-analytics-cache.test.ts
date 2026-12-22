@@ -87,14 +87,14 @@ describe('AnalyticsService.getAnalyticsWorkspaceData cache', () => {
     })
     expect(ANALYTICS_CACHE_SECONDS).toBe(90)
     expect(cacheState.calls).toHaveLength(1)
-    expect(cacheState.calls[0].keyParts).toEqual(['v1', 'admin-analytics', 'custom', '2026-09-01', '2026-09-30', 'base'])
+    expect(cacheState.calls[0].keyParts).toEqual(['v2', 'admin-analytics', 'custom', '2026-09-01', '2026-09-30', 'base'])
     expect(cacheState.calls[0].options).toEqual({ revalidate: 90, tags: ['admin-analytics'] })
   })
 
   it('applies the same defaults as before (30d, overview) to the key', async () => {
     await AnalyticsService.getAnalyticsWorkspaceData()
     // A preset ignores from/to, so they are not in its key.
-    expect(cacheState.calls[0].keyParts).toEqual(['v1', 'admin-analytics', '30d', 'base'])
+    expect(cacheState.calls[0].keyParts).toEqual(['v2', 'admin-analytics', '30d', 'base'])
     expect(compute).toHaveBeenCalledWith({ rangeKey: '30d', from: null, to: null, tab: 'overview' })
   })
 
@@ -146,7 +146,7 @@ describe('AnalyticsService.getAnalyticsWorkspaceData cache', () => {
     await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '7d', from: 'x', to: 'y' })
     expect(compute).toHaveBeenCalledTimes(1)
     expect(compute).toHaveBeenCalledWith({ rangeKey: '7d', from: null, to: null, tab: 'overview' })
-    expect(cacheState.calls[0].keyParts).toEqual(['v1', 'admin-analytics', '7d', 'base'])
+    expect(cacheState.calls[0].keyParts).toEqual(['v2', 'admin-analytics', '7d', 'base'])
   })
 
   it.each([
@@ -158,7 +158,7 @@ describe('AnalyticsService.getAnalyticsWorkspaceData cache', () => {
     const data = await AnalyticsService.getAnalyticsWorkspaceData(params as never)
     expect(data.failed).toBeUndefined()
     expect(compute).toHaveBeenCalledWith({ rangeKey: '30d', from: null, to: null, tab: 'overview' })
-    expect(cacheState.calls[0].keyParts).toEqual(['v1', 'admin-analytics', '30d', 'base'])
+    expect(cacheState.calls[0].keyParts).toEqual(['v2', 'admin-analytics', '30d', 'base'])
   })
 
   it('does not throw on unparseable custom dates when the real computation runs', async () => {

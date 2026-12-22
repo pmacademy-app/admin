@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react'
 import { AlertCircle, AlertTriangle, ShieldAlert, Filter, RefreshCw, Clock, Inbox, ChevronDown, ChevronRight } from 'lucide-react'
-import { useIsMounted } from '@/lib/admin/use-is-mounted'
 import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { AdminIncidentDetails, AdminRegressionBadge } from '@/components/admin/system/AdminIncidentDetails'
@@ -10,6 +9,7 @@ import { useApiQuery } from '@/lib/api/hooks'
 import { ADMIN_ALERTS_SWR_CONFIG } from '@/components/admin/shell/admin-swr-config'
 import { apiPatch } from '@/lib/api/client'
 import type { AdminSystemAlertsResponse } from '@/lib/api/contracts/admin'
+import { formatDateTime } from '@/lib/admin/format'
 
 export interface SystemErrorAlert {
   id: string
@@ -82,8 +82,6 @@ export function AdminSystemAlertsView() {
   const [providerFilter, setProviderFilter] = useState<string>('all')
   const [appFilter, setAppFilter] = useState<string>('all')
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  const mounted = useIsMounted()
-
   const toggleExpanded = (id: string) =>
     setExpanded((prev) => {
       const next = new Set(prev)
@@ -112,15 +110,6 @@ export function AdminSystemAlertsView() {
   const refresh = React.useCallback(() => {
     void revalidateAlerts()
   }, [revalidateAlerts])
-
-  const formatDateTime = (iso: string) => {
-    if (!mounted || !iso) return ''
-    try {
-      return new Date(iso).toLocaleString()
-    } catch {
-      return iso
-    }
-  }
 
   const providerOptions = React.useMemo(() => {
     const found = new Set<string>()
@@ -171,7 +160,7 @@ export function AdminSystemAlertsView() {
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-bold text-admin-fg">System Errors &amp; Alerts</h2>
               {unackCriticalCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-admin-danger text-admin-fg text-[10px] font-extrabold">
+                <span className="px-2 py-0.5 rounded-full bg-admin-danger text-admin-fg text-xs font-bold">
                   {unackCriticalCount} Critical
                 </span>
               )}
@@ -400,19 +389,19 @@ export function AdminSystemAlertsView() {
                           {alert.severity}
                         </span>
 
-                        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-[10px] font-mono uppercase">
+                        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-xs tabular-nums capitalize">
                           {alert.category}
                         </span>
 
                         {alert.kind && (
-                          <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg text-[10px] font-mono">
+                          <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg text-xs tabular-nums">
                             {alert.kind.replace(/_/g, ' ')}
                           </span>
                         )}
 
                         {alert.retryability && (
                           <span
-                            className="px-2 py-0.5 rounded border border-admin-border text-admin-fg-muted text-[10px]"
+                            className="px-2 py-0.5 rounded border border-admin-border text-admin-fg-muted text-xs"
                             title={RETRYABILITY_LABELS[alert.retryability] || alert.retryability}
                           >
                             {RETRYABILITY_LABELS[alert.retryability] || alert.retryability}
@@ -420,7 +409,7 @@ export function AdminSystemAlertsView() {
                         )}
 
                         {typeof alert.occurrence_count === 'number' && alert.occurrence_count > 1 && (
-                          <span className="px-2 py-0.5 rounded bg-admin-warning-soft text-admin-warning text-[10px] font-bold">
+                          <span className="px-2 py-0.5 rounded bg-admin-warning-soft text-admin-warning text-xs font-bold">
                             ×{alert.occurrence_count}
                           </span>
                         )}
@@ -429,18 +418,18 @@ export function AdminSystemAlertsView() {
 
                         <span className="text-xs font-bold text-admin-fg font-mono">{alert.operation}</span>
 
-                        <span className="text-[11px] text-admin-fg-muted flex items-center gap-1 ml-auto sm:ml-0">
+                        <span className="text-xs text-admin-fg-muted flex items-center gap-1 ml-auto sm:ml-0">
                           <Clock className="w-3 h-3" />
                           {formatDateTime(alert.timestamp)}
                         </span>
                       </div>
 
-                      <p className="text-xs font-mono text-admin-fg mt-2 break-all bg-admin-bg/60 p-2 rounded border border-admin-border">
+                      <p className="text-xs tabular-nums text-admin-fg mt-2 break-all bg-admin-bg/60 p-2 rounded border border-admin-border">
                         {alert.message}
                       </p>
 
                       {alert.next_action && (
-                        <p className="mt-2 rounded border border-admin-info/25 bg-admin-info-soft/40 p-2 text-[11px] leading-relaxed text-admin-fg">
+                        <p className="mt-2 rounded border border-admin-info/25 bg-admin-info-soft/40 p-2 text-xs leading-relaxed text-admin-fg">
                           <span className="font-bold">Next step: </span>
                           {alert.next_action}
                         </p>
@@ -449,13 +438,13 @@ export function AdminSystemAlertsView() {
                       {alert.first_seen_at &&
                         typeof alert.occurrence_count === 'number' &&
                         alert.occurrence_count > 1 && (
-                          <p className="mt-2 text-[11px] text-admin-fg-muted">
+                          <p className="mt-2 text-xs text-admin-fg-muted">
                             Seen {alert.occurrence_count} times, first at {formatDateTime(alert.first_seen_at)}
                           </p>
                         )}
 
                       {alertContext(alert).length > 0 && (
-                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-admin-fg-muted mt-2 font-mono">
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-admin-fg-muted mt-2 tabular-nums">
                           {alertContext(alert).map((entry) => (
                             <span key={entry.label}>
                               {entry.label}: {entry.value}
@@ -469,7 +458,7 @@ export function AdminSystemAlertsView() {
                         onClick={() => toggleExpanded(alert.id)}
                         aria-expanded={expanded.has(alert.id)}
                         aria-controls={`alert-details-${alert.id}`}
-                        className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-admin-accent hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50 rounded"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-admin-accent hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50 rounded"
                       >
                         {expanded.has(alert.id) ? (
                           <ChevronDown className="w-3 h-3" aria-hidden="true" />

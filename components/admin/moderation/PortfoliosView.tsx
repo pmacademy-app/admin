@@ -145,12 +145,12 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
             <div className="flex items-center gap-2">
               <span className="font-semibold text-admin-fg truncate text-xs">{p.learnerName}</span>
               {p.isFellow && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-success border border-emerald-500/25">
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-bold bg-emerald-500/10 text-success border border-emerald-500/25">
                   <GraduationCap className="w-3 h-3" /> Fellow
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-admin-fg-muted font-mono">
+            <div className="flex items-center gap-1.5 text-xs text-admin-fg-muted tabular-nums">
               <span>@{p.username || 'no-username'}</span>
               <span>•</span>
               <span className="truncate max-w-[140px]">{p.email}</span>
@@ -162,7 +162,7 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
     {
       header: 'Headline / Bio',
       cell: (p) => (
-        <div className="max-w-xs text-[11px] text-admin-fg-muted line-clamp-2 leading-relaxed">
+        <div className="max-w-xs text-xs text-admin-fg-muted line-clamp-2 leading-relaxed">
           {p.bio || <span className="italic text-admin-fg-subtle">No bio provided</span>}
         </div>
       ),
@@ -170,7 +170,7 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
     {
       header: 'Applied Projects',
       cell: (p) => (
-        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-[11px] font-medium text-admin-fg">
+        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-xs font-medium text-admin-fg">
           <FileCheck2 className="w-3 h-3 text-admin-accent" />
           <span>{p.capstoneCount} {p.capstoneCount === 1 ? 'Project' : 'Projects'}</span>
         </div>
@@ -180,12 +180,12 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
       header: 'Verification Status',
       cell: (p) => (
         p.isFellow ? (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-success border border-emerald-500/25">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-500/10 text-success border border-emerald-500/25">
             <CheckCircle2 className="w-3.5 h-3.5" />
             Verified Fellow
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-amber-500/10 text-warning border border-amber-500/25">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-amber-500/10 text-warning border border-amber-500/25">
             <Clock className="w-3.5 h-3.5" />
             Pending Review
           </span>
@@ -201,12 +201,12 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg text-[11px] font-medium border border-admin-border hover:border-admin-accent/40 transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg text-xs font-medium border border-admin-border hover:border-admin-accent/40 transition-colors"
           >
             <ExternalLink className="w-3 h-3 text-admin-accent" /> Open ↗
           </a>
         ) : (
-          <span className="text-admin-fg-subtle text-[11px]">No username</span>
+          <span className="text-admin-fg-subtle text-xs">No username</span>
         ),
     },
     {
@@ -223,7 +223,7 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
                 type="button"
                 disabled={isLoading}
                 onClick={() => setUnverifyTarget(p)}
-                className="px-2.5 py-1 rounded text-[11px] font-semibold bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-danger border border-admin-border hover:border-admin-danger/30 transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                className="px-2.5 py-1 rounded text-xs font-semibold bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-danger border border-admin-border hover:border-admin-danger/30 transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
               >
                 {isLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
                 <span>Unverify</span>
@@ -238,7 +238,7 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
               type="button"
               disabled={isLoading}
               onClick={() => handleToggleVerification(p, true)}
-              className="px-3 py-1 rounded text-[11px] font-semibold bg-admin-accent-soft hover:bg-admin-accent/20 text-admin-accent border border-admin-accent/30 transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 shadow-xs"
+              className="px-3 py-1 rounded text-xs font-semibold bg-admin-accent-soft hover:bg-admin-accent/20 text-admin-accent border border-admin-accent/30 transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 shadow-xs"
             >
               {isLoading ? (
                 <Loader2 className="w-3 h-3 animate-spin text-admin-accent" />
@@ -266,15 +266,15 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-admin-fg-muted uppercase tracking-wider">
+            <span className="text-xs font-medium text-admin-fg-muted">
               Pending Verification
             </span>
             <div className="p-1.5 rounded-lg bg-amber-500/15 text-warning">
               <Clock className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-2xl font-black text-admin-fg mt-2 font-mono">{pendingCount}</p>
-          <p className="text-[11px] text-admin-fg-subtle mt-0.5">Public portfolios awaiting review</p>
+          <p className="text-2xl font-bold text-admin-fg mt-2 tabular-nums">{pendingCount}</p>
+          <p className="text-xs text-admin-fg-subtle mt-0.5">Public portfolios awaiting review</p>
         </div>
 
         {/* Verified Portfolios */}
@@ -286,15 +286,15 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-admin-fg-muted uppercase tracking-wider">
+            <span className="text-xs font-medium text-admin-fg-muted">
               Verified Fellows
             </span>
             <div className="p-1.5 rounded-lg bg-emerald-500/15 text-success">
               <GraduationCap className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-2xl font-black text-admin-fg mt-2 font-mono">{verifiedCount}</p>
-          <p className="text-[11px] text-admin-fg-subtle mt-0.5">Designated PM Fellows</p>
+          <p className="text-2xl font-bold text-admin-fg mt-2 tabular-nums">{verifiedCount}</p>
+          <p className="text-xs text-admin-fg-subtle mt-0.5">Designated PM Fellows</p>
         </div>
 
         {/* Total Public Portfolios */}
@@ -306,15 +306,15 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-admin-fg-muted uppercase tracking-wider">
+            <span className="text-xs font-medium text-admin-fg-muted">
               Total Public Portfolios
             </span>
             <div className="p-1.5 rounded-lg bg-admin-accent-soft text-admin-accent">
               <Globe className="w-4 h-4" />
             </div>
           </div>
-          <p className="text-2xl font-black text-admin-fg mt-2 font-mono">{totalCount}</p>
-          <p className="text-[11px] text-admin-fg-subtle mt-0.5">Active public portfolios directory</p>
+          <p className="text-2xl font-bold text-admin-fg mt-2 tabular-nums">{totalCount}</p>
+          <p className="text-xs text-admin-fg-subtle mt-0.5">Active public portfolios directory</p>
         </div>
       </div>
 
@@ -334,7 +334,7 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
           >
             <Clock className="w-3.5 h-3.5" />
             <span>Pending Verification</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-admin-surface-raised font-mono">
+            <span className="px-1.5 py-0.2 rounded-full text-xs bg-admin-surface-raised tabular-nums">
               {pendingCount}
             </span>
           </button>
@@ -351,7 +351,7 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
             <span>Verified</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-admin-surface-raised font-mono">
+            <span className="px-1.5 py-0.2 rounded-full text-xs bg-admin-surface-raised tabular-nums">
               {verifiedCount}
             </span>
           </button>
@@ -368,7 +368,7 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
           >
             <Globe className="w-3.5 h-3.5" />
             <span>All Public</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-admin-surface-raised font-mono">
+            <span className="px-1.5 py-0.2 rounded-full text-xs bg-admin-surface-raised tabular-nums">
               {totalCount}
             </span>
           </button>
@@ -420,7 +420,7 @@ export function PortfoliosView({ initialPortfolios, counts, status, q, onParamsC
             <Link
               href={`/admin/users?userId=${encodeURIComponent(p.userId)}`}
               onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors"
             >
               <User className="w-3 h-3" /> Inspect
             </Link>

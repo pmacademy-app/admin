@@ -1,3 +1,5 @@
+import type { CronJobHealth } from './cron-jobs'
+
 /**
  * Prodily Admin Console Data Types & Interfaces
  */
@@ -229,8 +231,8 @@ export interface AdminUserDetail extends AdminUserOverview {
 
 export interface AdminSystemHealth {
   status: 'healthy' | 'degraded' | 'down'
+  /** -1 when the database could not be reached. */
   databaseLatencyMs: number
-  activeCronJobsCount: number
   queuePendingItemsCount: number
   failedNotifications24h: number
   lastCheckedAt: string
@@ -306,6 +308,9 @@ export interface AdminDateRange {
 }
 
 /** One actionable item in the dashboard Attention Center. */
+/** `unknown` = a signal could not be read, which is not the same as healthy. */
+export type AdminSystemStatus = 'healthy' | 'degraded' | 'down' | 'unknown'
+
 export interface AdminAttentionItem {
   id: string
   label: string
@@ -530,10 +535,7 @@ export interface AdminSystemIntegration {
 }
 
 /** One configured cron job (scheduler run telemetry is not available). */
-export interface AdminCronJob {
-  name: string
-  path: string
-}
+export type AdminCronJob = CronJobHealth
 
 /** Complete payload for the System Health tab (spec §44). */
 export interface AdminSystemHealthOverview {

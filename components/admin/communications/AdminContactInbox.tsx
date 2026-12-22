@@ -20,6 +20,7 @@ import { AdminPagination } from '@/components/admin/ui/AdminPagination'
 import { useAdminToast } from '@/components/admin/shell/admin-toast'
 import { cn } from '@/lib/utils'
 import { apiPatch } from '@/lib/api/client'
+import { formatDate, formatDateTime } from '@/lib/admin/format'
 
 export interface ContactMessageItem {
   id: string
@@ -195,7 +196,7 @@ export function AdminContactInbox({ initialMessages }: AdminContactInboxProps) {
                 className={cn(
                   'px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer',
                   statusFilter === tab.key
-                    ? 'bg-admin-accent text-admin-accent-contrast'
+                    ? 'bg-admin-accent text-admin-accent-fg'
                     : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
                 )}
               >
@@ -221,7 +222,7 @@ export function AdminContactInbox({ initialMessages }: AdminContactInboxProps) {
 
           {/* Topic / read / date filters */}
           <div className="p-3 rounded-xl bg-admin-bg/60 border border-admin-border space-y-2.5">
-            <p className="flex items-center gap-1.5 text-[10px] font-bold text-admin-fg-muted uppercase tracking-wider">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-admin-fg-muted">
               <Filter className="w-3 h-3" /> Filters
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -310,15 +311,15 @@ export function AdminContactInbox({ initialMessages }: AdminContactInboxProps) {
                           )}
                           <span className="text-xs font-bold text-admin-fg truncate">{msg.subject}</span>
                         </span>
-                        <span className="text-[10px] font-mono text-admin-fg-subtle shrink-0">
-                          {new Date(msg.created_at).toLocaleDateString()}
+                        <span className="text-xs tabular-nums text-admin-fg-subtle shrink-0">
+                          {formatDate(msg.created_at)}
                         </span>
                       </div>
-                      <p className="text-[11px] text-admin-fg-muted truncate mt-0.5">
+                      <p className="text-xs text-admin-fg-muted truncate mt-0.5">
                         {msg.name} · {msg.email}
                       </p>
                       <div className="flex items-center justify-between gap-2 mt-1.5">
-                        <span className="px-1.5 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[9px] border border-admin-border uppercase tracking-wider">
+                        <span className="px-1.5 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border capitalize">
                           {msg.category}
                         </span>
                         {statusBadge(msg.status)}
@@ -380,18 +381,18 @@ export function AdminContactInbox({ initialMessages }: AdminContactInboxProps) {
 
                 <div className="flex flex-wrap items-center gap-2">
                   {statusBadge(selected.status)}
-                  <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border uppercase tracking-wider">
+                  <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border capitalize">
                     {selected.category}
                   </span>
-                  <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border">
+                  <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border">
                     {selected.source === 'inbound_email' ? 'Direct Email' : 'Web Form'}
                   </span>
-                  <span className="text-[10px] font-mono text-admin-fg-subtle">
-                    {new Date(selected.created_at).toLocaleString()}
+                  <span className="text-xs tabular-nums text-admin-fg-subtle">
+                    {formatDateTime(selected.created_at)}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-[11px]">
+                <div className="flex items-center gap-1.5 text-xs">
                   {selected.user_id ? (
                     <span className="flex items-center gap-1 text-admin-success font-medium">
                       <UserCheck className="w-3 h-3" /> Authenticated ({selected.user_id})
@@ -407,7 +408,7 @@ export function AdminContactInbox({ initialMessages }: AdminContactInboxProps) {
               {/* Message body */}
               <div className="p-5 space-y-4">
                 <div className="space-y-1.5">
-                  <p className="text-xs font-bold text-admin-fg uppercase tracking-wider">Message Content</p>
+                  <p className="text-xs font-semibold text-admin-fg">Message Content</p>
                   <div className="p-4 rounded-xl bg-admin-bg border border-admin-border text-xs leading-relaxed text-admin-fg whitespace-pre-wrap">
                     {selected.message}
                   </div>
@@ -415,7 +416,7 @@ export function AdminContactInbox({ initialMessages }: AdminContactInboxProps) {
 
                 {/* Admin notes */}
                 <div className="space-y-2">
-                  <label htmlFor="admin-notes" className="block text-xs font-bold text-admin-fg uppercase tracking-wider">
+                  <label htmlFor="admin-notes" className="block text-xs font-semibold text-admin-fg">
                     Admin Operational Notes
                   </label>
                   <textarea

@@ -34,6 +34,7 @@ const createChain = (table: string) => {
     gte: vi.fn(() => chain),
     lte: vi.fn(() => chain),
     lt: vi.fn(() => chain),
+    like: vi.fn(() => chain),
     not: vi.fn(() => chain),
     order: vi.fn(() => chain),
     limit: vi.fn(() => chain),
@@ -408,14 +409,13 @@ describe('Phase 3 — Cache Invalidation, Verification State & Admin Correctness
       expect(health.databaseLatencyMs).toBe(-1)
     })
 
-    it('handles service role failure in AdminConsoleService.getConsoleShellContext returning systemOnline=false', async () => {
+    it('handles service role failure in AdminConsoleService.getConsoleShellContext by reporting the platform down', async () => {
       mockClientThrow = true
 
       const { AdminConsoleService } = await import('@/lib/admin/service')
       const shellContext = await AdminConsoleService.getConsoleShellContext()
 
-      expect(shellContext.systemOnline).toBe(false)
-      expect(shellContext.databaseLatencyMs).toBeNull()
+      expect(shellContext.systemStatus).toBe('down')
       expect(shellContext.attentionTotal).toBe(0)
     })
   })

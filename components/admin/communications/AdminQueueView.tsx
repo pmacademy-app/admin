@@ -18,6 +18,7 @@ import { useAdminToast } from '@/components/admin/shell/admin-toast'
 import { cn } from '@/lib/utils'
 import { apiPost } from '@/lib/api/client'
 import type { AdminEmailHistoryItem, AdminEmailHistoryResult } from '@/lib/admin/communications-service'
+import { formatDateTime, formatNumber } from '@/lib/admin/format'
 
 interface AdminQueueViewProps {
   history: AdminEmailHistoryResult
@@ -221,14 +222,14 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
       cell: (item) => (
         <div className="min-w-0">
           {item.toName && <p className="text-xs font-bold text-admin-fg truncate">{item.toName}</p>}
-          <p className="font-mono text-[11px] text-admin-fg-muted truncate">{item.toEmail}</p>
+          <p className="tabular-nums text-xs text-admin-fg-muted truncate">{item.toEmail}</p>
         </div>
       ),
     },
     {
       header: 'Template',
       cell: (item) => (
-        <span className="font-mono text-[11px] text-admin-accent font-semibold">{item.templateKey}</span>
+        <span className="font-mono text-xs text-admin-accent font-semibold">{item.templateKey}</span>
       ),
     },
     {
@@ -238,8 +239,8 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
     {
       header: 'Created',
       cell: (item) => (
-        <span className="font-mono text-[11px] text-admin-fg-muted">
-          {new Date(item.createdAt).toLocaleString()}
+        <span className="tabular-nums text-xs text-admin-fg-muted">
+          {formatDateTime(item.createdAt)}
         </span>
       ),
     },
@@ -248,7 +249,7 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
       className: 'text-right',
       headerClassName: 'text-right',
       cell: (item) => (
-        <span className="font-mono text-[11px] text-admin-fg-muted">
+        <span className="tabular-nums text-xs text-admin-fg-muted">
           {item.attemptCount}/{item.maxAttempts}
         </span>
       ),
@@ -268,7 +269,7 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
               e.stopPropagation()
               handleRetrySingle(item.id)
             }}
-            className="px-2.5 py-1 text-[11px] font-semibold rounded bg-admin-surface-raised border border-admin-border text-admin-fg hover:border-admin-accent hover:text-admin-accent transition-colors inline-flex items-center gap-1 cursor-pointer"
+            className="px-2.5 py-1 text-xs font-semibold rounded bg-admin-surface-raised border border-admin-border text-admin-fg hover:border-admin-accent hover:text-admin-accent transition-colors inline-flex items-center gap-1 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" /> Retry
           </button>
@@ -330,7 +331,7 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
       <AdminSection
         title="Email Queue Ledger"
         icon={RefreshCw}
-        meta={`${history.total.toLocaleString()} records`}
+        meta={`${formatNumber(history.total)} records`}
         bodyClassName="space-y-4"
       >
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -344,7 +345,7 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
                 className={cn(
                   'px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer',
                   status === tab.key
-                    ? 'bg-admin-accent text-admin-accent-contrast'
+                    ? 'bg-admin-accent text-admin-accent-fg'
                     : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
                 )}
               >
@@ -401,13 +402,13 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
                 <span className="text-xs text-admin-fg-muted">Status:</span>
                 <AdminEmailStatusBadge status={selected.status} />
               </div>
-              <span className="font-mono text-[10px] text-admin-fg-subtle">{selected.id}</span>
+              <span className="font-mono text-xs text-admin-fg-subtle">{selected.id}</span>
             </div>
 
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-admin-bg p-3 rounded-xl border border-admin-border">
               <div>
                 <dt className="text-admin-fg-muted">Recipient</dt>
-                <dd className="font-mono text-admin-fg font-semibold break-all">{selected.toEmail}</dd>
+                <dd className="tabular-nums text-admin-fg font-semibold break-all">{selected.toEmail}</dd>
               </div>
               <div>
                 <dt className="text-admin-fg-muted">Template</dt>
@@ -415,15 +416,15 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
               </div>
               <div>
                 <dt className="text-admin-fg-muted">Created</dt>
-                <dd className="text-admin-fg">{new Date(selected.createdAt).toLocaleString()}</dd>
+                <dd className="text-admin-fg">{formatDateTime(selected.createdAt)}</dd>
               </div>
               <div>
                 <dt className="text-admin-fg-muted">Last updated</dt>
-                <dd className="text-admin-fg">{new Date(selected.updatedAt).toLocaleString()}</dd>
+                <dd className="text-admin-fg">{formatDateTime(selected.updatedAt)}</dd>
               </div>
               <div>
                 <dt className="text-admin-fg-muted">Retry attempts</dt>
-                <dd className="font-mono text-admin-fg">
+                <dd className="tabular-nums text-admin-fg">
                   {selected.attemptCount} / {selected.maxAttempts}
                 </dd>
               </div>
@@ -432,10 +433,10 @@ export function AdminQueueView({ history }: AdminQueueViewProps) {
             {selected.errorMessage && (
               <div className="p-3.5 rounded-xl bg-admin-danger-soft border border-admin-danger/25 space-y-2">
                 <div className="flex items-center justify-between">
-                  <p className="text-[11px] font-bold text-admin-danger uppercase tracking-wider">Failure Diagnostic</p>
-                  <span className="text-[10px] font-mono text-admin-danger/80">Attempts exhausted</span>
+                  <p className="text-xs font-semibold text-admin-danger">Failure Diagnostic</p>
+                  <span className="text-xs tabular-nums text-admin-danger/80">Attempts exhausted</span>
                 </div>
-                <p className="text-xs text-admin-fg font-mono break-all leading-relaxed bg-admin-bg/60 p-2.5 rounded-lg border border-admin-danger/20">
+                <p className="text-xs text-admin-fg tabular-nums break-all leading-relaxed bg-admin-bg/60 p-2.5 rounded-lg border border-admin-danger/20">
                   {selected.errorMessage}
                 </p>
               </div>

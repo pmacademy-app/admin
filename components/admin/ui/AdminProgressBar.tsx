@@ -28,7 +28,7 @@ export function AdminProgressBar({
         <div className="flex items-center justify-between gap-2">
           {label && <span className="text-xs font-semibold text-admin-fg-muted truncate">{label}</span>}
           {showValue && (
-            <span className="text-[11px] font-mono font-bold text-admin-fg-subtle shrink-0">
+            <span className="text-xs tabular-nums font-bold text-admin-fg-subtle shrink-0">
               {clamped.toFixed(1)}%
             </span>
           )}

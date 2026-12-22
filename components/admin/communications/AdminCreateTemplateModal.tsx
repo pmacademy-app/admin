@@ -128,7 +128,7 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
                 placeholder="e.g. cohort.launch_alert"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
+                className="w-full px-3 py-2 text-xs tabular-nums rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
               />
             </div>
             <div className="space-y-1.5">
@@ -176,7 +176,7 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
                 <select
                   value=""
                   onChange={(e) => handleInsertVariable(e.target.value)}
-                  className="px-2 py-1 text-[11px] rounded-lg border border-admin-border bg-admin-bg text-admin-fg-muted focus:outline-none focus:ring-2 focus:ring-admin-accent cursor-pointer"
+                  className="px-2 py-1 text-xs rounded-lg border border-admin-border bg-admin-bg text-admin-fg-muted focus:outline-none focus:ring-2 focus:ring-admin-accent cursor-pointer"
                   title="Insert a variable at the cursor position"
                 >
                   <option value="">+ Insert Variable</option>
@@ -191,8 +191,8 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
                   type="button"
                   onClick={() => setMode('code')}
                   className={cn(
-                    'px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer',
-                    mode === 'code' ? 'bg-admin-accent text-admin-accent-contrast' : 'text-admin-fg-muted hover:text-admin-fg'
+                    'px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer',
+                    mode === 'code' ? 'bg-admin-accent text-admin-accent-fg' : 'text-admin-fg-muted hover:text-admin-fg'
                   )}
                 >
                   <Code2 className="w-3 h-3" /> Code
@@ -201,8 +201,8 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
                   type="button"
                   onClick={() => setMode('preview')}
                   className={cn(
-                    'px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer',
-                    mode === 'preview' ? 'bg-admin-accent text-admin-accent-contrast' : 'text-admin-fg-muted hover:text-admin-fg'
+                    'px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer',
+                    mode === 'preview' ? 'bg-admin-accent text-admin-accent-fg' : 'text-admin-fg-muted hover:text-admin-fg'
                   )}
                 >
                   <Eye className="w-3 h-3" /> Preview
@@ -220,7 +220,7 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
                 placeholder="<html>...</html> or an HTML fragment. Use {{variableName}} to insert dynamic content."
                 value={bodyHtml}
                 onChange={(e) => setBodyHtml(e.target.value)}
-                className="w-full px-3 py-2 text-[11px] font-mono leading-relaxed rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent resize-y"
+                className="w-full px-3 py-2 text-xs tabular-nums leading-relaxed rounded-lg border border-admin-border bg-admin-bg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent resize-y"
               />
             ) : (
               <div className="rounded-lg border border-admin-border overflow-hidden bg-white">
@@ -233,13 +233,13 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
               </div>
             )}
             {unknownVariables.length > 0 && (
-              <p className="flex items-center gap-1.5 text-[11px] text-admin-warning">
+              <p className="flex items-center gap-1.5 text-xs text-admin-warning">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 Unrecognized variable{unknownVariables.length > 1 ? 's' : ''}:{' '}
                 {unknownVariables.map((n) => `{{${n}}}`).join(', ')} — this won&apos;t be replaced when sent.
               </p>
             )}
-            <p className="text-[11px] text-admin-fg-muted">
+            <p className="text-xs text-admin-fg-muted">
               HTML is sanitized on save (scripts, embeds, and dangerous attributes are stripped). Preview interpolates sample values and is fully sandboxed.
             </p>
           </div>
@@ -255,7 +255,7 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-4 py-2 text-xs font-bold text-admin-accent-contrast bg-admin-accent hover:bg-admin-accent/90 rounded-lg inline-flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-50 transition-colors"
+              className="px-4 py-2 text-xs font-bold text-admin-accent-fg bg-admin-accent hover:bg-admin-accent/90 rounded-lg inline-flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-50 transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               {isSubmitting ? 'Creating…' : 'Create Template'}

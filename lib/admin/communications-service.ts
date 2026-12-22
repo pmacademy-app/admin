@@ -13,6 +13,8 @@ import { AUTOMATION_METADATA, EmailAutomationsService } from '@/lib/notification
 import { DEFAULT_LIFECYCLE_HOLDOUT_PERCENT } from '@/lib/notifications/lifecycle/holdout'
 import type { AdminAttentionItem } from './types'
 import { fetchAllRows } from '@/lib/db/pagination'
+import { formatDateKey } from './format'
+import { buildAttentionItems, loadOpsSignals } from './ops-signals'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
 import { buildIlikeOrFilter } from './search-filter'
@@ -280,7 +282,7 @@ export class CommunicationsService {
     }
 
     return Array.from(buckets.entries()).map(([date, v]) => ({
-      label: new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+      label: formatDateKey(date, 'short'),
       date,
       sent: v.sent,
       delivered: v.delivered,
@@ -703,19 +705,13 @@ export class CommunicationsService {
    */
   public static async getCommunicationsOverview(): Promise<AdminCommunicationsOverview> {
     const supabase = createServiceRoleClient()
-    const [totalEmails, pending, failed, contact, testimonials, recentEmails, recentContact, recentEvents, globalPause] =
+    const [totalEmails, signals, recentEmails, recentContact, recentEvents, globalPause] =
       await Promise.all([
         // Full ledger count: "Emails sent" covers every status (pending,
         // processing, retrying, delivered, failed, dead_letter, suppressed,
         // skipped) so the KPI is not an undercount.
         supabase.from('email_queue').select('id', { count: 'exact', head: true }),
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-        supabase
-          .from('email_queue')
-          .select('id', { count: 'exact', head: true })
-          .in('status', ['failed', 'dead_letter']),
-        supabase.from('contact_messages').select('id', { count: 'exact', head: true }).eq('status', 'new'),
-        supabase.from('testimonials').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+        loadOpsSignals(),
         supabase
           .from('email_queue')
           .select('id, to_email, template_key, status, created_at')
@@ -735,59 +731,14 @@ export class CommunicationsService {
         EmailAutomationsService.isGlobalPauseActive(),
       ])
 
-    if (
-      totalEmails.error ||
-      pending.error ||
-      failed.error ||
-      contact.error ||
-      testimonials.error ||
-      recentEmails.error ||
-      recentContact.error ||
-      recentEvents.error
-    ) {
-      const firstErr =
-        totalEmails.error ||
-        pending.error ||
-        failed.error ||
-        contact.error ||
-        testimonials.error ||
-        recentEmails.error ||
-        recentContact.error ||
-        recentEvents.error
-      throw new Error(`Failed to load communications overview: ${firstErr?.message}`)
+    const queryError = [totalEmails, recentEmails, recentContact, recentEvents].find((r) => r.error)?.error
+    if (queryError) throw new Error(`Failed to load communications overview: ${queryError.message}`)
+    const { failedEmails, contactMessages, pendingTestimonials } = signals.attention
+    if (!signals.queue || failedEmails === null || contactMessages === null || pendingTestimonials === null) {
+      throw new Error('Failed to load communications overview: some counts could not be read')
     }
 
-    const emailsSent = totalEmails.count || 0
-    const failedCount = failed.count || 0
-    const newContact = contact.count || 0
-    const pendingTestimonials = testimonials.count || 0
-
-    const attention: AdminAttentionItem[] = [
-      {
-        id: 'failed-emails',
-        label: 'Failed Emails',
-        count: failedCount,
-        severity: failedCount > 0 ? 'critical' : 'healthy',
-        href: '/admin/communications?tab=queue',
-        actionLabel: 'Review',
-      },
-      {
-        id: 'contact-messages',
-        label: 'New Contact Messages',
-        count: newContact,
-        severity: newContact > 0 ? 'warning' : 'healthy',
-        href: '/admin/communications?tab=contact',
-        actionLabel: 'Open Inbox',
-      },
-      {
-        id: 'pending-testimonials',
-        label: 'Pending Testimonials',
-        count: pendingTestimonials,
-        severity: pendingTestimonials > 0 ? 'warning' : 'healthy',
-        href: '/admin/feedback',
-        actionLabel: 'Review',
-      },
-    ]
+    const attention = buildAttentionItems(signals, ['failedEmails', 'contactMessages', 'pendingTestimonials', 'newFeedback'])
 
     const recentActivity: AdminCommunicationsOverview['recentActivity'] = []
     for (const row of (recentEmails.data || []) as unknown as Array<Record<string, unknown>>) {
@@ -825,10 +776,10 @@ export class CommunicationsService {
     return {
       globalPause: Boolean(globalPause),
       kpis: {
-        emailsSent,
-        pending: pending.count || 0,
-        failed: failedCount,
-        newContactMessages: newContact,
+        emailsSent: totalEmails.count || 0,
+        pending: signals.queue.pending + signals.queue.retrying,
+        failed: failedEmails,
+        newContactMessages: contactMessages,
         pendingTestimonials,
       },
       attention,

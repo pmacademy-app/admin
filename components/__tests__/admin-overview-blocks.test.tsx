@@ -182,7 +182,7 @@ describe('overview blocks', () => {
   })
 
   it.each([
-    ['attention', () => OverviewAttention(RANGE), 'loadDashboardAttention', { attention: [{}, {}] }],
+    ['attention', () => OverviewAttention(), 'loadDashboardAttention', { attention: [{}, {}] }],
     ['funnel', () => OverviewFunnel(), 'loadDashboardFunnel', { funnel: [{}, {}] }],
     ['recent', () => OverviewRecentActivity(), 'loadDashboardRecentActivity', { recentActivity: [{}, {}] }],
     ['snapshot', () => OverviewSystemSnapshot(), 'loadDashboardSystemSnapshot', { systemSnapshot: [{}, {}] }],

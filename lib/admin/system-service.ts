@@ -1,6 +1,21 @@
 import { createServiceRoleClient } from '../supabase'
 import { AdminConsoleService } from './service'
 import { fetchAllRows } from '@/lib/db/pagination'
+import { EMPTY_VALUE, formatDateTime, formatNumber } from './format'
+import type { CronJobState } from './cron-jobs'
+import {
+  QUEUE_OVERDUE_MINUTES,
+  databaseHealth,
+  emailHealth,
+  loadOpsSignals,
+  notificationsHealth,
+  overallHealth,
+  queueHealth,
+  schedulerHealth,
+  worstStatus,
+  type HealthResult,
+  type OpsSignals,
+} from './ops-signals'
 import { logErrorReport } from '@/lib/monitoring/logger'
 import { readIgnoredFingerprints } from './monitoring-ignore-service'
 import type {
@@ -26,17 +41,18 @@ import type {
  * a healthy state when telemetry is unavailable.
  */
 
-/**
- * GitHub Actions cron jobs configured for the platform (no run telemetry). They run on the
- * learner site; POST /api/admin/system/cron/[name] triggers one through lib/admin/cron-trigger.ts.
- */
-const CRON_JOBS = [
-  { name: 'Process Email Queue', path: '/api/cron/process-email-queue' },
-  { name: 'Retry Failed Emails', path: '/api/cron/retry-failed' },
-  { name: 'Daily Reminder', path: '/api/cron/daily-reminder' },
-  { name: 'Weekly Recap', path: '/api/cron/weekly-recap' },
-  { name: 'Cleanup', path: '/api/cron/cleanup' },
-]
+/** Database size included in the Supabase free plan. */
+const FREE_PLAN_BYTES = 500 * 1024 * 1024
+const formatMegabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+const environmentName = () => process.env.VERCEL_ENV || process.env.NODE_ENV || 'development'
+
+const CRON_STATE_LABEL: Record<CronJobState, string> = {
+  ok: 'On time',
+  failed: 'Failed',
+  stale: 'Late',
+  never: 'No run recorded',
+  manual: 'Runs by hand',
+}
 
 interface SystemErrorRow {
   id: string
@@ -57,153 +73,74 @@ interface SystemErrorRow {
 
 export class SystemService {
   /**
-   * Health overview for the System Health tab: six service cards, overall
-   * status, environment info, external integrations and configured cron jobs.
-   *
-   * Services without a telemetry source are reported as `unknown` (neutral),
-   * never as a false "healthy". The overall status is derived only from the
-   * monitored services (database, auth, email, queue).
+   * Health overview for the System page: one card per service, the overall status, the
+   * scheduled jobs and the external integrations. The statuses come from the shared rules in
+   * ops-signals.ts, so this page, the dashboard and the header always agree. A signal that
+   * could not be read is `unknown`, never healthy.
    */
   public static async getHealthOverview(): Promise<AdminSystemHealthOverview> {
     try {
-      const { health, queue, authAvailable, notificationEvents24h, dbSizeBytes } = await this.getBaseTelemetry()
-
-      const lastChecked = health.lastCheckedAt
-      const dbHealthy = health.status === 'healthy'
-      const queueTelemetryAvailable = !queue.failed
-
-      // B6: Resolve scheduler telemetry from durable system_settings heartbeat
-      let schedulerStatus: 'healthy' | 'degraded' | 'unknown' = 'unknown'
-      let schedulerSummary = `${CRON_JOBS.length} jobs configured`
-      let schedulerDetail = 'GitHub Actions cron: no run telemetry'
-
-      try {
-        const supabase = createServiceRoleClient()
-        const { data: heartbeatRow } = await supabase
-          .from('system_settings')
-          .select('value')
-          .eq('key', 'cron_heartbeat:process-email-queue')
-          .maybeSingle()
-
-        if (heartbeatRow?.value && typeof heartbeatRow.value === 'object') {
-          const hb = heartbeatRow.value as Record<string, unknown>
-          const lastRunAt = typeof hb.last_run_at === 'string' ? new Date(hb.last_run_at).getTime() : 0
-          const lastSuccessAt = typeof hb.last_success_at === 'string' ? new Date(hb.last_success_at).getTime() : 0
-          const status = hb.status === 'healthy' ? 'healthy' : 'failed'
-          const minutesSinceSuccess = lastSuccessAt > 0 ? Math.floor((Date.now() - lastSuccessAt) / 60000) : Infinity
-          const minutesSinceRun = lastRunAt > 0 ? Math.floor((Date.now() - lastRunAt) / 60000) : Infinity
-
-          if (status === 'healthy' && minutesSinceSuccess <= 15) {
-            schedulerStatus = 'healthy'
-            schedulerSummary = `Operational (last run ${minutesSinceRun < 1 ? 'just now' : `${minutesSinceRun}m ago`})`
-            schedulerDetail = 'Queue scheduler active & responsive'
-          } else if (status === 'failed') {
-            schedulerStatus = 'degraded'
-            schedulerSummary = `Last run failed (${minutesSinceRun}m ago)`
-            schedulerDetail = typeof hb.error === 'string' ? hb.error : 'Execution failure detected'
-          } else {
-            schedulerStatus = 'degraded'
-            schedulerSummary = `Stale (last success ${minutesSinceSuccess === Infinity ? 'unknown' : `${minutesSinceSuccess}m ago`})`
-            schedulerDetail = 'Scheduler heartbeat missed expected window (>15m)'
-          }
-        }
-      } catch {
-        // Degrade gracefully to unknown
-      }
-
-      const services: AdminSystemServiceStatus[] = [
-        {
-          id: 'database',
-          label: 'Database',
-          status: health.status,
-          lastChecked,
-          summary:
-            dbSizeBytes !== null
-              ? `${health.databaseLatencyMs} ms latency · ${(dbSizeBytes / (1024 * 1024)).toFixed(1)} MB`
-              : `${health.databaseLatencyMs} ms latency`,
-          detail: 'Supabase PostgreSQL connection (live ping)',
-        },
-        {
-          id: 'auth',
-          label: 'Authentication',
-          status: authAvailable ? 'healthy' : 'degraded',
-          lastChecked,
-          summary: authAvailable ? 'Supabase Auth reachable' : 'Auth API unreachable',
-          detail: 'Supabase Auth & RLS enforcement',
-        },
-        {
-          id: 'email',
-          label: 'Email',
-          status: queueTelemetryAvailable
-            ? (queue.failedCount > 0 ? 'degraded' : 'healthy')
-            : 'unknown',
-          lastChecked,
-          summary: queueTelemetryAvailable
-            ? (queue.failedCount > 0 ? `${queue.failedCount} failed` : 'Operational')
-            : 'No queue telemetry',
-          detail: 'Resend transactional email service — status reflects queue health',
-        },
-        {
-          id: 'queue',
-          label: 'Queue',
-          status: queueTelemetryAvailable
-            ? (queue.failedCount > 0 || queue.processingCount > 0 ? 'degraded' : 'healthy')
-            : 'unknown',
-          lastChecked,
-          summary: queueTelemetryAvailable
-            ? `${queue.pendingCount} pending, ${queue.processingCount} processing`
-            : 'No queue telemetry',
-          detail: 'Email delivery queue',
-        },
-        {
-          id: 'notifications',
-          label: 'Notifications',
-          status: 'unknown',
-          lastChecked,
-          summary: `${notificationEvents24h} events (24h)`,
-          detail: 'In-app notification platform — no health telemetry',
-        },
-        {
-          id: 'scheduler',
-          label: 'Scheduler',
-          status: schedulerStatus,
-          lastChecked,
-          summary: schedulerSummary,
-          detail: schedulerDetail,
-        },
-      ]
-
-      const monitored = services.filter((s) => s.status !== 'unknown')
-      const overallStatus = monitored.some((s) => s.status === 'degraded')
-        ? 'degraded'
-        : 'healthy'
-
+      const { signals, authAvailable, dbSizeBytes } = await this.getBaseTelemetry()
+      const services = this.buildServiceStatuses(signals, authAvailable, dbSizeBytes)
       return {
-        overallStatus,
-        environment: health.environment,
+        overallStatus: authAvailable ? overallHealth(signals) : worstStatus([overallHealth(signals), 'degraded']),
+        environment: environmentName(),
         nextVersion: '',
-        lastCheckedAt: lastChecked,
-        databaseLatencyMs: health.databaseLatencyMs,
+        lastCheckedAt: signals.checkedAt,
+        databaseLatencyMs: signals.databaseLatencyMs,
         services,
-        cronJobs: CRON_JOBS,
-        integrations: this.getIntegrationStatus(dbHealthy),
+        cronJobs: signals.cronJobs ?? [],
+        integrations: this.getIntegrationStatus(signals.databaseReachable),
+        ...(signals.databaseReachable ? {} : { failed: true }),
       }
     } catch (err) {
-      // DB unreachable → honest fallback: no services, overall unknown.
       console.warn('[SystemService] getHealthOverview failed:', err)
       await this.reportFailure('admin.system.health_overview', 'System health overview could not be loaded', err)
       return {
         overallStatus: 'unknown',
-        environment: process.env.NODE_ENV || 'development',
+        environment: environmentName(),
         nextVersion: '',
         lastCheckedAt: new Date().toISOString(),
         databaseLatencyMs: null,
         services: [],
-        cronJobs: CRON_JOBS,
+        cronJobs: [],
         integrations: this.getIntegrationStatus(false),
         failed: true,
       }
     }
+  }
+
+  private static buildServiceStatuses(
+    signals: OpsSignals,
+    authAvailable: boolean,
+    dbSizeBytes: number | null
+  ): AdminSystemServiceStatus[] {
+    const lastChecked = signals.checkedAt
+    const database = databaseHealth(signals)
+    const auth: HealthResult = authAvailable
+      ? { status: 'healthy', summary: 'Reachable' }
+      : { status: 'degraded', summary: 'Not reachable' }
+    return [
+      {
+        id: 'database',
+        label: 'Database',
+        lastChecked,
+        ...database,
+        summary: dbSizeBytes === null ? database.summary : `${database.summary}, ${formatMegabytes(dbSizeBytes)} used`,
+        detail: 'Supabase Postgres',
+      },
+      { id: 'auth', label: 'Sign-in', lastChecked, ...auth, detail: 'Supabase Auth' },
+      { id: 'email', label: 'Email', lastChecked, ...emailHealth(signals), detail: 'Sends in the last 24 hours' },
+      { id: 'queue', label: 'Email queue', lastChecked, ...queueHealth(signals), detail: 'Emails waiting to send' },
+      {
+        id: 'notifications',
+        label: 'In-app notifications',
+        lastChecked,
+        ...notificationsHealth(signals),
+        detail: 'Events from learning activity',
+      },
+      { id: 'scheduler', label: 'Scheduler', lastChecked, ...schedulerHealth(signals), detail: 'Scheduled jobs on the learner site' },
+    ]
   }
 
   /**
@@ -240,11 +177,10 @@ export class SystemService {
   }
 
   private static async buildServiceDetails(): Promise<Record<string, AdminSystemServiceDetail>> {
-    const { supabase, health, queue, authAvailable, notificationEvents24h, dbSizeBytes } = await this.getBaseTelemetry()
-    const lastChecked = health.lastCheckedAt
-    const queueTelemetryAvailable = !queue.failed
+    const { supabase, signals, authAvailable, dbSizeBytes } = await this.getBaseTelemetry()
 
-    const [dbErrors, authErrors, emailErrors, queueErrors, cronErrors] = await Promise.all([
+    const [queue, database, auth, email, queueErrors, scheduler] = await Promise.all([
+      AdminConsoleService.getEmailQueueOverview(),
       this.fetchRecentErrors(supabase, ['system'], 10),
       this.fetchRecentErrors(supabase, ['auth'], 10),
       this.fetchRecentErrors(supabase, ['resend'], 10),
@@ -252,111 +188,75 @@ export class SystemService {
       this.fetchRecentErrors(supabase, ['cron'], 10),
     ])
 
-    const emailStatus = queueTelemetryAvailable
-      ? (queue.failedCount > 0 ? 'degraded' : 'healthy')
-      : 'unknown'
-    const emailSummary = queueTelemetryAvailable
-      ? (queue.failedCount > 0 ? `${queue.failedCount} failed` : 'Operational')
-      : 'No queue telemetry'
+    const checked = { label: 'Last checked', value: formatDateTime(signals.checkedAt) }
+    const metric = (label: string, value: number | null | undefined) => ({ label, value: formatNumber(value) })
+    const allTime = queue.failed ? null : queue
 
-    const queueStatus = queueTelemetryAvailable
-      ? (queue.failedCount > 0 || queue.processingCount > 0 ? 'degraded' : 'healthy')
-      : 'unknown'
-    const queueSummary = queueTelemetryAvailable
-      ? `${queue.pendingCount} pending, ${queue.processingCount} processing`
-      : 'No queue telemetry'
-
-    return {
+    const extra: Record<AdminSystemServiceStatus['id'], Pick<AdminSystemServiceDetail, 'metrics' | 'recentErrors' | 'note'>> = {
       database: {
-        id: 'database',
-        label: 'Database',
-        status: health.status,
-        lastChecked,
-        summary:
-          dbSizeBytes !== null
-            ? `${health.databaseLatencyMs} ms latency · ${(dbSizeBytes / (1024 * 1024)).toFixed(1)} MB`
-            : `${health.databaseLatencyMs} ms latency`,
         metrics: [
-          { label: 'Query latency', value: `${health.databaseLatencyMs} ms` },
+          { label: 'Response time', value: signals.databaseLatencyMs === null ? EMPTY_VALUE : `${signals.databaseLatencyMs} ms` },
           {
-            label: 'Database storage',
+            label: 'Storage',
             value:
-              dbSizeBytes !== null
-                ? `${(dbSizeBytes / (1024 * 1024)).toFixed(1)} MB (${((dbSizeBytes / (500 * 1024 * 1024)) * 100).toFixed(1)}% of 500 MB)`
-                : 'Telemetry pending',
+              dbSizeBytes === null
+                ? 'Not available'
+                : `${formatMegabytes(dbSizeBytes)} of 500 MB (${((dbSizeBytes / FREE_PLAN_BYTES) * 100).toFixed(1)}%)`,
           },
-          { label: 'Environment', value: health.environment },
-          { label: 'Last checked', value: new Date(lastChecked).toLocaleString() },
+          { label: 'Environment', value: environmentName() },
+          checked,
         ],
-        recentErrors: dbErrors,
+        recentErrors: database,
       },
-      auth: {
-        id: 'auth',
-        label: 'Authentication',
-        status: authAvailable ? 'healthy' : 'degraded',
-        lastChecked,
-        summary: authAvailable ? 'Supabase Auth reachable' : 'Auth API unreachable',
-        metrics: [
-          { label: 'Auth API', value: authAvailable ? 'Reachable' : 'Unreachable' },
-          { label: 'Last checked', value: new Date(lastChecked).toLocaleString() },
-        ],
-        recentErrors: authErrors,
-      },
+      auth: { metrics: [{ label: 'Auth API', value: authAvailable ? 'Reachable' : 'Not reachable' }, checked], recentErrors: auth },
       email: {
-        id: 'email',
-        label: 'Email',
-        status: emailStatus,
-        lastChecked,
-        summary: emailSummary,
         metrics: [
-          { label: 'Pending', value: String(queue.pendingCount) },
-          { label: 'Processing', value: String(queue.processingCount) },
-          { label: 'Delivered', value: String(queue.deliveredCount) },
-          { label: 'Failed', value: String(queue.failedCount) },
+          metric('Delivered, 24 hours', signals.email?.delivered24h),
+          metric('Failed, 24 hours', signals.email?.failed24h),
+          metric('Delivered, all time', allTime?.deliveredCount),
+          metric('Failed, all time', allTime ? allTime.failedCount + allTime.deadLetterCount : null),
         ],
-        recentErrors: emailErrors,
-        note: queueTelemetryAvailable
-          ? undefined
-          : 'Queue telemetry unavailable — email service status cannot be determined.',
+        recentErrors: email,
+        note: 'Failed counts sends that gave up, including those that ran out of retries. Email is marked degraded when 5 or more sends, or over 10%, fail in 24 hours.',
       },
       queue: {
-        id: 'queue',
-        label: 'Queue',
-        status: queueStatus,
-        lastChecked,
-        summary: queueSummary,
         metrics: [
-          { label: 'Pending', value: String(queue.pendingCount) },
-          { label: 'Processing', value: String(queue.processingCount) },
-          { label: 'Delivered', value: String(queue.deliveredCount) },
-          { label: 'Failed', value: String(queue.failedCount) },
+          metric('Pending', signals.queue?.pending),
+          metric('Retrying', signals.queue?.retrying),
+          metric('Sending now', signals.queue?.processing),
+          metric(`Overdue by ${QUEUE_OVERDUE_MINUTES}+ minutes`, signals.queue?.overdue),
         ],
         recentErrors: queueErrors,
-        note: queueTelemetryAvailable
-          ? undefined
-          : 'Queue telemetry unavailable — status cannot be determined.',
+        note: `The queue is marked degraded only when an email is still waiting ${QUEUE_OVERDUE_MINUTES} minutes after it was due.`,
       },
       notifications: {
-        id: 'notifications',
-        label: 'Notifications',
-        status: 'unknown',
-        lastChecked,
-        summary: `${notificationEvents24h} events (24h)`,
-        metrics: [{ label: 'Events (24h)', value: String(notificationEvents24h) }],
+        metrics: [metric('Events, 24 hours', signals.notificationEvents24h)],
         recentErrors: [],
-        note: 'No health telemetry is available for the in-app notification platform. Events are dispatched automatically from learning activity; see Communications → Notifications for the event log.',
+        note: 'In-app notifications are written straight to the database, so they work whenever the database does. The event log is under Communications, In-app.',
       },
       scheduler: {
-        id: 'scheduler',
-        label: 'Scheduler',
-        status: 'unknown',
-        lastChecked,
-        summary: `${CRON_JOBS.length} jobs configured`,
-        metrics: [{ label: 'Configured jobs', value: String(CRON_JOBS.length) }],
-        recentErrors: cronErrors,
-        note: `No run telemetry is available for the GitHub Actions scheduler. Configured jobs: ${CRON_JOBS.map((j) => j.name).join(', ')}.`,
+        metrics: (signals.cronJobs ?? []).map((job) => ({
+          label: job.name,
+          value: job.lastRunAt ? `${CRON_STATE_LABEL[job.state]}, last run ${formatDateTime(job.lastRunAt)}` : CRON_STATE_LABEL[job.state],
+        })),
+        recentErrors: scheduler,
+        note: 'Each job records a heartbeat when it finishes. A job is late when it has not succeeded for twice its schedule.',
       },
     }
+
+    return Object.fromEntries(
+      this.buildServiceStatuses(signals, authAvailable, dbSizeBytes).map((service) => [
+        service.id,
+        {
+          id: service.id,
+          label: service.label,
+          status: service.status,
+          lastChecked: service.lastChecked,
+          summary: service.summary,
+          ...extra[service.id],
+        },
+      ])
+    )
   }
 
   /**
@@ -769,14 +669,12 @@ export class SystemService {
 
   private static async getBaseTelemetry() {
     const supabase = createServiceRoleClient()
-    const [health, queue, authAvailable, notificationEvents24h, dbSizeBytes] = await Promise.all([
-      AdminConsoleService.getSystemHealth(),
-      AdminConsoleService.getEmailQueueOverview(),
+    const [signals, authAvailable, dbSizeBytes] = await Promise.all([
+      loadOpsSignals(),
       this.checkAuthAvailability(supabase),
-      this.countRecentNotificationEvents(supabase),
       this.getDatabaseSizeBytes(supabase),
     ])
-    return { supabase, health, queue, authAvailable, notificationEvents24h, dbSizeBytes }
+    return { supabase, signals, authAvailable, dbSizeBytes }
   }
 
   /** Whether the Supabase Auth admin API is reachable (drives Auth status). */
@@ -788,22 +686,6 @@ export class SystemService {
       return Boolean(data?.users)
     } catch {
       return false
-    }
-  }
-
-  /** Real activity proxy for the notification platform (no health telemetry). */
-  private static async countRecentNotificationEvents(
-    supabase: ReturnType<typeof createServiceRoleClient>
-  ): Promise<number> {
-    try {
-      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-      const { count } = await supabase
-        .from('notification_events')
-        .select('id', { count: 'exact', head: true })
-        .gte('created_at', since)
-      return count || 0
-    } catch {
-      return 0
     }
   }
 

@@ -171,7 +171,7 @@ export function AdminUserMultiSelectPicker({
                 >
                   <div className="min-w-0">
                     <div className="font-semibold text-admin-fg truncate">{user.name || 'Unnamed Learner'}</div>
-                    <div className="text-[10px] text-admin-fg-muted font-mono truncate">
+                    <div className="text-xs text-admin-fg-muted tabular-nums truncate">
                       {user.email} {user.username ? `(@${user.username})` : ''}
                     </div>
                   </div>

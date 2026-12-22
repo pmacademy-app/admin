@@ -99,7 +99,7 @@ export function UserFellowToggle({ userId, initialIsFellow, userEmail }: UserFel
         </button>
       </div>
 
-      <p className="text-[11px] text-admin-fg-muted leading-relaxed">
+      <p className="text-xs text-admin-fg-muted leading-relaxed">
         Allows this user to display &ldquo;Product Management Fellow at Prodily&rdquo; on their public Portfolio.
       </p>
 

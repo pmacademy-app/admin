@@ -16,6 +16,7 @@ import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { AnalyticsXpSourceChart } from '@/components/admin/analytics/AnalyticsXpSourceChart'
 import type { AdminEngagementAnalytics } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AnalyticsEngagementTabProps {
   data: AdminEngagementAnalytics
@@ -31,28 +32,28 @@ export function AnalyticsEngagementTab({ data }: AnalyticsEngagementTabProps) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <AdminKpiCard
           title="XP Earned"
-          value={xpEarned.toLocaleString()}
+          value={formatNumber(xpEarned)}
           subtitle="In selected range"
           icon={Zap}
           iconColor="text-admin-warning"
         />
         <AdminKpiCard
           title="Flashcard Reviews"
-          value={srsReviews.toLocaleString()}
+          value={formatNumber(srsReviews)}
           subtitle="All-time SRS review events"
           icon={Brain}
           iconColor="text-admin-accent"
         />
         <AdminKpiCard
           title="SRS Active Learners"
-          value={activeFlashcardLearners.toLocaleString()}
+          value={formatNumber(activeFlashcardLearners)}
           subtitle="Learners with active flashcard decks"
           icon={BookOpen}
           iconColor="text-admin-info"
         />
         <AdminKpiCard
           title="Habit Consistency"
-          value={`${streakDistribution.filter((b) => b.bucket !== '0 days').reduce((sum, b) => sum + b.count, 0).toLocaleString()}`}
+          value={`${formatNumber(streakDistribution.filter((b) => b.bucket !== '0 days').reduce((sum, b) => sum + b.count, 0))}`}
           subtitle="Learners maintaining active streaks"
           icon={Flame}
           iconColor="text-admin-danger"

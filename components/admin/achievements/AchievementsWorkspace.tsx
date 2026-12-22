@@ -7,6 +7,7 @@ import { AdminPageShell } from '@/components/admin/ui/AdminPageShell'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import type { AdminAchievementsOverviewKpis } from '@/lib/admin/achievements-aggregation'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AchievementsWorkspaceProps {
   kpis: AdminAchievementsOverviewKpis
@@ -54,28 +55,28 @@ export function AchievementsWorkspace({ kpis, loadFailed }: AchievementsWorkspac
         <>
           <AdminKpiCard
             title="Badges Defined"
-            value={kpis.badgesDefined.toLocaleString()}
+            value={formatNumber(kpis.badgesDefined)}
             subtitle="Configured badge definitions"
             icon={Medal}
             iconColor="text-admin-accent"
           />
           <AdminKpiCard
             title="Badges Awarded"
-            value={kpis.badgesAwarded.toLocaleString()}
+            value={formatNumber(kpis.badgesAwarded)}
             subtitle="Total badges earned by learners"
             icon={Award}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="Certificates Issued"
-            value={kpis.certificatesIssued.toLocaleString()}
-            subtitle={`${kpis.certificatesThisMonth.toLocaleString()} this month`}
+            value={formatNumber(kpis.certificatesIssued)}
+            subtitle={`${formatNumber(kpis.certificatesThisMonth)} this month`}
             icon={FileBadge}
             iconColor="text-admin-info"
           />
           <AdminKpiCard
             title="Pending Capstones"
-            value={kpis.pendingCapstones.toLocaleString()}
+            value={formatNumber(kpis.pendingCapstones)}
             subtitle="Awaiting moderation review"
             icon={ShieldCheck}
             iconColor="text-admin-warning"

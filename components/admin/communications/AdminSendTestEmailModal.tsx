@@ -76,7 +76,7 @@ export function AdminSendTestEmailModal({
       }
     >
       <div className="space-y-2">
-        <label htmlFor="test-recipient" className="block text-xs font-semibold text-admin-fg uppercase tracking-wider">
+        <label htmlFor="test-recipient" className="block text-xs font-semibold text-admin-fg">
           Recipient
         </label>
         <input
@@ -88,7 +88,7 @@ export function AdminSendTestEmailModal({
           autoComplete="email"
           className="w-full px-3 py-2 text-xs rounded-xl border border-admin-border bg-admin-surface text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
         />
-        <p className="text-[11px] text-admin-fg-muted">
+        <p className="text-xs text-admin-fg-muted">
           Uses sample data for template variables. The subject is prefixed with [ADMIN TEST].
         </p>
       </div>

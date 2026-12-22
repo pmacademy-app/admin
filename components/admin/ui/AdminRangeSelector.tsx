@@ -68,7 +68,7 @@ export function AdminRangeSelector() {
             className={cn(
               'px-2.5 py-1 min-h-9 sm:min-h-0 rounded-md text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50',
               active === preset.key
-                ? 'bg-admin-accent text-admin-accent-contrast'
+                ? 'bg-admin-accent text-admin-accent-fg'
                 : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
             )}
           >

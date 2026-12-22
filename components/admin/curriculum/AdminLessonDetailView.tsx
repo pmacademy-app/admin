@@ -21,6 +21,7 @@ import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { AdminLessonPreview } from '@/components/admin/curriculum/AdminLessonPreview'
 import type { AdminLessonDetail } from '@/lib/admin/types'
 import { learnerUrl } from '@/lib/learner-url'
+import { formatDate, formatNumber } from '@/lib/admin/format'
 
 interface AdminLessonDetailViewProps {
   lesson: AdminLessonDetail
@@ -77,7 +78,7 @@ export function AdminLessonDetailView({
           {lesson.types.map((type) => (
             <span
               key={type}
-              className="px-1.5 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-[10px] font-semibold text-admin-fg-muted capitalize"
+              className="px-1.5 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-xs font-semibold text-admin-fg-muted capitalize"
             >
               {type}
             </span>
@@ -90,7 +91,7 @@ export function AdminLessonDetailView({
       value: (
         <span className="inline-flex items-center gap-1">
           <Users className="w-3.5 h-3.5 text-admin-fg-subtle" />
-          {lesson.completions.toLocaleString()} learners ({lesson.completionPct.toFixed(1)}%)
+          {formatNumber(lesson.completions)} learners ({lesson.completionPct.toFixed(1)}%)
         </span>
       ),
     },
@@ -99,8 +100,8 @@ export function AdminLessonDetailView({
       value: (
         <span className="inline-flex items-center gap-1">
           <HelpCircle className="w-3.5 h-3.5 text-admin-fg-subtle" />
-          {lesson.quizAttempts.toLocaleString()} attempts · avg{' '}
-          {lesson.quizAvgScore === null ? '—' : `${lesson.quizAvgScore.toFixed(1)}%`}
+          {formatNumber(lesson.quizAttempts)} attempts · avg{' '}
+          {lesson.quizAvgScore === null ? '-' : `${lesson.quizAvgScore.toFixed(1)}%`}
         </span>
       ),
     },
@@ -114,7 +115,7 @@ export function AdminLessonDetailView({
               <span className="text-admin-fg-subtle text-xs">({lesson.clarityPct}% clear)</span>
             )}
             {lesson.needsReview && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-warning">
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-xs font-semibold text-warning">
                 Needs Review
               </span>
             )}
@@ -168,7 +169,7 @@ export function AdminLessonDetailView({
 
       <div className="flex items-center gap-2">
         <AdminStatusBadge status={lesson.status} />
-        <span className="text-[11px] font-mono text-admin-fg-subtle">{lesson.id}</span>
+        <span className="text-xs font-mono text-admin-fg-subtle">{lesson.id}</span>
       </div>
 
       {/* Metadata panel */}
@@ -176,7 +177,7 @@ export function AdminLessonDetailView({
         <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4 text-sm">
           {metaItems.map((item) => (
             <div key={item.label}>
-              <dt className="text-[11px] font-bold uppercase tracking-wider text-admin-fg-subtle">
+              <dt className="text-xs font-medium text-admin-fg-subtle">
                 {item.label}
               </dt>
               <dd className="mt-1 text-admin-fg font-semibold">{item.value}</dd>
@@ -186,14 +187,14 @@ export function AdminLessonDetailView({
 
         {lesson.prerequisites.length > 0 && (
           <div className="mt-5 pt-4 border-t border-admin-border">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-admin-fg-subtle mb-2">
+            <p className="text-xs font-medium text-admin-fg-subtle mb-2">
               Prerequisites
             </p>
             <div className="flex flex-wrap gap-1.5">
               {lesson.prerequisites.map((title) => (
                 <span
                   key={title}
-                  className="px-2 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-[11px] text-admin-fg-muted"
+                  className="px-2 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-xs text-admin-fg-muted"
                 >
                   {title}
                 </span>
@@ -223,7 +224,7 @@ export function AdminLessonDetailView({
                         {item.tags.map((tag) => (
                           <span
                             key={tag}
-                            className="px-1.5 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-[10px] font-medium text-admin-fg-muted"
+                            className="px-1.5 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-xs font-medium text-admin-fg-muted"
                           >
                             {tag.replace(/_/g, ' ')}
                           </span>
@@ -231,8 +232,8 @@ export function AdminLessonDetailView({
                       </div>
                     )}
                   </div>
-                  <span className="text-[11px] text-admin-fg-subtle font-mono">
-                    {new Date(item.createdAt).toLocaleDateString()}
+                  <span className="text-xs text-admin-fg-subtle tabular-nums">
+                    {formatDate(item.createdAt)}
                   </span>
                 </div>
                 {item.comment && (

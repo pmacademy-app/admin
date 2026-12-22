@@ -15,12 +15,13 @@ import { AdminFunnelChart } from '@/components/admin/dashboard/AdminFunnelChart'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import type { ActivationFunnelView as ActivationFunnelViewData } from '@/lib/admin/funnel-aggregation'
+import { formatNumber } from '@/lib/admin/format'
 
 interface ActivationFunnelViewProps {
   data: ActivationFunnelViewData
 }
 
-const num = (v: number) => v.toLocaleString('en-US')
+const num = (v: number) => formatNumber(v)
 
 /**
  * Phase 2 — the authoritative, server-side activation funnel surface.
@@ -70,7 +71,7 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
 
       {/* Primary nested funnel. */}
       <AdminFunnelChart stages={data.stages} />
-      <p className="text-[11px] text-admin-fg-muted -mt-3">
+      <p className="text-xs text-admin-fg-muted -mt-3">
         Server-side, all-time, cookie-consent-independent (IMPLEMENTATION_PLAN §5.2).
         {!data.verification.measured &&
           ' Email-verified stage omitted: the auth admin API was unavailable at aggregation time.'}
@@ -108,7 +109,7 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
                 subtitle={`${num(data.returns.returnedDay7)} learners`}
               />
             </div>
-            <p className="text-[11px] text-admin-fg-muted">
+            <p className="text-xs text-admin-fg-muted">
               A <strong>floor</strong>, not an exact rate: XP events are the only durable
               activity record, so a learner who returned and read without earning XP is
               invisible here. Denominator is the mature cohort, never all signups.
@@ -142,11 +143,11 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
                     <span className="font-semibold text-admin-fg">{stage.label}</span>
                     <span className="flex items-center gap-2">
                       {stage.pctOfPrevious !== null && (
-                        <span className="text-[10px] font-mono text-admin-fg-muted">
+                        <span className="text-xs tabular-nums text-admin-fg-muted">
                           {stage.pctOfPrevious}% of prev
                         </span>
                       )}
-                      <span className="font-mono font-bold text-admin-fg">{num(stage.reached)}</span>
+                      <span className="tabular-nums font-bold text-admin-fg">{num(stage.reached)}</span>
                     </span>
                   </div>
                   <div className="h-2.5 rounded-full bg-admin-bg border border-admin-border overflow-hidden">
@@ -155,7 +156,7 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
                       style={{ width: `${width}%` }}
                     />
                   </div>
-                  <div className="text-[10px] font-mono text-admin-fg-muted">
+                  <div className="text-xs tabular-nums text-admin-fg-muted">
                     {stage.pctOfCohort}% of instrumented cohort
                   </div>
                 </div>
@@ -189,7 +190,7 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
                 subtitle={`${num(data.review.totalReviewEvents)} review events all-time`}
               />
             </div>
-            <p className="text-[11px] text-admin-fg-muted">
+            <p className="text-xs text-admin-fg-muted">
               The ~3-minute daily loop exists in code (`srs.ts`). This measures whether it is
               used — the premise behind Phase 3.5.
             </p>
@@ -210,7 +211,7 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
                 subtitle="Manual admin review backlog (Phase 7.2 SLA)"
               />
             </div>
-            <p className="text-[11px] text-admin-fg-muted">
+            <p className="text-xs text-admin-fg-muted">
               Expected near-zero until Phase 4 shortens the distance to eligibility.
             </p>
           </div>
@@ -237,7 +238,7 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
                 <div key={bucket.label} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-admin-fg">{bucket.label}</span>
-                    <span className="font-mono font-bold text-admin-fg">{num(bucket.learners)}</span>
+                    <span className="tabular-nums font-bold text-admin-fg">{num(bucket.learners)}</span>
                   </div>
                   <div className="h-2.5 rounded-full bg-admin-bg border border-admin-border overflow-hidden">
                     <div className="h-full rounded-full bg-admin-accent/60" style={{ width: `${width}%` }} />
@@ -245,7 +246,7 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
                 </div>
               )
             })}
-            <p className="text-[11px] text-admin-fg-muted">
+            <p className="text-xs text-admin-fg-muted">
               Denominator is learners with ≥1 completed lesson ({num(data.continued.activatedLearners)}), not all signups.
             </p>
           </div>
@@ -256,23 +257,23 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
       <AdminSection title="Deep-dive engagement" icon={GraduationCap} meta="Among lesson-openers">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
           <div className="space-y-1">
-            <span className="block text-[11px] uppercase tracking-wider text-admin-fg-muted">Opened Deep-dive</span>
-            <span className="font-mono text-lg font-bold text-admin-fg">
+            <span className="block text-xs text-admin-fg-muted">Opened Deep-dive</span>
+            <span className="tabular-nums text-lg font-bold text-admin-fg">
               {num(data.deepDive.learnersWhoOpenedDeepDive)}
             </span>
           </div>
           <div className="space-y-1">
-            <span className="block text-[11px] uppercase tracking-wider text-admin-fg-muted">% of openers</span>
-            <span className="font-mono text-lg font-bold text-admin-fg">{data.deepDive.pctOfOpeners}%</span>
+            <span className="block text-xs text-admin-fg-muted">% of openers</span>
+            <span className="tabular-nums text-lg font-bold text-admin-fg">{data.deepDive.pctOfOpeners}%</span>
           </div>
           <div className="space-y-1">
-            <span className="block text-[11px] uppercase tracking-wider text-admin-fg-muted">Lessons w/ Deep-dive</span>
-            <span className="font-mono text-lg font-bold text-admin-fg">
+            <span className="block text-xs text-admin-fg-muted">Lessons w/ Deep-dive</span>
+            <span className="tabular-nums text-lg font-bold text-admin-fg">
               {num(data.deepDive.lessonsWithDeepDiveOpened)}
             </span>
           </div>
         </div>
-        <p className="mt-3 text-[11px] text-admin-fg-muted">
+        <p className="mt-3 text-xs text-admin-fg-muted">
           A near-zero rate warns the depth that differentiates Prodily is being abandoned even if activation improves.
           Consent-independent (server marker), so complete versus GA4.
         </p>

@@ -28,6 +28,7 @@ import { AdminCreateInAppNotificationModal } from '@/components/admin/communicat
 import { AdminEditInAppNotificationModal } from '@/components/admin/communications/AdminEditInAppNotificationModal'
 import type { InAppBroadcastItem } from '@/lib/admin/in-app-manager-service'
 import type { AdminNotificationEventItem } from '@/lib/admin/communications-service'
+import { formatDate, formatDateTime } from '@/lib/admin/format'
 
 interface AdminInAppNotificationViewProps {
   initialBroadcasts: InAppBroadcastItem[]
@@ -209,12 +210,12 @@ export function AdminInAppNotificationView({
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-xs text-admin-fg">{item.title}</span>
             {item.actionUrl && (
-              <span className="text-[10px] text-admin-fg-muted font-mono px-1.5 py-0.2 rounded bg-admin-surface-raised">
+              <span className="text-xs text-admin-fg-muted tabular-nums px-1.5 py-0.2 rounded bg-admin-surface-raised">
                 {item.actionUrl}
               </span>
             )}
           </div>
-          <p className="text-[11px] text-admin-fg-muted line-clamp-1">{item.body}</p>
+          <p className="text-xs text-admin-fg-muted line-clamp-1">{item.body}</p>
         </div>
       ),
     },
@@ -226,7 +227,7 @@ export function AdminInAppNotificationView({
         if (item.audience === 'individual') badgeText = 'User'
         if (item.audience === 'filtered') badgeText = 'Filtered'
         return (
-          <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-admin-surface-raised border border-admin-border text-admin-fg">
+          <span className="px-2 py-0.5 text-xs font-semibold rounded bg-admin-surface-raised border border-admin-border text-admin-fg">
             {badgeText}
           </span>
         )
@@ -246,7 +247,7 @@ export function AdminInAppNotificationView({
             : 'text-slate-400 border-slate-500/25 bg-slate-500/10'
 
         return (
-          <span className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded border ${color}`}>
+          <span className={`px-2 py-0.5 text-xs font-bold capitalize rounded border ${color}`}>
             {p}
           </span>
         )
@@ -255,23 +256,23 @@ export function AdminInAppNotificationView({
     {
       header: 'Timing & Dates',
       cell: (item) => (
-        <div className="text-[11px] space-y-0.5">
+        <div className="text-xs space-y-0.5">
           {item.sentAt ? (
             <div className="text-admin-fg">
               <span className="text-admin-fg-muted">Sent: </span>
-              {new Date(item.sentAt).toLocaleDateString()}
+              {formatDate(item.sentAt)}
             </div>
           ) : item.scheduledAt ? (
-            <div className="text-admin-accent flex items-center gap-1 font-mono">
+            <div className="text-admin-accent flex items-center gap-1 tabular-nums">
               <Clock className="w-3 h-3" />
-              {new Date(item.scheduledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+              {formatDateTime(item.scheduledAt)}
             </div>
           ) : (
             <div className="text-admin-fg-subtle">Draft</div>
           )}
           {item.expiresAt && (
-            <div className="text-[10px] text-admin-fg-subtle">
-              Exp: {new Date(item.expiresAt).toLocaleDateString()}
+            <div className="text-xs text-admin-fg-subtle">
+              Exp: {formatDate(item.expiresAt)}
             </div>
           )}
         </div>
@@ -300,7 +301,7 @@ export function AdminInAppNotificationView({
       header: 'Delivered / Read',
       cell: (item) => (
         <div className="space-y-1 min-w-[100px]">
-          <div className="flex items-center justify-between text-[11px] font-mono">
+          <div className="flex items-center justify-between text-xs tabular-nums">
             <span className="text-admin-fg font-semibold">{item.totalDelivered}</span>
             <span className="text-admin-fg-muted">{item.readRate}% read</span>
           </div>
@@ -404,21 +405,21 @@ export function AdminInAppNotificationView({
     {
       header: 'Event Type',
       cell: (event) => (
-        <span className="font-mono text-[11px] text-admin-accent font-semibold">{event.eventType}</span>
+        <span className="font-mono text-xs text-admin-accent font-semibold">{event.eventType}</span>
       ),
     },
     {
       header: 'User ID',
       cell: (event) => (
-        <span className="font-mono text-[11px] text-admin-fg-muted truncate block max-w-[160px]">
-          {event.userId || '—'}
+        <span className="font-mono text-xs text-admin-fg-muted truncate block max-w-[160px]">
+          {event.userId || '-'}
         </span>
       ),
     },
     {
       header: 'Channels',
       cell: (event) => (
-        <span className="text-[11px] text-admin-fg">{event.channelsNotified.join(', ') || 'None'}</span>
+        <span className="text-xs text-admin-fg">{event.channelsNotified.join(', ') || 'None'}</span>
       ),
     },
     {
@@ -433,8 +434,8 @@ export function AdminInAppNotificationView({
     {
       header: 'Timestamp',
       cell: (event) => (
-        <span className="font-mono text-[11px] text-admin-fg-muted">
-          {new Date(event.createdAt).toLocaleString()}
+        <span className="tabular-nums text-xs text-admin-fg-muted">
+          {formatDateTime(event.createdAt)}
         </span>
       ),
     },
@@ -543,13 +544,13 @@ export function AdminInAppNotificationView({
             <Info className="w-4 h-4 text-admin-info" />
             <div>
               <span className="text-xs font-bold text-admin-fg">Automated Event Trigger Diagnostics</span>
-              <p className="text-[11px] text-admin-fg-muted">
+              <p className="text-xs text-admin-fg-muted">
                 Inspect low-level notification dispatcher events triggered by learner curriculum activity
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono text-admin-fg-subtle">{diagnosticEvents.length} events logged</span>
+            <span className="text-xs tabular-nums text-admin-fg-subtle">{diagnosticEvents.length} events logged</span>
             {showDiagnostics ? <ChevronUp className="w-4 h-4 text-admin-fg-muted" /> : <ChevronDown className="w-4 h-4 text-admin-fg-muted" />}
           </div>
         </button>

@@ -36,7 +36,7 @@ export default function RootError({
         <h1 className="text-xl font-bold">Something went wrong</h1>
         <p className="text-sm text-admin-fg-muted">This page could not be loaded. The error has been reported.</p>
         {digest && (
-          <p className="rounded-lg bg-admin-surface-raised px-3 py-2 font-mono text-[11px] text-admin-fg-muted break-all">
+          <p className="rounded-lg bg-admin-surface-raised px-3 py-2 tabular-nums text-xs text-admin-fg-muted break-all">
             Error ID: {digest}
           </p>
         )}

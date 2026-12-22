@@ -32,7 +32,7 @@ export function AdminErrorState({
         <p className="text-sm font-bold text-admin-fg">{title}</p>
         <p className="max-w-sm text-xs text-admin-fg-muted">{description}</p>
         {error && (
-          <p className="mx-auto max-w-md rounded-lg bg-admin-surface px-3 py-2 font-mono text-[11px] text-admin-danger break-all">
+          <p className="mx-auto max-w-md rounded-lg bg-admin-surface px-3 py-2 tabular-nums text-xs text-admin-danger break-all">
             {error}
           </p>
         )}

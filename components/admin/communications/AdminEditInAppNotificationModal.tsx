@@ -124,7 +124,7 @@ function EditForm({
 
       <div className="space-y-4">
         {broadcast.totalDelivered > 0 && (
-          <div className="p-3 rounded-lg bg-blue-500/10 border border-blue-500/25 text-[11px] text-info leading-relaxed">
+          <div className="p-3 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs text-info leading-relaxed">
             <strong>Delivered Broadcast ({broadcast.totalDelivered} recipients):</strong> Saving edits will update this campaign record and automatically synchronize the updated title/body/CTA to all learner inboxes.
           </div>
         )}
@@ -191,7 +191,7 @@ function EditForm({
             type="text"
             value={actionUrl}
             onChange={(e) => setActionUrl(e.target.value)}
-            className="w-full px-3 py-2 text-xs bg-admin-surface-raised border border-admin-border rounded-lg text-admin-fg font-mono"
+            className="w-full px-3 py-2 text-xs bg-admin-surface-raised border border-admin-border rounded-lg text-admin-fg tabular-nums"
           />
         </div>
 

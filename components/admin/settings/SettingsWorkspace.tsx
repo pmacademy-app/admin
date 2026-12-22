@@ -247,7 +247,7 @@ export function SettingsWorkspace({
             <IconComponent className="w-4 h-4" />
             {label}
             {dirtySections.has(key) && (
-              <span className="ml-1.5 px-1.5 py-0.5 text-[9px] font-mono font-bold rounded bg-admin-warning-soft text-admin-warning">
+              <span className="ml-1.5 px-1.5 py-0.5 text-xs tabular-nums font-bold rounded bg-admin-warning-soft text-admin-warning">
                 ●
               </span>
             )}

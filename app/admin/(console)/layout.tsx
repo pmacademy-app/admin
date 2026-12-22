@@ -5,7 +5,6 @@ import { createAuthenticatedServerClient, createServiceRoleClient } from '@/lib/
 import { isAdminUser } from '@/lib/admin/authorization'
 import { getServerUser } from '@/lib/auth'
 import { AdminConsoleService } from '@/lib/admin/service'
-import { getNewBuildersCount } from '@/lib/admin/builders-service'
 import { AdminConsoleShell } from '@/components/admin/shell/AdminConsoleShell'
 
 export const metadata = {
@@ -45,35 +44,16 @@ export default async function AdminConsoleLayout({ children }: { children: React
     email: user.email || '',
   }
 
-  // Live shell context: sidebar attention badges + header status chip.
-  let attention: Record<string, number> | undefined
-  let attentionTotal = 0
-  let systemOnline = true
-  try {
-    // The Builders count never throws (0 when unreadable, e.g. before its migration runs).
-    const [ctx, newBuilders] = await Promise.all([
-      AdminConsoleService.getConsoleShellContext(),
-      getNewBuildersCount(),
-    ])
-    attention = {
-      '/admin/communications': ctx.attention.contactMessages + ctx.attention.failedEmails,
-      '/admin/moderation':
-        ctx.attention.pendingTestimonials + ctx.attention.pendingCapstones + ctx.attention.newFeedback,
-      '/admin/system': ctx.attention.systemErrors,
-      '/admin/builders': newBuilders,
-    }
-    attentionTotal = ctx.attentionTotal + newBuilders
-    systemOnline = ctx.systemOnline
-  } catch {
-    // Shell context is best-effort; fall back to no badges / online.
-  }
+  // Never throws: when a count cannot be read the shell shows what it has and says so.
+  const shell = await AdminConsoleService.getConsoleShellContext()
 
   return (
     <AdminConsoleShell
       user={adminUser}
-      attention={attention}
-      attentionTotal={attentionTotal}
-      systemOnline={systemOnline}
+      badges={shell.badges}
+      attentionItems={shell.attentionItems}
+      systemStatus={shell.systemStatus}
+      hiddenNav={shell.buildersAvailable ? [] : ['/admin/builders']}
     >
       {children}
     </AdminConsoleShell>

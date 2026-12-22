@@ -93,7 +93,7 @@ export function AdminLifecyclePreviewButton({ names }: AdminLifecyclePreviewButt
             </div>
 
             {(result.skippedTimezone > 0 || result.nudgePagesSkipped > 0) && (
-              <p className="text-[11px] text-admin-fg-muted">
+              <p className="text-xs text-admin-fg-muted">
                 Skipped: {result.skippedTimezone} outside their delivery hour, {result.nudgePagesSkipped} page(s)
                 that failed to load
                 {(result.pagesSkipped ?? 0) > 0
@@ -112,8 +112,8 @@ export function AdminLifecyclePreviewButton({ names }: AdminLifecyclePreviewButt
 function PreviewStat({ label, value }: { label: string; value: number }) {
   return (
     <div>
-      <dt className="text-[11px] text-admin-fg-muted">{label}</dt>
-      <dd className="font-mono tabular-nums text-base font-bold text-admin-fg">{value}</dd>
+      <dt className="text-xs text-admin-fg-muted">{label}</dt>
+      <dd className="tabular-nums text-base font-bold text-admin-fg">{value}</dd>
     </div>
   )
 }
@@ -130,7 +130,7 @@ function PreviewList({
   const rows = Object.entries(entries ?? {})
   return (
     <div>
-      <p className="text-[11px] font-semibold text-admin-fg-muted uppercase tracking-wider mb-1">{title}</p>
+      <p className="text-xs font-medium text-admin-fg-muted mb-1">{title}</p>
       {rows.length === 0 ? (
         <p className="text-admin-fg-muted">None</p>
       ) : (
@@ -138,7 +138,7 @@ function PreviewList({
           {rows.map(([key, n]) => (
             <li key={key} className="flex items-center justify-between gap-3">
               <span className="text-admin-fg truncate">{label(key)}</span>
-              <span className="font-mono tabular-nums text-admin-fg">{n}</span>
+              <span className="tabular-nums text-admin-fg">{n}</span>
             </li>
           ))}
         </ul>

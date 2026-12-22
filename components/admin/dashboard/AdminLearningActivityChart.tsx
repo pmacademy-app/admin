@@ -61,7 +61,7 @@ export function AdminLearningActivityChart({ data }: AdminLearningActivityChartP
             className={cn(
               'px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer',
               metric === m.key
-                ? 'bg-admin-accent text-admin-accent-contrast'
+                ? 'bg-admin-accent text-admin-accent-fg'
                 : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
             )}
           >

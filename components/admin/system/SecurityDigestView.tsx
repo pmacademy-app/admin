@@ -35,7 +35,7 @@ function formatChange(changePct: number | null): string {
 function CountTable({ title, rows, empty }: { title: string; rows: CountEntry[]; empty: string }) {
   return (
     <div className="space-y-1.5">
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-admin-fg-muted">{title}</p>
+      <p className="text-xs font-medium text-admin-fg-muted">{title}</p>
       {rows.length === 0 ? (
         <p className="text-xs text-admin-fg-subtle">{empty}</p>
       ) : (
@@ -43,7 +43,7 @@ function CountTable({ title, rows, empty }: { title: string; rows: CountEntry[];
           <tbody>
             {rows.map((row) => (
               <tr key={row.label} className="border-t border-admin-border first:border-t-0">
-                <td className="py-1 pr-3 font-mono text-admin-fg break-all">{row.label}</td>
+                <td className="py-1 pr-3 tabular-nums text-admin-fg break-all">{row.label}</td>
                 <td className="py-1 text-right tabular-nums text-admin-fg-muted">{row.count}</td>
               </tr>
             ))}
@@ -70,7 +70,7 @@ function FindingCard({ finding }: { finding: Finding }) {
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {counts.map(([key, value]) => (
             <div key={key} className="rounded-lg border border-admin-border bg-admin-surface px-2.5 py-1.5">
-              <dt className="truncate font-mono text-[10px] text-admin-fg-subtle">{key}</dt>
+              <dt className="truncate tabular-nums text-xs text-admin-fg-subtle">{key}</dt>
               <dd className="text-sm font-bold tabular-nums text-admin-fg">{value}</dd>
             </div>
           ))}
@@ -119,19 +119,19 @@ function DigestDetail({ digest }: { digest: SecurityDigestRow }) {
           <div className="rounded-lg border border-admin-border bg-admin-bg/60 p-3">
             <dt className="text-admin-fg-muted">New signups</dt>
             <dd className="text-lg font-bold tabular-nums text-admin-fg">{summary.signups.count}</dd>
-            <dd className="text-[11px] text-admin-fg-subtle">
+            <dd className="text-xs text-admin-fg-subtle">
               avg {summary.signups.avg7}, {formatChange(summary.signups.changePct)}
             </dd>
           </div>
           <div className="rounded-lg border border-admin-border bg-admin-bg/60 p-3">
             <dt className="text-admin-fg-muted">System errors</dt>
             <dd className="text-lg font-bold tabular-nums text-admin-fg">{summary.errors.total}</dd>
-            <dd className="text-[11px] text-admin-fg-subtle">{summary.errors.bySeverity.critical} critical</dd>
+            <dd className="text-xs text-admin-fg-subtle">{summary.errors.bySeverity.critical} critical</dd>
           </div>
           <div className="rounded-lg border border-admin-border bg-admin-bg/60 p-3">
             <dt className="text-admin-fg-muted">New error groups</dt>
             <dd className="text-lg font-bold tabular-nums text-admin-fg">{summary.errors.newFingerprints}</dd>
-            <dd className="text-[11px] text-admin-fg-subtle">{summary.errors.regressions} regressions</dd>
+            <dd className="text-xs text-admin-fg-subtle">{summary.errors.regressions} regressions</dd>
           </div>
           <div className="rounded-lg border border-admin-border bg-admin-bg/60 p-3">
             <dt className="text-admin-fg-muted">Auth / webhook errors</dt>
@@ -185,7 +185,7 @@ function DigestDetail({ digest }: { digest: SecurityDigestRow }) {
               <tbody>
                 {totals.map((t) => (
                   <tr key={t.type} data-event={t.type} className="border-t border-admin-border">
-                    <td className="py-1.5 pr-3 font-mono text-admin-fg">{t.type}</td>
+                    <td className="py-1.5 pr-3 tabular-nums text-admin-fg">{t.type}</td>
                     <td className="py-1.5 pr-3 text-right tabular-nums text-admin-fg">{t.count}</td>
                     <td className="py-1.5 pr-3 text-right tabular-nums text-admin-fg-muted">{t.avg7}</td>
                     <td
@@ -226,7 +226,7 @@ function History30({ data, selectedDay }: { data: Extract<DigestPageData, { stat
                     : 'text-admin-fg hover:bg-admin-surface-raised'
                 )}
               >
-                <span className="font-mono">{item.day}</span>
+                <span className="tabular-nums">{item.day}</span>
                 <SecuritySeverityBadge severity={item.severity} />
               </Link>
             </li>

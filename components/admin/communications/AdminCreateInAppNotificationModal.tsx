@@ -22,6 +22,7 @@ import type {
   InAppBroadcastItem,
 } from '@/lib/admin/in-app-manager-service'
 import type { AdminUserFilters } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AdminCreateInAppNotificationModalProps {
   open: boolean
@@ -293,7 +294,7 @@ export function AdminCreateInAppNotificationModal({
                   }`}
                 >
                   <div className="text-xs font-bold">{p.label}</div>
-                  <div className="text-[10px] opacity-75 mt-0.5 line-clamp-1">{p.desc}</div>
+                  <div className="text-xs opacity-75 mt-0.5 line-clamp-1">{p.desc}</div>
                 </button>
               ))}
             </div>
@@ -305,14 +306,14 @@ export function AdminCreateInAppNotificationModal({
               <label className="text-xs font-semibold text-admin-fg flex items-center gap-1.5">
                 <LinkIcon className="w-3.5 h-3.5 text-admin-accent" /> Action / CTA Deep Link (Optional)
               </label>
-              <span className="text-[10px] text-admin-fg-subtle">e.g. /academy, /badges, /progress</span>
+              <span className="text-xs text-admin-fg-subtle">e.g. /academy, /badges, /progress</span>
             </div>
             <input
               type="text"
               value={actionUrl}
               onChange={(e) => setActionUrl(e.target.value)}
               placeholder="/academy/core-principles/lesson-1"
-              className="w-full px-3 py-2 text-xs bg-admin-surface-raised border border-admin-border rounded-lg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:border-admin-accent font-mono"
+              className="w-full px-3 py-2 text-xs bg-admin-surface-raised border border-admin-border rounded-lg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:border-admin-accent tabular-nums"
             />
           </div>
 
@@ -323,13 +324,13 @@ export function AdminCreateInAppNotificationModal({
                 <Target className="w-4 h-4 text-admin-accent" /> Target Audience
               </span>
               <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 text-[11px] font-mono rounded bg-admin-accent-soft text-admin-accent font-semibold">
+                <span className="px-2 py-0.5 text-xs tabular-nums rounded bg-admin-accent-soft text-admin-accent font-semibold">
                   {calculatingCount ? 'Counting...' : `~${recipientCount ?? 0} recipients`}
                 </span>
                 <button
                   type="button"
                   onClick={fetchSample}
-                  className="text-[10px] text-admin-fg-muted hover:text-admin-fg underline cursor-pointer"
+                  className="text-xs text-admin-fg-muted hover:text-admin-fg underline cursor-pointer"
                 >
                   {loadingSample ? 'Loading...' : 'Sample'}
                 </button>
@@ -361,7 +362,7 @@ export function AdminCreateInAppNotificationModal({
             {/* Target inputs */}
             {audience === 'individual' && (
               <div className="space-y-2 pt-1">
-                <label className="text-[11px] font-semibold text-admin-fg-muted block">
+                <label className="text-xs font-semibold text-admin-fg-muted block">
                   Select Target Learner
                 </label>
                 <AdminUserMultiSelectPicker
@@ -379,13 +380,13 @@ export function AdminCreateInAppNotificationModal({
                 />
                 {!selectedUsers.length && (
                   <div className="space-y-1">
-                    <span className="text-[10px] text-admin-fg-subtle">Or paste User UUID directly:</span>
+                    <span className="text-xs text-admin-fg-subtle">Or paste User UUID directly:</span>
                     <input
                       type="text"
                       value={targetUserId}
                       onChange={(e) => setTargetUserId(e.target.value)}
                       placeholder="e.g. 550e8400-e29b-41d4-a716-446655440000"
-                      className="w-full px-3 py-1.5 text-xs bg-admin-surface border border-admin-border rounded-lg text-admin-fg font-mono placeholder:text-admin-fg-subtle focus:outline-none focus:border-admin-accent"
+                      className="w-full px-3 py-1.5 text-xs bg-admin-surface border border-admin-border rounded-lg text-admin-fg tabular-nums placeholder:text-admin-fg-subtle focus:outline-none focus:border-admin-accent"
                     />
                   </div>
                 )}
@@ -399,7 +400,7 @@ export function AdminCreateInAppNotificationModal({
                   value={targetCohortId}
                   onChange={(e) => setTargetCohortId(e.target.value)}
                   placeholder="Enter Cohort UUID (e.g. 123e4567-e89b-12d3-a456-426614174000)"
-                  className="w-full px-3 py-2 text-xs bg-admin-surface border border-admin-border rounded-lg text-admin-fg font-mono placeholder:text-admin-fg-subtle focus:outline-none focus:border-admin-accent"
+                  className="w-full px-3 py-2 text-xs bg-admin-surface border border-admin-border rounded-lg text-admin-fg tabular-nums placeholder:text-admin-fg-subtle focus:outline-none focus:border-admin-accent"
                 />
               </div>
             )}
@@ -407,13 +408,13 @@ export function AdminCreateInAppNotificationModal({
             {audience === 'filtered' && (
               <div className="pt-2 border-t border-admin-border/50 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-admin-fg-muted flex items-center gap-1">
+                  <span className="text-xs font-semibold text-admin-fg-muted flex items-center gap-1">
                     <Filter className="w-3 h-3" /> Unified Server-Side Filter Rules
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowFilterPanel(!showFilterPanel)}
-                    className="text-[11px] text-admin-accent hover:underline cursor-pointer"
+                    className="text-xs text-admin-accent hover:underline cursor-pointer"
                   >
                     {showFilterPanel ? 'Hide Filters' : 'Customize Filters'}
                   </button>
@@ -422,7 +423,7 @@ export function AdminCreateInAppNotificationModal({
                 {showFilterPanel && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-lg bg-admin-surface border border-admin-border">
                     <div>
-                      <label className="text-[10px] text-admin-fg-muted">Onboarding</label>
+                      <label className="text-xs text-admin-fg-muted">Onboarding</label>
                       <select
                         value={filters.onboardingStatus || 'all'}
                         onChange={(e) =>
@@ -431,7 +432,7 @@ export function AdminCreateInAppNotificationModal({
                             onboardingStatus: e.target.value === 'all' ? undefined : (e.target.value as 'completed' | 'incomplete'),
                           })
                         }
-                        className="w-full px-2 py-1 text-[11px] bg-admin-surface-raised border border-admin-border rounded text-admin-fg"
+                        className="w-full px-2 py-1 text-xs bg-admin-surface-raised border border-admin-border rounded text-admin-fg"
                       >
                         <option value="all">All Statuses</option>
                         <option value="completed">Completed Onboarding</option>
@@ -440,7 +441,7 @@ export function AdminCreateInAppNotificationModal({
                     </div>
 
                     <div>
-                      <label className="text-[10px] text-admin-fg-muted">Verification</label>
+                      <label className="text-xs text-admin-fg-muted">Verification</label>
                       <select
                         value={filters.verification || 'all'}
                         onChange={(e) =>
@@ -449,7 +450,7 @@ export function AdminCreateInAppNotificationModal({
                             verification: e.target.value === 'all' ? undefined : (e.target.value as 'verified' | 'unverified'),
                           })
                         }
-                        className="w-full px-2 py-1 text-[11px] bg-admin-surface-raised border border-admin-border rounded text-admin-fg"
+                        className="w-full px-2 py-1 text-xs bg-admin-surface-raised border border-admin-border rounded text-admin-fg"
                       >
                         <option value="all">All Learners</option>
                         <option value="verified">Verified Only</option>
@@ -458,7 +459,7 @@ export function AdminCreateInAppNotificationModal({
                     </div>
 
                     <div>
-                      <label className="text-[10px] text-admin-fg-muted">Role</label>
+                      <label className="text-xs text-admin-fg-muted">Role</label>
                       <select
                         value={filters.role || 'all'}
                         onChange={(e) =>
@@ -467,7 +468,7 @@ export function AdminCreateInAppNotificationModal({
                             role: e.target.value === 'all' ? undefined : (e.target.value as 'admin' | 'learner'),
                           })
                         }
-                        className="w-full px-2 py-1 text-[11px] bg-admin-surface-raised border border-admin-border rounded text-admin-fg"
+                        className="w-full px-2 py-1 text-xs bg-admin-surface-raised border border-admin-border rounded text-admin-fg"
                       >
                         <option value="all">All Roles</option>
                         <option value="learner">Learners Only</option>
@@ -476,7 +477,7 @@ export function AdminCreateInAppNotificationModal({
                     </div>
 
                     <div>
-                      <label className="text-[10px] text-admin-fg-muted">Activity</label>
+                      <label className="text-xs text-admin-fg-muted">Activity</label>
                       <select
                         value={filters.activity || 'all'}
                         onChange={(e) =>
@@ -485,7 +486,7 @@ export function AdminCreateInAppNotificationModal({
                             activity: e.target.value === 'all' ? undefined : (e.target.value as 'active' | 'inactive'),
                           })
                         }
-                        className="w-full px-2 py-1 text-[11px] bg-admin-surface-raised border border-admin-border rounded text-admin-fg"
+                        className="w-full px-2 py-1 text-xs bg-admin-surface-raised border border-admin-border rounded text-admin-fg"
                       >
                         <option value="all">Any Activity</option>
                         <option value="active">Active (last 30d)</option>
@@ -498,11 +499,11 @@ export function AdminCreateInAppNotificationModal({
             )}
 
             {sampleUsers.length > 0 && (
-              <div className="p-2.5 rounded-lg bg-admin-surface border border-admin-border text-[11px] space-y-1">
-                <span className="text-[10px] font-bold text-admin-fg-muted uppercase">Sample Recipients:</span>
+              <div className="p-2.5 rounded-lg bg-admin-surface border border-admin-border text-xs space-y-1">
+                <span className="text-xs font-medium text-admin-fg-muted">Sample Recipients:</span>
                 <div className="flex flex-wrap gap-1.5">
                   {sampleUsers.map((u) => (
-                    <span key={u.id} className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg text-[10px] font-mono">
+                    <span key={u.id} className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg text-xs font-mono">
                       {u.name || u.email}
                     </span>
                   ))}
@@ -561,7 +562,7 @@ export function AdminCreateInAppNotificationModal({
             <div className="space-y-2">
               <label className="text-xs font-semibold text-admin-fg flex items-center justify-between">
                 <span>Expiration Date (Optional)</span>
-                <span className="text-[10px] text-admin-fg-subtle">Temporary notification</span>
+                <span className="text-xs text-admin-fg-subtle">Temporary notification</span>
               </label>
               <input
                 type="datetime-local"
@@ -569,7 +570,7 @@ export function AdminCreateInAppNotificationModal({
                 onChange={(e) => setExpiresAt(e.target.value)}
                 className="w-full px-2.5 py-1.5 text-xs bg-admin-surface-raised border border-admin-border rounded-lg text-admin-fg"
               />
-              <p className="text-[10px] text-admin-fg-subtle">
+              <p className="text-xs text-admin-fg-subtle">
                 Leaves learner inbox after expiration. If unset, persists for default 45 days.
               </p>
             </div>
@@ -647,15 +648,15 @@ export function AdminCreateInAppNotificationModal({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-admin-fg-muted">Estimated Recipients:</span>
-                  <span className="font-bold text-admin-accent font-mono">
-                    ~{recipientCount !== null ? recipientCount.toLocaleString() : 'All'} learners
+                  <span className="font-bold text-admin-accent tabular-nums">
+                    ~{recipientCount !== null ? formatNumber(recipientCount) : 'All'} learners
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-admin-fg-muted">Priority:</span>
-                  <span className="font-semibold text-admin-fg uppercase text-[10px]">{priority}</span>
+                  <span className="font-semibold text-admin-fg text-xs">{priority}</span>
                 </div>
-                <div className="pt-2 border-t border-admin-border/50 text-[11px] text-admin-danger flex items-start gap-1.5">
+                <div className="pt-2 border-t border-admin-border/50 text-xs text-admin-danger flex items-start gap-1.5">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
                     This notification will be dispatched immediately into all targeted learner inboxes and trigger live badge counts.

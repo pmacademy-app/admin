@@ -6,6 +6,7 @@ import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import type { AdminAnalyticsGrowthData } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AnalyticsGrowthTabProps {
   data?: AdminAnalyticsGrowthData
@@ -39,7 +40,7 @@ function StepBars({ steps, label }: { steps: Step[]; label: string }) {
           <li key={step.label} className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-3 text-xs">
               <span className="font-semibold text-admin-fg">{step.label}</span>
-              <span className="font-bold tabular-nums text-admin-fg">{step.value.toLocaleString()}</span>
+              <span className="font-bold tabular-nums text-admin-fg">{formatNumber(step.value)}</span>
             </div>
             <div className="h-2 w-full rounded-full bg-admin-surface-raised overflow-hidden" aria-hidden="true">
               <div
@@ -47,7 +48,7 @@ function StepBars({ steps, label }: { steps: Step[]; label: string }) {
                 style={{ width: `${pct}%` }}
               />
             </div>
-            {step.hint && <p className="text-[11px] text-admin-fg-muted">{step.hint}</p>}
+            {step.hint && <p className="text-xs text-admin-fg-muted">{step.hint}</p>}
           </li>
         )
       })}
@@ -71,28 +72,28 @@ export function AnalyticsGrowthTab({ data }: AnalyticsGrowthTabProps) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <AdminKpiCard
           title="Celebrations created"
-          value={celebrations.created.toLocaleString()}
+          value={formatNumber(celebrations.created)}
           subtitle="In selected range"
           icon={PartyPopper}
           iconColor="text-admin-accent"
         />
         <AdminKpiCard
           title="Referrals (signed up)"
-          value={referrals.signedUp.toLocaleString()}
+          value={formatNumber(referrals.signedUp)}
           subtitle="In selected range"
           icon={UserPlus}
           iconColor="text-admin-info"
         />
         <AdminKpiCard
           title="Public Capstone Pages"
-          value={publicCapstonePages.toLocaleString()}
+          value={formatNumber(publicCapstonePages)}
           subtitle="Currently public (not limited to the range)"
           icon={Globe}
           iconColor="text-admin-success"
         />
         <AdminKpiCard
           title="Fellow Requests"
-          value={fellowRequests.total.toLocaleString()}
+          value={formatNumber(fellowRequests.total)}
           subtitle="Requested in selected range"
           icon={Sparkles}
           iconColor="text-admin-warning"
@@ -139,15 +140,15 @@ export function AnalyticsGrowthTab({ data }: AnalyticsGrowthTabProps) {
               ] as const
             ).map(([label, value]) => (
               <div key={label} className="rounded-lg border border-admin-border bg-admin-surface-raised px-3 py-3">
-                <dt className="text-[11px] font-semibold text-admin-fg-muted">{label}</dt>
-                <dd className="mt-1 text-lg font-bold tabular-nums text-admin-fg">{value.toLocaleString()}</dd>
+                <dt className="text-xs font-semibold text-admin-fg-muted">{label}</dt>
+                <dd className="mt-1 text-lg font-bold tabular-nums text-admin-fg">{formatNumber(value)}</dd>
               </div>
             ))}
           </dl>
         </AdminSection>
 
         <AdminSection title="Public Capstone Pages" icon={Globe} meta="Current count">
-          <p className="text-2xl font-bold tabular-nums text-admin-fg">{publicCapstonePages.toLocaleString()}</p>
+          <p className="text-2xl font-bold tabular-nums text-admin-fg">{formatNumber(publicCapstonePages)}</p>
           <p className="mt-1 text-xs text-admin-fg-muted">
             Reviewed capstones that are public on a public portfolio, currently public (not limited to the range).
           </p>

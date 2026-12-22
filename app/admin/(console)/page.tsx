@@ -59,8 +59,8 @@ export default async function AdminDashboardPage({ searchParams }: AdminDashboar
         }
       />
 
-      <Suspense key={`attention:${rangeKeyId}`} fallback={<OverviewAttentionSkeleton />}>
-        <OverviewAttention {...range} />
+      <Suspense fallback={<OverviewAttentionSkeleton />}>
+        <OverviewAttention />
       </Suspense>
 
       {/* Not range-scoped: always this week against last week. */}

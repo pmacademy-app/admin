@@ -80,7 +80,7 @@ export function AdminLessonPreview({
               className={cn(
                 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
                 isActive
-                  ? 'bg-admin-accent text-admin-accent-contrast'
+                  ? 'bg-admin-accent text-admin-accent-fg'
                   : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
               )}
             >

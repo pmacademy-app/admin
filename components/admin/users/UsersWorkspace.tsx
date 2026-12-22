@@ -17,6 +17,7 @@ import { serializeUserFilters } from '@/lib/admin/users-aggregation'
 import type { AdminUserOverview, AdminUserDetail, AdminUserFilters } from '@/lib/admin/types'
 import type { AdminUserProofSummary } from '@/lib/admin/user-proof-service'
 import { learnerUrl } from '@/lib/learner-url'
+import { formatDate, formatNumber } from '@/lib/admin/format'
 
 export interface UsersWorkspaceKpis {
   totalUsers: number
@@ -142,7 +143,7 @@ export function UsersWorkspace({
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-admin-fg truncate">{user.fullName}</p>
-            <p className="text-[11px] text-admin-fg-muted font-mono truncate">{user.email}</p>
+            <p className="text-xs text-admin-fg-muted tabular-nums truncate">{user.email}</p>
           </div>
         </div>
       ),
@@ -172,7 +173,7 @@ export function UsersWorkspace({
       sortable: true,
       sortKey: 'level',
       cell: (user) => (
-        <span className="px-2 py-0.5 rounded bg-admin-info-soft text-admin-info font-bold text-[10px] border border-admin-info/25">
+        <span className="px-2 py-0.5 rounded bg-admin-info-soft text-admin-info font-bold text-xs border border-admin-info/25">
           Lvl {user.level}
         </span>
       ),
@@ -182,9 +183,9 @@ export function UsersWorkspace({
       sortable: true,
       sortKey: 'totalXp',
       cell: (user) => (
-        <span className="text-admin-fg-muted font-mono flex items-center gap-1">
+        <span className="text-admin-fg-muted tabular-nums flex items-center gap-1">
           <Zap className="w-3 h-3 text-admin-info" />
-          {user.totalXp.toLocaleString()}
+          {formatNumber(user.totalXp)}
         </span>
       ),
     },
@@ -204,8 +205,8 @@ export function UsersWorkspace({
       sortable: true,
       sortKey: 'lastActiveAt',
       cell: (user) => (
-        <span className="text-admin-fg-muted font-mono text-[11px]">
-          {user.lastActiveAt ? new Date(user.lastActiveAt).toLocaleDateString() : '—'}
+        <span className="text-admin-fg-muted tabular-nums text-xs">
+          {user.lastActiveAt ? formatDate(user.lastActiveAt) : '-'}
         </span>
       ),
     },
@@ -214,8 +215,8 @@ export function UsersWorkspace({
       sortable: true,
       sortKey: 'createdAt',
       cell: (user) => (
-        <span className="text-admin-fg-muted font-mono text-[11px]">
-          {new Date(user.createdAt).toLocaleDateString()}
+        <span className="text-admin-fg-muted tabular-nums text-xs">
+          {formatDate(user.createdAt)}
         </span>
       ),
     },
@@ -232,21 +233,21 @@ export function UsersWorkspace({
         <>
           <AdminKpiCard
             title="Total Users"
-            value={kpis.totalUsers.toLocaleString()}
+            value={formatNumber(kpis.totalUsers)}
             subtitle="Registered accounts"
             icon={Users}
             iconColor="text-admin-accent"
           />
           <AdminKpiCard
             title="Active Learners"
-            value={kpis.activeLearners30d.toLocaleString()}
+            value={formatNumber(kpis.activeLearners30d)}
             subtitle="Earned XP in last 30 days"
             icon={Activity}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="New Signups"
-            value={kpis.newSignups24h.toLocaleString()}
+            value={formatNumber(kpis.newSignups24h)}
             subtitle="Last 24 hours"
             icon={UserPlus}
             iconColor="text-admin-info"
@@ -269,8 +270,8 @@ export function UsersWorkspace({
             aria-label="Search users"
             className="flex-1 min-w-52"
           />
-          <span className="text-xs text-admin-fg-subtle font-mono shrink-0">
-            {initialTotal.toLocaleString()} users
+          <span className="text-xs text-admin-fg-subtle tabular-nums shrink-0">
+            {formatNumber(initialTotal)} users
           </span>
         </>
       }
@@ -314,7 +315,7 @@ export function UsersWorkspace({
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-success-soft hover:bg-admin-success/20 text-admin-success text-[11px] font-semibold border border-admin-success/25 transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-success-soft hover:bg-admin-success/20 text-admin-success text-xs font-semibold border border-admin-success/25 transition-colors"
                     title={`View ${user.fullName}'s public portfolio in a new tab`}
                   >
                     <ExternalLink className="w-3 h-3" />
@@ -326,7 +327,7 @@ export function UsersWorkspace({
                     e.stopPropagation()
                     handleInspectUser(user.id)
                   }}
-                  className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors cursor-pointer"
                 >
                   Inspect
                 </button>

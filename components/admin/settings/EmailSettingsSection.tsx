@@ -112,7 +112,7 @@ export function EmailSettingsSection({
           type="button"
           onClick={onSave}
           disabled={!isDirty || isSaving}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-admin-accent text-admin-bg hover:bg-admin-accent/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-admin-accent text-admin-accent-fg hover:bg-admin-accent/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
         >
           <Save className="w-3.5 h-3.5" />
           {isSaving ? 'Saving…' : 'Save Changes'}

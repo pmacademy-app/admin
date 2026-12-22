@@ -6,6 +6,7 @@ import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminAttentionCenter } from '@/components/admin/dashboard/AdminAttentionCenter'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import type { AdminCommunicationsOverview } from '@/lib/admin/communications-service'
+import { formatDateTime, formatNumber } from '@/lib/admin/format'
 
 interface AdminCommunicationsOverviewProps {
   data: AdminCommunicationsOverview
@@ -43,14 +44,14 @@ export function AdminCommunicationsOverview({ data }: AdminCommunicationsOvervie
             <p className="text-xs font-bold text-admin-fg">
               {globalPause ? 'Non-critical email delivery is PAUSED' : 'Email delivery is active'}
             </p>
-            <p className="text-[11px] text-admin-fg-muted truncate">
+            <p className="text-xs text-admin-fg-muted truncate">
               {globalPause
                 ? 'Reminders, recaps and lifecycle sequences are held in queue. Critical auth emails still send.'
                 : 'Automated emails dispatch normally per individual toggles and daily quotas.'}
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-admin-accent shrink-0">
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-admin-accent shrink-0">
           Manage <ArrowRight className="w-3 h-3" />
         </span>
       </Link>
@@ -59,35 +60,35 @@ export function AdminCommunicationsOverview({ data }: AdminCommunicationsOvervie
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
         <AdminKpiCard
           title="Emails Sent"
-          value={kpis.emailsSent.toLocaleString()}
+          value={formatNumber(kpis.emailsSent)}
           subtitle="All emails in the queue ledger"
           icon={Mail}
           iconColor="text-admin-info"
         />
         <AdminKpiCard
           title="Pending"
-          value={kpis.pending.toLocaleString()}
+          value={formatNumber(kpis.pending)}
           subtitle="Awaiting worker pickup"
           icon={Clock}
           iconColor="text-admin-warning"
         />
         <AdminKpiCard
           title="Failed"
-          value={kpis.failed.toLocaleString()}
+          value={formatNumber(kpis.failed)}
           subtitle="Delivery failures"
           icon={AlertTriangle}
           iconColor="text-admin-danger"
         />
         <AdminKpiCard
           title="New Contact Messages"
-          value={kpis.newContactMessages.toLocaleString()}
+          value={formatNumber(kpis.newContactMessages)}
           subtitle="Awaiting response"
           icon={MessageSquare}
           iconColor="text-admin-accent"
         />
         <AdminKpiCard
           title="Pending Testimonials"
-          value={kpis.pendingTestimonials.toLocaleString()}
+          value={formatNumber(kpis.pendingTestimonials)}
           subtitle="Awaiting review"
           icon={Star}
           iconColor="text-admin-success"
@@ -105,7 +106,7 @@ export function AdminCommunicationsOverview({ data }: AdminCommunicationsOvervie
         actions={
           <Link
             href="/admin/communications?tab=email"
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-admin-accent hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-admin-accent hover:underline"
           >
             View email history <ArrowRight className="w-3 h-3" />
           </Link>
@@ -133,10 +134,10 @@ export function AdminCommunicationsOverview({ data }: AdminCommunicationsOvervie
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold text-admin-fg truncate">{item.title}</p>
-                      <p className="text-[11px] text-admin-fg-muted truncate">{item.detail}</p>
+                      <p className="text-xs text-admin-fg-muted truncate">{item.detail}</p>
                     </div>
-                    <time className="text-[10px] font-mono text-admin-fg-subtle shrink-0" dateTime={item.timestamp}>
-                      {new Date(item.timestamp).toLocaleString()}
+                    <time className="text-xs tabular-nums text-admin-fg-subtle shrink-0"dateTime={item.timestamp}>
+                      {formatDateTime(item.timestamp)}
                     </time>
                   </Link>
                 </li>

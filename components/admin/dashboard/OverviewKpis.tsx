@@ -5,6 +5,7 @@ import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { OverviewKpiCardSkeleton } from '@/components/admin/dashboard/OverviewSkeletons'
 import type { OverviewRangeProps } from '@/components/admin/dashboard/types'
+import { formatNumber } from '@/lib/admin/format'
 
 function trend(value: number | null, positiveIsGood = true) {
   if (value === null || value === 0) return undefined
@@ -31,7 +32,7 @@ export async function OverviewVerifiedUsersKpi({
   return (
     <AdminKpiCard
       title="Verified Users"
-      value={failed ? 'Unavailable' : verifiedUsers.toLocaleString()}
+      value={failed ? 'Unavailable' : formatNumber(verifiedUsers)}
       subtitle={failed ? 'Could not reach the Auth API' : 'All-time verified accounts'}
       icon={ShieldCheck}
       iconColor={failed ? 'text-admin-warning' : 'text-admin-success'}
@@ -56,14 +57,14 @@ export async function OverviewKpis({ rangeKey, from, to }: OverviewRangeProps) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <AdminKpiCard
           title="Total Users"
-          value={kpis.totalUsers.toLocaleString()}
+          value={formatNumber(kpis.totalUsers)}
           subtitle="All-time registered accounts"
           icon={Users}
           trend={trend(kpis.trends.totalUsers)}
         />
         <AdminKpiCard
           title="Active Learners"
-          value={kpis.activeLearners.toLocaleString()}
+          value={formatNumber(kpis.activeLearners)}
           subtitle="Earned XP in selected range"
           icon={UserCheck}
           iconColor="text-admin-success"
@@ -71,7 +72,7 @@ export async function OverviewKpis({ rangeKey, from, to }: OverviewRangeProps) {
         />
         <AdminKpiCard
           title="New Users"
-          value={kpis.newUsers.toLocaleString()}
+          value={formatNumber(kpis.newUsers)}
           subtitle="Registered in selected range"
           icon={UserPlus}
           iconColor="text-admin-info"
@@ -82,7 +83,7 @@ export async function OverviewKpis({ rangeKey, from, to }: OverviewRangeProps) {
         </Suspense>
         <AdminKpiCard
           title="Lessons Completed"
-          value={kpis.lessonsCompleted.toLocaleString()}
+          value={formatNumber(kpis.lessonsCompleted)}
           subtitle="Completed lessons in range"
           icon={BookOpen}
           iconColor="text-admin-accent"
@@ -98,7 +99,7 @@ export async function OverviewKpis({ rangeKey, from, to }: OverviewRangeProps) {
         />
         <AdminKpiCard
           title="XP Earned"
-          value={kpis.xpEarned.toLocaleString()}
+          value={formatNumber(kpis.xpEarned)}
           subtitle="Total XP awarded in range"
           icon={Zap}
           iconColor="text-admin-info"
@@ -106,7 +107,7 @@ export async function OverviewKpis({ rangeKey, from, to }: OverviewRangeProps) {
         />
         <AdminKpiCard
           title="Certificates Issued"
-          value={kpis.certificatesIssued.toLocaleString()}
+          value={formatNumber(kpis.certificatesIssued)}
           subtitle="Certificates in range"
           icon={Award}
           iconColor="text-admin-success"

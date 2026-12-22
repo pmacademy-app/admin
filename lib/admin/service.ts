@@ -1,6 +1,4 @@
 import nextPackage from 'next/package.json'
-import { ADMIN_CACHE_TAGS } from './cache-tags'
-import { cacheWithMaxAge } from './bounded-cache'
 import { capstoneOgCardPaths, portfolioOgCardPaths } from '@/lib/og/revalidate-capstone-cards'
 import { revalidateLearner } from '@/lib/learner-revalidate'
 import { buildIlikeOrFilter } from './search-filter'
@@ -20,6 +18,7 @@ import {
 import { resolveFilteredUserIds } from './user-filter-query'
 import { fetchActiveUsers } from './analytics-rpc'
 import type {
+  AdminAttentionItem,
   AdminSystemHealth,
   AdminUserOverview,
   AdminUserDetail,
@@ -28,25 +27,22 @@ import type {
   AdminContentOverview,
   AdminEmailQueueOverview,
 } from './types'
+import { buildAttentionItems, buildNavBadges, loadOpsSignals, overallHealth, type HealthStatus } from './ops-signals'
 import type { CurriculumEntry } from '@/types'
 import type { FellowGrantedPayload } from '@/lib/notifications/events/types'
 import { BRAND } from '@/lib/brand'
 
 /** Live counts surfaced to the console shell (sidebar badges + header status). */
 export interface AdminConsoleShellContext {
-  attention: {
-    contactMessages: number
-    pendingTestimonials: number
-    systemErrors: number
-    failedEmails: number
-    pendingCapstones: number
-    newFeedback: number
-  }
-  /** Total actionable items across all attention sources. */
+  /** Badge counts keyed by sidebar href. */
+  badges: Record<string, number>
+  /** Sources with something waiting, most urgent first (the bell list). */
+  attentionItems: AdminAttentionItem[]
   attentionTotal: number
-  /** Whether the database is reachable (drives the header status chip). */
-  systemOnline: boolean
-  databaseLatencyMs: number | null
+  /** Overall platform status, from the same rules as the System page. */
+  systemStatus: HealthStatus
+  /** False when the builder tables do not exist, so the sidebar hides Builders. */
+  buildersAvailable: boolean
 }
 
 interface DBChain {
@@ -73,139 +69,35 @@ async function countActiveFallback(supabase: ReturnType<typeof createServiceRole
 }
 
 export class AdminConsoleService {
-  /**
-   * Evaluates overall system health, DB latency, and queue latency.
-   */
+  /** Database status and latency, with the environment details the System page prints. */
   public static async getSystemHealth(): Promise<AdminSystemHealth> {
-    try {
-      const supabase = createServiceRoleClient()
-      const startTime = Date.now()
-      const { error } = await supabase.from('users').select('id').limit(1)
-      const latency = Date.now() - startTime
-
-      // Fetch queue statistics
-      let pendingQueueCount = 0
-      let failedCount24h = 0
-      try {
-        const { count: pendingCount } = await supabase
-          .from('email_queue')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'pending')
-        pendingQueueCount = pendingCount || 0
-
-        const { count: failedCount } = await supabase
-          .from('email_queue')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'failed')
-        failedCount24h = failedCount || 0
-      } catch {
-        // Graceful fallback if queue tables aren't queryable
-      }
-
-      return {
-        status: error ? 'degraded' : 'healthy',
-        databaseLatencyMs: latency,
-        activeCronJobsCount: 0,
-        queuePendingItemsCount: pendingQueueCount,
-        failedNotifications24h: failedCount24h,
-        lastCheckedAt: new Date().toISOString(),
-        environment: process.env.NODE_ENV || 'development',
-        nextVersion: `Next.js ${nextPackage.version} (Turbopack)`,
-      }
-    } catch (err) {
-      console.warn('[AdminConsoleService] getSystemHealth failed:', err)
-      return {
-        status: 'down',
-        databaseLatencyMs: -1,
-        activeCronJobsCount: 0,
-        queuePendingItemsCount: 0,
-        failedNotifications24h: 0,
-        lastCheckedAt: new Date().toISOString(),
-        environment: process.env.NODE_ENV || 'development',
-        nextVersion: `Next.js ${nextPackage.version} (Turbopack)`,
-      }
+    const signals = await loadOpsSignals()
+    const environment = process.env.VERCEL_ENV || process.env.NODE_ENV || 'development'
+    return {
+      status: signals.databaseReachable ? 'healthy' : 'down',
+      databaseLatencyMs: signals.databaseLatencyMs ?? -1,
+      queuePendingItemsCount: signals.queue?.pending ?? 0,
+      failedNotifications24h: signals.email?.failed24h ?? 0,
+      lastCheckedAt: signals.checkedAt,
+      environment,
+      nextVersion: `Next.js ${nextPackage.version}`,
     }
   }
 
   /**
-   * Fetches the live counts the console shell needs for the sidebar attention
-   * badges and the header system-status chip. Runs on every console layout render, so
-   * the six head counts are cached for 30s under the `admin-shell` tag; the mutation
-   * routes that change one of these counts expire the tag (`revalidateAdminShell`).
-   *
-   * There is no separate reachability probe: `systemOnline` is "the count batch
-   * succeeded" and `databaseLatencyMs` is how long that batch took, both measured inside
-   * the cached function (so they are as fresh as the counts). A failed batch throws out
-   * of the cached function, which keeps the failure out of the cache; the counts that
-   * did come back are still shown. `cacheWithMaxAge` makes that hold for a stale entry
-   * too: the read waits for the recompute, so an outage reports offline instead of
-   * replaying the last healthy counts, and nothing older than the 30s window is served.
+   * What the console shell shows on every page: sidebar badges, the bell list and the header
+   * status. Reads the shared signals (lib/admin/ops-signals.ts), so the numbers always match
+   * the dashboard and the System page. Never throws.
    */
   public static async getConsoleShellContext(): Promise<AdminConsoleShellContext> {
-    const emptyAttention: AdminConsoleShellContext['attention'] = {
-      contactMessages: 0,
-      pendingTestimonials: 0,
-      systemErrors: 0,
-      failedEmails: 0,
-      pendingCapstones: 0,
-      newFeedback: 0,
-    }
-    const sum = (a: AdminConsoleShellContext['attention']) =>
-      a.contactMessages + a.pendingTestimonials + a.systemErrors + a.failedEmails + a.pendingCapstones + a.newFeedback
-
-    class ShellCountBatchError extends Error {
-      constructor(readonly attention: AdminConsoleShellContext['attention']) {
-        super('One or more console shell counts failed')
-      }
-    }
-
-    // Must not read cookies or headers: unstable_cache forbids request-scoped APIs, so
-    // this uses the service-role client and nothing user-specific.
-    const loadCounts = async (): Promise<AdminConsoleShellContext> => {
-      const supabase = createServiceRoleClient()
-      const head = { count: 'exact', head: true } as const
-
-      const startTime = Date.now()
-      const results = await Promise.all([
-        supabase.from('contact_messages').select('id', head).eq('status', 'new'),
-        supabase.from('testimonials').select('id', head).eq('status', 'pending'),
-        supabase.from('system_errors').select('id', head).eq('status', 'new'),
-        supabase.from('email_queue').select('id', head).eq('status', 'failed'),
-        supabase.from('capstone_submissions').select('id', head).eq('status', 'submitted'),
-        supabase.from('user_feedback').select('id', head).eq('status', 'new'),
-      ])
-      const latency = Date.now() - startTime
-
-      const [contactMessages, pendingTestimonials, systemErrors, failedEmails, pendingCapstones, newFeedback] =
-        results
-      const attention = {
-        contactMessages: contactMessages.count || 0,
-        pendingTestimonials: pendingTestimonials.count || 0,
-        systemErrors: systemErrors.count || 0,
-        failedEmails: failedEmails.count || 0,
-        pendingCapstones: pendingCapstones.count || 0,
-        newFeedback: newFeedback.count || 0,
-      }
-
-      if (results.some((r) => r.error)) throw new ShellCountBatchError(attention)
-
-      return { attention, attentionTotal: sum(attention), systemOnline: true, databaseLatencyMs: latency }
-    }
-
-    try {
-      return await cacheWithMaxAge(loadCounts, ['admin-console-shell-context'], {
-        revalidate: 30,
-        tags: [ADMIN_CACHE_TAGS.shell],
-      })()
-    } catch (err) {
-      const attention = err instanceof ShellCountBatchError ? err.attention : emptyAttention
-      console.warn('[AdminConsoleService] getConsoleShellContext failed:', err)
-      return {
-        attention,
-        attentionTotal: sum(attention),
-        systemOnline: false,
-        databaseLatencyMs: null,
-      }
+    const signals = await loadOpsSignals()
+    const items = buildAttentionItems(signals).filter((item) => item.count > 0)
+    return {
+      badges: buildNavBadges(signals),
+      attentionItems: items,
+      attentionTotal: items.reduce((sum, item) => sum + item.count, 0),
+      systemStatus: overallHealth(signals),
+      buildersAvailable: signals.buildersAvailable,
     }
   }
 
@@ -1268,48 +1160,49 @@ export class AdminConsoleService {
     }
   }
 
-  /**
-   * Overview metrics for Email Queue.
-   */
+  /** Email queue counts by status, all time, plus the ten newest rows. */
   public static async getEmailQueueOverview(): Promise<AdminEmailQueueOverview> {
     const supabase = createServiceRoleClient()
+    const countOf = async (status: string) => {
+      const { count, error } = await supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', status)
+      if (error) throw new Error(`email_queue ${status}: ${error.message}`)
+      return count ?? 0
+    }
     try {
-      const [pendingRes, processingRes, deliveredRes, failedRes] = await Promise.all([
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'processing'),
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'delivered'),
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
+      const [pendingCount, processingCount, deliveredCount, failedCount, deadLetterCount, logs] = await Promise.all([
+        countOf('pending'),
+        countOf('processing'),
+        countOf('delivered'),
+        countOf('failed'),
+        countOf('dead_letter'),
+        supabase
+          .from('email_queue')
+          .select('id, to_email, template_key, status, created_at')
+          .order('created_at', { ascending: false })
+          .limit(10),
       ])
+      if (logs.error) throw new Error(`email_queue recent rows: ${logs.error.message}`)
 
-      const { data: logsData } = await supabase
-        .from('email_queue')
-        .select('id, to_email, template_key, status, created_at')
-        .order('created_at', { ascending: false })
-        .limit(10)
-
-      const queueRows = (logsData || []) as unknown as Array<{
+      const rows = (logs.data ?? []) as unknown as Array<{
         id: string
         to_email: string
         template_key: string
         status: string
         created_at: string
       }>
-
-      const recentLogs = queueRows.map((row) => ({
-        id: row.id,
-        toEmail: row.to_email,
-        templateKey: row.template_key,
-        status: row.status,
-        createdAt: row.created_at,
-      }))
-
       return {
-        pendingCount: pendingRes.count || 0,
-        processingCount: processingRes.count || 0,
-        deliveredCount: deliveredRes.count || 0,
-        failedCount: failedRes.count || 0,
-        deadLetterCount: 0,
-        recentLogs,
+        pendingCount,
+        processingCount,
+        deliveredCount,
+        failedCount,
+        deadLetterCount,
+        recentLogs: rows.map((row) => ({
+          id: row.id,
+          toEmail: row.to_email,
+          templateKey: row.template_key,
+          status: row.status,
+          createdAt: row.created_at,
+        })),
         failed: false,
       }
     } catch (err) {

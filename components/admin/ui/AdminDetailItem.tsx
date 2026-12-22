@@ -4,7 +4,7 @@ import React from 'react'
 export function AdminDetailItem({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border">
-      <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider">{label}</p>
+      <p className="text-xs font-medium text-admin-fg-subtle">{label}</p>
       <div className="mt-1">{value}</div>
     </div>
   )

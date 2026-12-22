@@ -39,10 +39,10 @@ export function AdminNudgeReadoutCard({ nudges, retireReady, failed = false }: A
       className="rounded-xl border border-admin-border bg-admin-surface overflow-hidden"
     >
       <div className="px-4 py-3 border-b border-admin-border">
-        <h4 id="nudge-readout-heading" className="text-xs font-bold text-admin-fg uppercase tracking-wider">
+        <h4 id="nudge-readout-heading" className="text-xs font-semibold text-admin-fg">
           Proof Nudge Readout
         </h4>
-        <p className="text-[11px] text-admin-fg-muted mt-0.5">
+        <p className="text-xs text-admin-fg-muted mt-0.5">
           Outcome rate for treated users vs the holdout, over distinct users. Lift is the treated rate minus
           the holdout rate.
         </p>
@@ -73,18 +73,18 @@ export function AdminNudgeReadoutCard({ nudges, retireReady, failed = false }: A
                   <tr key={n.key} data-nudge={n.key} className="border-b border-admin-border/60 last:border-0">
                     <th scope="row" className="px-4 py-2.5 text-left font-normal">
                       <span className="font-semibold text-admin-fg">{n.name}</span>
-                      <span className="block text-[11px] text-admin-fg-muted">
+                      <span className="block text-xs text-admin-fg-muted">
                         Outcome: {NUDGE_OUTCOME_LABELS[n.key] ?? n.key}
                       </span>
                     </th>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-admin-fg">{n.sent}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-admin-fg">{n.heldOut}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-admin-fg">{n.reminded}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-admin-fg">{pct(n.treatedRate)}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-admin-fg">{pct(n.holdoutRate)}</td>
+                    <td className="px-4 py-2.5 text-right  tabular-nums text-admin-fg">{n.sent}</td>
+                    <td className="px-4 py-2.5 text-right  tabular-nums text-admin-fg">{n.heldOut}</td>
+                    <td className="px-4 py-2.5 text-right  tabular-nums text-admin-fg">{n.reminded}</td>
+                    <td className="px-4 py-2.5 text-right  tabular-nums text-admin-fg">{pct(n.treatedRate)}</td>
+                    <td className="px-4 py-2.5 text-right  tabular-nums text-admin-fg">{pct(n.holdoutRate)}</td>
                     {n.liftAvailable === false ? (
                       // No holdout arm: there is no control to subtract, so a "0.0 pts" would mislead.
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-admin-fg-muted">
+                      <td className="px-4 py-2.5 text-right  tabular-nums text-admin-fg-muted">
                         <span title={LIFT_UNAVAILABLE_REASON}>
                           <span aria-hidden="true">n/a</span>
                           <span className="sr-only">n/a: {LIFT_UNAVAILABLE_REASON}</span>
@@ -92,7 +92,7 @@ export function AdminNudgeReadoutCard({ nudges, retireReady, failed = false }: A
                       </td>
                     ) : (
                       <td
-                        className={`px-4 py-2.5 text-right font-mono tabular-nums ${
+                        className={`px-4 py-2.5 text-right  tabular-nums ${
                           n.lift > 0 ? 'text-admin-success' : n.lift < 0 ? 'text-admin-danger' : 'text-admin-fg-muted'
                         }`}
                       >
@@ -123,7 +123,7 @@ export function AdminNudgeReadoutCard({ nudges, retireReady, failed = false }: A
                 : `Keep the manual scripts: each nudge needs ≥${NUDGE_RETIRE_MIN_TREATED} treated users and a positive lift.`}
             </span>
           </div>
-          <p className="px-4 pb-2.5 text-[11px] text-admin-fg-muted">
+          <p className="px-4 pb-2.5 text-xs text-admin-fg-muted">
             The portfolio outcome counts users whose portfolio is public now, so it is not tied to the nudge date.
           </p>
         </>

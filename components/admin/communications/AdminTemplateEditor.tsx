@@ -213,7 +213,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
         <div className="space-y-1.5">
           <Link
             href="/admin/communications?tab=templates"
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-admin-fg-muted hover:text-admin-fg transition-colors"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-admin-fg-muted hover:text-admin-fg transition-colors"
           >
             <ArrowLeft className="w-3 h-3" /> Back to templates
           </Link>
@@ -224,11 +224,11 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
             <span>{detail.name}</span>
           </h1>
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-mono text-[11px] text-admin-accent font-semibold">{detail.key}</span>
-            <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border uppercase tracking-wider">
+            <span className="font-mono text-xs text-admin-accent font-semibold">{detail.key}</span>
+            <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border capitalize">
               {detail.category}
             </span>
-            <span className="px-2 py-0.5 rounded bg-admin-accent/10 text-admin-accent font-mono text-[10px] border border-admin-accent/20">
+            <span className="px-2 py-0.5 rounded bg-admin-accent/10 text-admin-accent tabular-nums text-xs border border-admin-accent/20">
               v{currentVersion} ({versionStatus})
             </span>
             {isPaused ? (
@@ -291,7 +291,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
         <div className="space-y-5 min-w-0">
           {/* Subject */}
           <div className="space-y-2">
-            <label htmlFor="template-subject" className="block text-xs font-bold text-admin-fg uppercase tracking-wider">
+            <label htmlFor="template-subject" className="block text-xs font-semibold text-admin-fg">
               Subject
             </label>
             <input
@@ -304,7 +304,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
               className="w-full px-3 py-2.5 text-sm rounded-xl border border-admin-border bg-admin-surface text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
             />
             {unknownInSubject.length > 0 && (
-              <p className="flex items-center gap-1.5 text-[11px] text-admin-warning">
+              <p className="flex items-center gap-1.5 text-xs text-admin-warning">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 Unrecognized variable{unknownInSubject.length > 1 ? 's' : ''}:{' '}
                 {unknownInSubject.map((n) => `{{${n}}}`).join(', ')}
@@ -322,7 +322,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
               className={cn(
                 'px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
                 mode === 'code'
-                  ? 'bg-admin-accent text-admin-accent-contrast'
+                  ? 'bg-admin-accent text-admin-accent-fg'
                   : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
               )}
             >
@@ -336,7 +336,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
               className={cn(
                 'px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
                 mode === 'preview'
-                  ? 'bg-admin-accent text-admin-accent-contrast'
+                  ? 'bg-admin-accent text-admin-accent-fg'
                   : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
               )}
             >
@@ -347,7 +347,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
           {/* Body editor / preview */}
           {mode === 'code' ? (
             <div className="space-y-2">
-              <label htmlFor="template-body" className="block text-xs font-bold text-admin-fg uppercase tracking-wider">
+              <label htmlFor="template-body" className="block text-xs font-semibold text-admin-fg">
                 Email Body (HTML)
               </label>
               <textarea
@@ -358,10 +358,10 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
                 onFocus={() => setLastFocusedField('body')}
                 spellCheck={false}
                 rows={26}
-                className="w-full p-4 rounded-xl border border-admin-border bg-admin-bg text-admin-fg font-mono text-[11px] leading-relaxed focus:outline-none focus:ring-2 focus:ring-admin-accent resize-y"
+                className="w-full p-4 rounded-xl border border-admin-border bg-admin-bg text-admin-fg tabular-nums text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-admin-accent resize-y"
               />
               {unknownInBody.length > 0 && (
-                <p className="flex items-center gap-1.5 text-[11px] text-admin-warning">
+                <p className="flex items-center gap-1.5 text-xs text-admin-warning">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   Unrecognized variable{unknownInBody.length > 1 ? 's' : ''}:{' '}
                   {unknownInBody.map((n) => `{{${n}}}`).join(', ')}: this won&apos;t be replaced when sent.
@@ -371,10 +371,10 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
           ) : (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="block text-xs font-bold text-admin-fg uppercase tracking-wider">
+                <label className="block text-xs font-semibold text-admin-fg">
                   Live Preview
                 </label>
-                <span className="text-[11px] font-mono text-admin-fg-muted">{subject}</span>
+                <span className="text-xs tabular-nums text-admin-fg-muted">{subject}</span>
               </div>
               <div className="rounded-xl border border-admin-border overflow-hidden bg-white">
                 <iframe
@@ -389,7 +389,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
 
           <div className="p-3 rounded-xl bg-admin-info-soft border border-admin-info/25 flex items-start gap-2.5">
             <Info className="w-4 h-4 text-admin-info shrink-0 mt-0.5" />
-            <p className="text-[11px] text-admin-fg leading-relaxed">
+            <p className="text-xs text-admin-fg leading-relaxed">
               Templates support <strong>Save Draft</strong> and <strong>Publish Version</strong>. Published versions become active in production delivery with variable interpolation. Test Send dispatches the exact live editor content.
             </p>
           </div>
@@ -398,8 +398,8 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
         {/* Variables panel */}
         <aside className="space-y-3">
           <div className="p-4 rounded-xl bg-admin-surface border border-admin-border shadow-xl">
-            <h2 className="text-xs font-bold text-admin-fg uppercase tracking-wider mb-3">Available Variables</h2>
-            <p className="text-[11px] text-admin-fg-muted mb-3">
+            <h2 className="text-xs font-semibold text-admin-fg mb-3">Available Variables</h2>
+            <p className="text-xs text-admin-fg-muted mb-3">
               Use <code className="font-mono text-admin-accent">{'{{variableName}}'}</code> syntax. Click{' '}
               <PlusSquare className="w-3 h-3 inline -mt-0.5 text-admin-accent" /> to insert at your cursor in the last
               focused field ({lastFocusedField === 'subject' ? 'Subject' : 'Body'}), or{' '}
@@ -410,7 +410,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
                 <li key={v.name}>
                   <div className="w-full text-left p-2 rounded-lg bg-admin-bg/60 border border-admin-border hover:border-admin-accent/40 hover:bg-admin-surface-raised transition-colors group">
                     <span className="flex items-center justify-between gap-2">
-                      <code className="font-mono text-[11px] text-admin-accent font-semibold truncate">{`{{${v.name}}}`}</code>
+                      <code className="font-mono text-xs text-admin-accent font-semibold truncate">{`{{${v.name}}}`}</code>
                       <span className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
@@ -436,7 +436,7 @@ export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTempl
                         </button>
                       </span>
                     </span>
-                    <span className="block text-[10px] text-admin-fg-muted mt-0.5 truncate">{v.description}</span>
+                    <span className="block text-xs text-admin-fg-muted mt-0.5 truncate">{v.description}</span>
                   </div>
                 </li>
               ))}

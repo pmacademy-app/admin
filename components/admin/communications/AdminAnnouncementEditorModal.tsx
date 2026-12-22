@@ -115,7 +115,7 @@ export function AdminAnnouncementEditorModal({
                 onClick={() => setActiveTab('form')}
                 className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer transition-colors ${
                   activeTab === 'form'
-                    ? 'bg-admin-accent text-admin-accent-contrast'
+                    ? 'bg-admin-accent text-admin-accent-fg'
                     : 'text-admin-fg-muted hover:text-admin-fg'
                 }`}
               >
@@ -126,7 +126,7 @@ export function AdminAnnouncementEditorModal({
                 onClick={() => setActiveTab('preview')}
                 className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer transition-colors inline-flex items-center gap-1 ${
                   activeTab === 'preview'
-                    ? 'bg-admin-accent text-admin-accent-contrast'
+                    ? 'bg-admin-accent text-admin-accent-fg'
                     : 'text-admin-fg-muted hover:text-admin-fg'
                 }`}
               >
@@ -267,7 +267,7 @@ export function AdminAnnouncementEditorModal({
                       placeholder="Cohort ID or Slug"
                       value={targetCohortId}
                       onChange={(e) => setTargetCohortId(e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-admin-border bg-admin-bg text-admin-fg focus:ring-2 focus:ring-admin-accent focus:outline-none"
+                      className="w-full px-3 py-2 text-xs tabular-nums rounded-lg border border-admin-border bg-admin-bg text-admin-fg focus:ring-2 focus:ring-admin-accent focus:outline-none"
                     />
                   </div>
                 )}
@@ -279,7 +279,7 @@ export function AdminAnnouncementEditorModal({
                       placeholder="User UUID"
                       value={targetUserId}
                       onChange={(e) => setTargetUserId(e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-admin-border bg-admin-bg text-admin-fg focus:ring-2 focus:ring-admin-accent focus:outline-none"
+                      className="w-full px-3 py-2 text-xs tabular-nums rounded-lg border border-admin-border bg-admin-bg text-admin-fg focus:ring-2 focus:ring-admin-accent focus:outline-none"
                     />
                   </div>
                 )}
@@ -293,7 +293,7 @@ export function AdminAnnouncementEditorModal({
                     placeholder="/academy or https://..."
                     value={linkUrl}
                     onChange={(e) => setLinkUrl(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-admin-border bg-admin-bg text-admin-fg focus:ring-2 focus:ring-admin-accent focus:outline-none"
+                    className="w-full px-3 py-2 text-xs tabular-nums rounded-lg border border-admin-border bg-admin-bg text-admin-fg focus:ring-2 focus:ring-admin-accent focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -347,7 +347,7 @@ export function AdminAnnouncementEditorModal({
                     max={10}
                     value={priority}
                     onChange={(e) => setPriority(parseInt(e.target.value, 10) || 1)}
-                    className="w-16 px-2 py-1 text-xs rounded border border-admin-border bg-admin-bg text-admin-fg font-mono"
+                    className="w-16 px-2 py-1 text-xs rounded border border-admin-border bg-admin-bg text-admin-fg tabular-nums"
                   />
                 </div>
               </div>
@@ -378,7 +378,7 @@ export function AdminAnnouncementEditorModal({
               type="button"
               disabled={isSubmitting}
               onClick={() => handleSubmit('active')}
-              className="px-4 py-2 text-xs font-bold text-admin-accent-contrast bg-admin-accent hover:bg-admin-accent/90 rounded-lg inline-flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-50 transition-colors"
+              className="px-4 py-2 text-xs font-bold text-admin-accent-fg bg-admin-accent hover:bg-admin-accent/90 rounded-lg inline-flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-50 transition-colors"
             >
               <Send className="w-3.5 h-3.5" />
               {isSubmitting ? 'Saving…' : 'Publish Immediately'}

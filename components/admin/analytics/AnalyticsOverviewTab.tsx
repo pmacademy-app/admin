@@ -18,6 +18,7 @@ import {
 } from '@/components/admin/ui/charts-lazy'
 import { AdminFunnelChart } from '@/components/admin/dashboard/AdminFunnelChart'
 import type { AdminExecutiveOverview } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AnalyticsOverviewTabProps {
   data: AdminExecutiveOverview
@@ -42,7 +43,7 @@ export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <AdminKpiCard
           title="Total Users"
-          value={kpis.totalUsers.toLocaleString()}
+          value={formatNumber(kpis.totalUsers)}
           subtitle="All registered learners"
           trend={formatTrend(kpis.trends.totalUsers)}
           icon={Users}
@@ -50,7 +51,7 @@ export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
         />
         <AdminKpiCard
           title="Active Learners"
-          value={kpis.activeLearners.toLocaleString()}
+          value={formatNumber(kpis.activeLearners)}
           subtitle="Active in selected range"
           trend={formatTrend(kpis.trends.activeLearners)}
           icon={Activity}
@@ -58,7 +59,7 @@ export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
         />
         <AdminKpiCard
           title="New Users"
-          value={kpis.newUsers.toLocaleString()}
+          value={formatNumber(kpis.newUsers)}
           subtitle="Joined in selected range"
           trend={formatTrend(kpis.trends.newUsers)}
           icon={UserCheck}
@@ -66,7 +67,7 @@ export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
         />
         <AdminKpiCard
           title="Lessons Completed"
-          value={kpis.lessonsCompleted.toLocaleString()}
+          value={formatNumber(kpis.lessonsCompleted)}
           subtitle="Completed in selected range"
           trend={formatTrend(kpis.trends.lessonsCompleted)}
           icon={BookOpen}
@@ -85,7 +86,7 @@ export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
         />
         <AdminKpiCard
           title="XP Earned"
-          value={kpis.xpEarned.toLocaleString()}
+          value={formatNumber(kpis.xpEarned)}
           subtitle="Awarded in selected range"
           trend={formatTrend(kpis.trends.xpEarned)}
           icon={Zap}
@@ -93,7 +94,7 @@ export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
         />
         <AdminKpiCard
           title="Certificates Issued"
-          value={kpis.certificatesIssued.toLocaleString()}
+          value={formatNumber(kpis.certificatesIssued)}
           subtitle="Issued in selected range"
           trend={formatTrend(kpis.trends.certificatesIssued)}
           icon={Award}
@@ -101,7 +102,7 @@ export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
         />
         <AdminKpiCard
           title="Verified Users"
-          value={kpis.verifiedUsers.toLocaleString()}
+          value={formatNumber(kpis.verifiedUsers)}
           subtitle={`${kpis.totalUsers > 0 ? Math.round((kpis.verifiedUsers / kpis.totalUsers) * 100) : 0}% verification rate`}
           icon={TrendingUp}
           iconColor="text-admin-info"

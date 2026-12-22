@@ -5,6 +5,7 @@ import { AdminProgressBar } from '@/components/admin/ui/AdminProgressBar'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { CurriculumModuleIcon } from '@/components/curriculum/CurriculumModuleIcon'
 import type { AdminModuleOverview } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 /**
  * Module card for the curriculum overview grid (spec §4.2).
@@ -23,7 +24,7 @@ export function AdminModuleCard({ module, href }: { module: AdminModuleOverview;
             <CurriculumModuleIcon slugOrIcon={module.icon || module.slug} className="w-5 h-5 text-admin-fg" />
           </div>
           <div className="min-w-0">
-            <p className="text-[10px] font-mono font-bold text-admin-fg-subtle uppercase tracking-wider">
+            <p className="text-xs tabular-nums font-bold text-admin-fg-subtle capitalize">
               Module {module.number}
             </p>
             <h3 className="text-sm font-bold text-admin-fg truncate">{module.name}</h3>
@@ -36,14 +37,14 @@ export function AdminModuleCard({ module, href }: { module: AdminModuleOverview;
 
       <div className="space-y-2">
         <AdminProgressBar value={module.avgCompletionPct} label="Avg completion" showValue />
-        <div className="flex items-center justify-between text-[11px] text-admin-fg-muted font-medium">
+        <div className="flex items-center justify-between text-xs text-admin-fg-muted font-medium">
           <span className="inline-flex items-center gap-1">
             <BookOpen className="w-3 h-3" />
             {module.lessonCount} lessons
           </span>
           <span className="inline-flex items-center gap-1">
             <Users className="w-3 h-3" />
-            {module.learnersStarted.toLocaleString()} started
+            {formatNumber(module.learnersStarted)} started
           </span>
         </div>
       </div>

@@ -19,7 +19,7 @@ export function AdminAvatar({
 }) {
   const sizeClass =
     size === 'sm'
-      ? 'w-7 h-7 text-[10px]'
+      ? 'w-7 h-7 text-xs'
       : size === 'lg'
         ? 'w-12 h-12 text-base'
         : 'w-9 h-9 text-xs'

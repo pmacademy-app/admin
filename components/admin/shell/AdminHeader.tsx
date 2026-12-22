@@ -12,8 +12,6 @@ import {
   BookOpen,
   Award,
   Mail,
-  MessageSquare,
-  ShieldAlert,
   Loader2,
   ChevronRight,
 } from 'lucide-react'
@@ -24,14 +22,15 @@ import { BrandLogo } from '@/components/brand/BrandLogo'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import type { AdminConsoleUser } from '@/components/admin/shell/AdminConsoleShell'
 import type { AdminSearchResponse } from '@/lib/api/contracts/admin'
+import type { AdminAttentionItem, AdminSystemStatus } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AdminHeaderProps {
   user?: AdminConsoleUser
-  attention?: Record<string, number>
-  /** Total actionable items across attention sources (drives the bell dot). */
-  attentionTotal?: number
-  /** Whether the database is reachable (drives the status chip). */
-  systemOnline?: boolean
+  /** Sources with something waiting, most urgent first (the bell list). */
+  attentionItems?: AdminAttentionItem[]
+  /** Overall platform status, from the same rules as the System page. */
+  systemStatus?: AdminSystemStatus
 }
 
 const TITLES: Record<string, string> = {
@@ -56,11 +55,17 @@ const TITLES: Record<string, string> = {
   '/admin/portfolios': 'Portfolios',
 }
 
+const SYSTEM_STATUS: Record<AdminSystemStatus, { label: string; dot: string; text: string }> = {
+  healthy: { label: 'All systems normal', dot: 'bg-admin-success', text: 'text-admin-success' },
+  degraded: { label: 'Needs a look', dot: 'bg-admin-warning', text: 'text-admin-warning' },
+  down: { label: 'Database unreachable', dot: 'bg-admin-danger', text: 'text-admin-danger' },
+  unknown: { label: 'Status unknown', dot: 'bg-admin-neutral', text: 'text-admin-fg-muted' },
+}
+
 export function AdminHeader({
   user,
-  attention = {},
-  attentionTotal = 0,
-  systemOnline = true,
+  attentionItems = [],
+  systemStatus = 'unknown',
 }: AdminHeaderProps = {}) {
   const router = useRouter()
   const pathname = usePathname()
@@ -92,7 +97,9 @@ export function AdminHeader({
 
   const handleSignOut = () => signOutAdmin(router)
   const displayName = user?.name || user?.email.split('@')[0] || 'Admin'
+  const attentionTotal = attentionItems.reduce((sum, item) => sum + item.count, 0)
   const hasAttention = attentionTotal > 0
+  const status = SYSTEM_STATUS[systemStatus]
 
   const handleOpenSearch = () => {
     setSearchOpen(true)
@@ -207,7 +214,7 @@ export function AdminHeader({
           >
             <Search className="w-5 h-5 sm:w-3.5 sm:h-3.5 text-admin-fg-muted sm:text-admin-accent" />
             <span className="hidden md:inline">Quick Search...</span>
-            <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-admin-surface-raised border border-admin-border text-[10px] font-mono text-admin-fg-subtle">
+            <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-admin-surface-raised border border-admin-border text-xs tabular-nums text-admin-fg-subtle">
               ⌘K
             </kbd>
           </button>
@@ -230,10 +237,10 @@ export function AdminHeader({
               <div className="fixed inset-x-4 top-[calc(3.5rem+env(safe-area-inset-top))] mt-2 w-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:w-96 rounded-2xl bg-admin-surface border border-admin-border shadow-2xl p-4 z-50 animate-in fade-in-0 zoom-in-95 space-y-3">
                 <div className="flex items-center justify-between border-b border-admin-border pb-2.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-admin-fg">Actionable Attention</span>
-                    {attentionTotal > 0 && (
-                      <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-admin-warning-soft text-admin-warning border border-admin-warning/20">
-                        {attentionTotal} Actionable
+                    <span className="text-sm font-semibold text-admin-fg">Needs attention</span>
+                    {hasAttention && (
+                      <span className="px-1.5 py-0.2 rounded text-xs tabular-nums font-bold bg-admin-warning-soft text-admin-warning border border-admin-warning/20">
+                        {formatNumber(attentionTotal)}
                       </span>
                     )}
                   </div>
@@ -246,92 +253,45 @@ export function AdminHeader({
                   </button>
                 </div>
 
-                {attentionTotal === 0 ? (
-                  <div className="py-6 text-center text-xs text-admin-fg-muted space-y-1">
-                    <p className="font-semibold text-admin-fg">All Queues Cleared</p>
-                    <p className="text-[11px] text-admin-fg-subtle">No pending moderation, errors, or failed emails.</p>
+                {!hasAttention ? (
+                  <div className="py-6 text-center space-y-1">
+                    <p className="text-sm font-semibold text-admin-fg">Nothing is waiting</p>
+                    <p className="text-xs text-admin-fg-muted">New messages, reviews and errors show up here.</p>
                   </div>
                 ) : (
-                  <div className="space-y-1.5 max-h-72 overflow-y-auto">
-                    {(attention['/admin/communications'] || 0) > 0 && (
-                      <Link
-                        href="/admin/communications"
-                        onClick={() => setBellOpen(false)}
-                        className="flex items-center justify-between p-2.5 rounded-xl border border-admin-border bg-admin-surface-raised/40 hover:bg-admin-surface-raised text-xs text-admin-fg transition-colors"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Mail className="w-4 h-4 text-admin-accent shrink-0" />
-                          <div>
-                            <p className="font-semibold">Communications Inquiries</p>
-                            <p className="text-[10px] text-admin-fg-muted">New learner messages & outbound queue</p>
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-admin-accent-soft text-admin-accent">
-                          {attention['/admin/communications']}
-                        </span>
-                      </Link>
-                    )}
-
-                    {(attention['/admin/moderation'] || 0) > 0 && (
-                      <Link
-                        href="/admin/moderation"
-                        onClick={() => setBellOpen(false)}
-                        className="flex items-center justify-between p-2.5 rounded-xl border border-admin-border bg-admin-surface-raised/40 hover:bg-admin-surface-raised text-xs text-admin-fg transition-colors"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <MessageSquare className="w-4 h-4 text-admin-warning shrink-0" />
-                          <div>
-                            <p className="font-semibold">Moderation Queue</p>
-                            <p className="text-[10px] text-admin-fg-muted">Pending capstones & testimonials</p>
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-admin-warning-soft text-admin-warning">
-                          {attention['/admin/moderation']}
-                        </span>
-                      </Link>
-                    )}
-
-                    {(attention['/admin/system'] || 0) > 0 && (
-                      <Link
-                        href="/admin/system"
-                        onClick={() => setBellOpen(false)}
-                        className="flex items-center justify-between p-2.5 rounded-xl border border-admin-border bg-admin-surface-raised/40 hover:bg-admin-surface-raised text-xs text-admin-fg transition-colors"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <ShieldAlert className="w-4 h-4 text-admin-danger shrink-0" />
-                          <div>
-                            <p className="font-semibold">System Alerts & Errors</p>
-                            <p className="text-[10px] text-admin-fg-muted">Unresolved runtime error groups</p>
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-admin-danger-soft text-admin-danger">
-                          {attention['/admin/system']}
-                        </span>
-                      </Link>
-                    )}
-                  </div>
+                  <ul className="max-h-80 overflow-y-auto -mx-1">
+                    {attentionItems.map((item) => (
+                      <li key={item.id}>
+                        <Link
+                          href={item.href}
+                          onClick={() => setBellOpen(false)}
+                          className="flex items-center justify-between gap-3 px-2 py-2.5 rounded-lg hover:bg-admin-surface-raised text-sm text-admin-fg transition-colors"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${item.severity === 'critical' ? 'bg-admin-danger' : 'bg-admin-warning'}`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          <span className="tabular-nums font-semibold">{formatNumber(item.count)}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             )}
           </div>
 
-          {/* System status badge */}
-          <div
-            className={`hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-admin-surface border text-xs ${
-              systemOnline ? 'border-admin-border text-admin-fg-muted' : 'border-admin-danger/25 text-admin-danger'
-            }`}
+          {/* Platform status, linked to the page that explains it */}
+          <Link
+            href="/admin/system"
+            className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-admin-surface border border-admin-border text-xs hover:border-admin-border-strong transition-colors"
           >
-            <span className="relative flex h-2 w-2" aria-hidden="true">
-              {systemOnline ? (
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-admin-success" />
-              ) : (
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-admin-danger" />
-              )}
-            </span>
-            <span className={`font-semibold ${systemOnline ? 'text-admin-success' : 'text-admin-danger'}`}>
-              {systemOnline ? 'System Online' : 'System Unreachable'}
-            </span>
-          </div>
+            <span className={`h-2 w-2 rounded-full ${status.dot}`} aria-hidden="true" />
+            <span className={`font-semibold ${status.text}`}>{status.label}</span>
+          </Link>
 
           {/* Admin profile chip */}
           {user && (
@@ -339,7 +299,7 @@ export function AdminHeader({
               className="hidden lg:flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-lg bg-admin-surface border border-admin-border"
               title={user.email}
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-admin-accent-soft text-admin-accent text-[10px] font-bold uppercase">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-admin-accent-soft text-admin-accent text-xs font-bold uppercase">
                 {displayName.slice(0, 2)}
               </span>
               <span className="text-xs font-semibold text-admin-fg max-w-[120px] truncate">{displayName}</span>
@@ -391,7 +351,7 @@ export function AdminHeader({
                   <X className="w-4 h-4" />
                 </button>
               ) : (
-                <kbd className="px-2 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-[10px] font-mono text-admin-fg-subtle">
+                <kbd className="px-2 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-xs tabular-nums text-admin-fg-subtle">
                   ESC
                 </kbd>
               )}
@@ -402,7 +362,7 @@ export function AdminHeader({
               {!searchQuery.trim() || searchQuery.trim().length < 2 ? (
                 <div className="py-8 text-center text-xs text-admin-fg-muted space-y-1">
                   <p className="font-semibold text-admin-fg">Search anything in Prodily</p>
-                  <p className="text-[11px] text-admin-fg-subtle">
+                  <p className="text-xs text-admin-fg-subtle">
                     Type at least 2 characters to search across users, lessons, certificates, and inquiries.
                   </p>
                 </div>
@@ -419,7 +379,7 @@ export function AdminHeader({
                   {/* Users Group */}
                   {searchResults.users.length > 0 && (
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-admin-accent px-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-admin-accent px-1">
                         <User className="w-3.5 h-3.5" /> Users ({searchResults.users.length})
                       </div>
                       <div className="space-y-1">
@@ -432,11 +392,11 @@ export function AdminHeader({
                           >
                             <div className="min-w-0">
                               <p className="font-semibold text-admin-fg truncate">{item.title}</p>
-                              <p className="text-[11px] text-admin-fg-muted truncate">{item.subtitle}</p>
+                              <p className="text-xs text-admin-fg-muted truncate">{item.subtitle}</p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               {item.badge && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-admin-accent-soft text-admin-accent font-semibold">
+                                <span className="px-1.5 py-0.2 rounded text-xs tabular-nums bg-admin-accent-soft text-admin-accent font-semibold">
                                   {item.badge}
                                 </span>
                               )}
@@ -451,7 +411,7 @@ export function AdminHeader({
                   {/* Curriculum Group */}
                   {searchResults.curriculum.length > 0 && (
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-admin-accent px-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-admin-accent px-1">
                         <BookOpen className="w-3.5 h-3.5" /> Curriculum ({searchResults.curriculum.length})
                       </div>
                       <div className="space-y-1">
@@ -464,10 +424,10 @@ export function AdminHeader({
                           >
                             <div className="min-w-0">
                               <p className="font-semibold text-admin-fg truncate">{item.title}</p>
-                              <p className="text-[11px] text-admin-fg-muted truncate">{item.subtitle}</p>
+                              <p className="text-xs text-admin-fg-muted truncate">{item.subtitle}</p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-admin-info-soft text-admin-info font-semibold">
+                              <span className="px-1.5 py-0.2 rounded text-xs tabular-nums bg-admin-info-soft text-admin-info font-semibold">
                                 {item.badge}
                               </span>
                               <ChevronRight className="w-3.5 h-3.5 text-admin-fg-subtle group-hover:text-admin-fg transition-colors" />
@@ -481,7 +441,7 @@ export function AdminHeader({
                   {/* Certificates Group */}
                   {searchResults.certificates.length > 0 && (
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-admin-accent px-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-admin-accent px-1">
                         <Award className="w-3.5 h-3.5" /> Certificates ({searchResults.certificates.length})
                       </div>
                       <div className="space-y-1">
@@ -494,10 +454,10 @@ export function AdminHeader({
                           >
                             <div className="min-w-0">
                               <p className="font-semibold text-admin-fg truncate">{item.title}</p>
-                              <p className="text-[11px] text-admin-fg-muted truncate">{item.subtitle}</p>
+                              <p className="text-xs text-admin-fg-muted truncate">{item.subtitle}</p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-admin-warning-soft text-admin-warning font-semibold">
+                              <span className="px-1.5 py-0.2 rounded text-xs tabular-nums bg-admin-warning-soft text-admin-warning font-semibold">
                                 {item.badge}
                               </span>
                               <ChevronRight className="w-3.5 h-3.5 text-admin-fg-subtle group-hover:text-admin-fg transition-colors" />
@@ -511,7 +471,7 @@ export function AdminHeader({
                   {/* Communications Group */}
                   {searchResults.communications.length > 0 && (
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-admin-accent px-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-admin-accent px-1">
                         <Mail className="w-3.5 h-3.5" /> Communications ({searchResults.communications.length})
                       </div>
                       <div className="space-y-1">
@@ -524,10 +484,10 @@ export function AdminHeader({
                           >
                             <div className="min-w-0">
                               <p className="font-semibold text-admin-fg truncate">{item.title}</p>
-                              <p className="text-[11px] text-admin-fg-muted truncate">{item.subtitle}</p>
+                              <p className="text-xs text-admin-fg-muted truncate">{item.subtitle}</p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-admin-surface-raised text-admin-fg-muted font-semibold">
+                              <span className="px-1.5 py-0.2 rounded text-xs tabular-nums bg-admin-surface-raised text-admin-fg-muted font-semibold">
                                 {item.badge}
                               </span>
                               <ChevronRight className="w-3.5 h-3.5 text-admin-fg-subtle group-hover:text-admin-fg transition-colors" />

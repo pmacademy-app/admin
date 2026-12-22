@@ -20,6 +20,8 @@ function makeSupabaseMock() {
     in: vi.fn().mockReturnThis(),
     lte: vi.fn().mockReturnThis(),
     order: vi.fn().mockReturnThis(),
+    like: vi.fn().mockReturnThis(),
+    range: vi.fn().mockReturnThis(),
     limit: vi.fn().mockReturnThis(),
     not: vi.fn().mockReturnThis(),
     gt: vi.fn().mockReturnThis(),
@@ -105,7 +107,7 @@ describe('System Monitoring & Error Instrumentation Unit Test Suite', () => {
     const { SystemService } = await import('../admin/system-service')
     const overview = await SystemService.getHealthOverview()
     expect(overview).toBeDefined()
-    expect(['healthy', 'degraded', 'down'].includes(overview.overallStatus)).toBe(true)
+    expect(['healthy', 'degraded', 'down', 'unknown']).toContain(overview.overallStatus)
     expect(typeof overview.databaseLatencyMs).toBe('number')
   })
 

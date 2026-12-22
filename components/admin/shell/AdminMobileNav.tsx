@@ -17,7 +17,7 @@ import {
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { signOutAdmin } from '@/lib/admin/session'
-import { ADMIN_NAV_BUILT, isAdminNavItemActive } from '@/lib/admin/navigation'
+import { visibleNav, isAdminNavItemActive } from '@/lib/admin/navigation'
 import { useAdminShell } from '@/components/admin/shell/admin-shell-context'
 import type { AdminConsoleUser } from '@/components/admin/shell/AdminConsoleShell'
 
@@ -43,13 +43,15 @@ function isTabActive(href: string, pathname: string) {
 export interface AdminMobileNavProps {
   user?: AdminConsoleUser
   attention?: Record<string, number>
+  /** Nav hrefs to leave out. */
+  hiddenNav?: string[]
 }
 
 /**
  * Phone navigation (below md): a bottom tab bar like a native app, plus a "More"
  * sheet that holds every other section, the signed-in admin and sign out.
  */
-export function AdminMobileNav({ user, attention = {} }: AdminMobileNavProps) {
+export function AdminMobileNav({ user, attention = {}, hiddenNav = [] }: AdminMobileNavProps) {
   const pathname = usePathname()
   const router = useRouter()
   const shellRef = useAdminShell()
@@ -76,7 +78,7 @@ export function AdminMobileNav({ user, attention = {} }: AdminMobileNavProps) {
                   href={tab.href}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors',
+                    'relative flex h-16 flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors',
                     active ? 'text-admin-accent' : 'text-admin-fg-muted active:text-admin-fg'
                   )}
                 >
@@ -88,7 +90,7 @@ export function AdminMobileNav({ user, attention = {} }: AdminMobileNavProps) {
                   >
                     <Icon className="h-5 w-5" aria-hidden="true" />
                     {count > 0 && (
-                      <span className="absolute -top-1 right-1.5 min-w-[18px] rounded-full bg-admin-danger px-1 text-center text-[10px] font-bold leading-[18px] text-white">
+                      <span className="absolute -top-1 right-1.5 min-w-[18px] rounded-full bg-admin-danger px-1 text-center text-xs font-bold leading-[18px] text-white">
                         {count > 99 ? '99+' : count}
                         <span className="sr-only"> need attention</span>
                       </span>
@@ -107,7 +109,7 @@ export function AdminMobileNav({ user, attention = {} }: AdminMobileNavProps) {
               aria-haspopup="dialog"
               aria-expanded={moreOpen}
               className={cn(
-                'relative h-16 w-full flex-col gap-1 rounded-none text-[11px] font-semibold hover:bg-transparent',
+                'relative h-16 w-full flex-col gap-1 rounded-none text-xs font-semibold hover:bg-transparent',
                 !onTab || moreOpen ? 'text-admin-accent' : 'text-admin-fg-muted active:text-admin-fg'
               )}
             >
@@ -145,9 +147,9 @@ export function AdminMobileNav({ user, attention = {} }: AdminMobileNavProps) {
             <DialogPrimitive.Description className="sr-only">Every admin console section</DialogPrimitive.Description>
 
             <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-5">
-              {ADMIN_NAV_BUILT.map((group) => (
+              {visibleNav(hiddenNav).map((group) => (
                 <section key={group.label}>
-                  <h3 className="px-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-admin-fg-subtle">
+                  <h3 className="px-1 pb-2 text-xs font-medium text-admin-fg-subtle">
                     {group.label}
                   </h3>
                   <ul className="grid grid-cols-3 gap-2">
@@ -171,7 +173,7 @@ export function AdminMobileNav({ user, attention = {} }: AdminMobileNavProps) {
                             <Icon className={cn('h-5 w-5', active ? 'text-admin-accent' : 'text-admin-fg-muted')} aria-hidden="true" />
                             <span className="leading-tight">{item.name}</span>
                             {count > 0 && (
-                              <span className="absolute top-1.5 right-1.5 min-w-[18px] rounded-full bg-admin-danger px-1 text-[10px] font-bold leading-[18px] text-white">
+                              <span className="absolute top-1.5 right-1.5 min-w-[18px] rounded-full bg-admin-danger px-1 text-xs font-bold leading-[18px] text-white">
                                 {count > 99 ? '99+' : count}
                               </span>
                             )}

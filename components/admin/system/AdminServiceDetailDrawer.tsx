@@ -6,8 +6,8 @@ import { AdminDrawer } from '@/components/admin/ui/AdminDrawer'
 import { AdminSystemStatusBadge } from '@/components/admin/system/AdminSystemStatusBadge'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { AdminDetailItem } from '@/components/admin/ui/AdminDetailItem'
-import { useIsMounted } from '@/lib/admin/use-is-mounted'
 import type { AdminSystemServiceDetail } from '@/lib/admin/types'
+import { formatDateTime } from '@/lib/admin/format'
 
 interface AdminServiceDetailDrawerProps {
   detail: AdminSystemServiceDetail | null
@@ -21,17 +21,6 @@ interface AdminServiceDetailDrawerProps {
  * opens instantly with no fetch.
  */
 export function AdminServiceDetailDrawer({ detail, open, onOpenChange }: AdminServiceDetailDrawerProps) {
-  const mounted = useIsMounted()
-
-  const formatDateTime = (iso: string) => {
-    if (!mounted || !iso) return ''
-    try {
-      return new Date(iso).toLocaleString()
-    } catch {
-      return iso
-    }
-  }
-
   return (
     <AdminDrawer
       open={open}
@@ -45,7 +34,7 @@ export function AdminServiceDetailDrawer({ detail, open, onOpenChange }: AdminSe
           {/* Status */}
           <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-admin-bg/60 border border-admin-border">
             <div className="min-w-0">
-              <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider">Current Status</p>
+              <p className="text-xs font-medium text-admin-fg-subtle">Current Status</p>
               <p className="text-xs text-admin-fg-muted mt-1">
                 Last checked {formatDateTime(detail.lastChecked)}
               </p>
@@ -56,10 +45,10 @@ export function AdminServiceDetailDrawer({ detail, open, onOpenChange }: AdminSe
           {/* Metrics */}
           {detail.metrics.length > 0 && (
             <div>
-              <h3 className="text-xs font-bold text-admin-fg uppercase tracking-wider mb-3">Metrics</h3>
+              <h3 className="text-xs font-semibold text-admin-fg mb-3">Metrics</h3>
               <div className="grid grid-cols-2 gap-3">
                 {detail.metrics.map((m) => (
-                  <AdminDetailItem key={m.label} label={m.label} value={<span className="font-mono text-sm font-semibold text-admin-fg">{m.value}</span>} />
+                  <AdminDetailItem key={m.label} label={m.label} value={<span className="tabular-nums text-sm font-semibold text-admin-fg">{m.value}</span>} />
                 ))}
               </div>
             </div>
@@ -67,7 +56,7 @@ export function AdminServiceDetailDrawer({ detail, open, onOpenChange }: AdminSe
 
           {/* Recent failures */}
           <div>
-            <h3 className="text-xs font-bold text-admin-fg uppercase tracking-wider mb-3">Recent Failures</h3>
+            <h3 className="text-xs font-semibold text-admin-fg mb-3">Recent Failures</h3>
             {detail.recentErrors.length === 0 ? (
               <AdminEmptyState
                 icon={Activity}
@@ -79,15 +68,15 @@ export function AdminServiceDetailDrawer({ detail, open, onOpenChange }: AdminSe
                 {detail.recentErrors.map((err) => (
                   <div key={err.id} className="p-3 rounded-lg bg-admin-bg/60 border border-admin-border">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-admin-danger flex items-center gap-1">
+                      <span className="text-xs font-semibold text-admin-danger flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3" /> {err.severity}
                       </span>
-                      <span className="text-[10px] font-mono text-admin-fg-muted">
+                      <span className="text-xs tabular-nums text-admin-fg-muted">
                         {formatDateTime(err.timestamp)}
                       </span>
                     </div>
                     <p className="text-xs font-semibold text-admin-fg mt-1.5 font-mono">{err.operation}</p>
-                    <p className="text-[11px] text-admin-fg-muted mt-0.5 break-all">{err.message}</p>
+                    <p className="text-xs text-admin-fg-muted mt-0.5 break-all">{err.message}</p>
                   </div>
                 ))}
               </div>
@@ -95,7 +84,7 @@ export function AdminServiceDetailDrawer({ detail, open, onOpenChange }: AdminSe
           </div>
 
           {detail.note && (
-            <div className="p-3 rounded-lg bg-admin-info-soft border border-admin-info/25 text-[11px] text-admin-fg leading-relaxed">
+            <div className="p-3 rounded-lg bg-admin-info-soft border border-admin-info/25 text-xs text-admin-fg leading-relaxed">
               {detail.note}
             </div>
           )}

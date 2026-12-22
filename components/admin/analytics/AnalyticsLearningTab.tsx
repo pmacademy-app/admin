@@ -6,6 +6,7 @@ import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminLearningActivityChartLazy as AdminLearningActivityChart } from '@/components/admin/ui/charts-lazy'
 import type { AdminLearningDeepAnalytics } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 
 interface AnalyticsLearningTabProps {
@@ -22,7 +23,7 @@ export function AnalyticsLearningTab({ data }: AnalyticsLearningTabProps) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <AdminKpiCard
           title="Lessons Completed"
-          value={totalLessonsCompleted.toLocaleString()}
+          value={formatNumber(totalLessonsCompleted)}
           subtitle="In selected range"
           icon={BookOpen}
           iconColor="text-admin-accent"
@@ -44,7 +45,7 @@ export function AnalyticsLearningTab({ data }: AnalyticsLearningTabProps) {
         <AdminKpiCard
           title="Quiz Pass Rate"
           value={`${quizStats.passRatePct.toFixed(1)}%`}
-          subtitle={`${quizStats.passedAttempts.toLocaleString()} of ${quizStats.totalAttempts.toLocaleString()} attempts passed`}
+          subtitle={`${formatNumber(quizStats.passedAttempts)} of ${formatNumber(quizStats.totalAttempts)} attempts passed`}
           icon={HelpCircle}
           iconColor="text-admin-info"
         />
@@ -69,19 +70,19 @@ export function AnalyticsLearningTab({ data }: AnalyticsLearningTabProps) {
                   <th className="pb-2 pr-1 text-right">Drop-Off</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-admin-border/50 font-mono">
+              <tbody className="divide-y divide-admin-border/50 tabular-nums">
                 {moduleDropOffs.map((mod) => (
                   <tr key={mod.slug} className="hover:bg-admin-surface-raised/40 transition-colors">
                     <td className="py-3 pl-1 font-sans font-semibold text-admin-fg">
                       <div className="flex items-center gap-2">
-                        <span className="w-5 text-center text-admin-fg-muted font-mono">{mod.order}.</span>
+                        <span className="w-5 text-center text-admin-fg-muted tabular-nums">{mod.order}.</span>
                         <span>{mod.title}</span>
                       </div>
                     </td>
                     <td className="py-3 text-right text-admin-fg-muted">{mod.lessonCount}</td>
-                    <td className="py-3 text-right text-admin-fg font-bold">{mod.learnersStarted.toLocaleString()}</td>
+                    <td className="py-3 text-right text-admin-fg font-bold">{formatNumber(mod.learnersStarted)}</td>
                     <td className="py-3 text-right text-admin-fg font-bold">
-                      {mod.learnersCompleted.toLocaleString()}
+                      {formatNumber(mod.learnersCompleted)}
                     </td>
                     <td className="py-3 text-right">
                       <div className="inline-flex items-center gap-2">
@@ -96,7 +97,7 @@ export function AnalyticsLearningTab({ data }: AnalyticsLearningTabProps) {
                     </td>
                     <td className="py-3 pr-1 text-right">
                       <span className={mod.dropOffPct > 30 ? 'text-admin-danger font-bold' : 'text-admin-fg-muted'}>
-                        {mod.dropOffPct > 0 ? `-${mod.dropOffPct}%` : '—'}
+                        {mod.dropOffPct > 0 ? `-${mod.dropOffPct}%` : '-'}
                       </span>
                     </td>
                   </tr>
@@ -113,14 +114,14 @@ export function AnalyticsLearningTab({ data }: AnalyticsLearningTabProps) {
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Average Score</p>
-                <p className="mt-1 text-xl font-extrabold text-admin-fg">
-                  {quizStats.avgScorePct !== null ? `${quizStats.avgScorePct.toFixed(1)}%` : '—'}
+                <p className="text-xs font-medium text-admin-fg-subtle">Average Score</p>
+                <p className="mt-1 text-xl font-bold text-admin-fg">
+                  {quizStats.avgScorePct !== null ? `${quizStats.avgScorePct.toFixed(1)}%` : '-'}
                 </p>
               </div>
               <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">Total Attempts</p>
-                <p className="mt-1 text-xl font-extrabold text-admin-fg">{quizStats.totalAttempts.toLocaleString()}</p>
+                <p className="text-xs font-medium text-admin-fg-subtle">Total Attempts</p>
+                <p className="mt-1 text-xl font-bold text-admin-fg">{formatNumber(quizStats.totalAttempts)}</p>
               </div>
             </div>
 
@@ -131,14 +132,14 @@ export function AnalyticsLearningTab({ data }: AnalyticsLearningTabProps) {
                 const max = Math.max(1, ...quizStats.scoreDistribution.map((b) => b.count))
                 return (
                   <div key={bucket.range} className="flex items-center gap-3 text-xs">
-                    <span className="w-20 text-admin-fg-muted font-mono">{bucket.range}</span>
+                    <span className="w-20 text-admin-fg-muted tabular-nums">{bucket.range}</span>
                     <div className="flex-1 h-2 rounded-full bg-admin-surface-raised border border-admin-border overflow-hidden">
                       <div
                         className="h-full bg-admin-info rounded-full transition-[width] duration-500 motion-reduce:transition-none"
                         style={{ width: `${(bucket.count / max) * 100}%` }}
                       />
                     </div>
-                    <span className="w-12 text-right font-mono font-bold text-admin-fg">{bucket.count}</span>
+                    <span className="w-12 text-right tabular-nums font-bold text-admin-fg">{bucket.count}</span>
                   </div>
                 )
               })}

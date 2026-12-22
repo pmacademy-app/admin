@@ -31,7 +31,7 @@ export function AdminAttentionCenter({ items }: AdminAttentionCenterProps) {
           <span className="w-2 h-2 rounded-full bg-admin-success shrink-0" />
           <div>
             <p className="text-xs font-semibold text-admin-success">Everything looks good</p>
-            <p className="text-[11px] text-admin-fg-muted">
+            <p className="text-xs text-admin-fg-muted">
               There are no important actions requiring your attention.
             </p>
           </div>
@@ -49,16 +49,16 @@ export function AdminAttentionCenter({ items }: AdminAttentionCenterProps) {
                   <span className={cn('w-2 h-2 rounded-full shrink-0', styles.dot)} />
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-admin-fg truncate">{item.label}</p>
-                    <p className="text-[11px] text-admin-fg-muted">{item.count} item{item.count === 1 ? '' : 's'}</p>
+                    <p className="text-xs text-admin-fg-muted">{item.count} item{item.count === 1 ? '' : 's'}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className={cn('px-2 py-0.5 rounded-full text-[10px] font-bold border', styles.badge)}>
+                  <span className={cn('px-2 py-0.5 rounded-full text-xs font-bold border', styles.badge)}>
                     {item.count}
                   </span>
                   <Link
                     href={item.href}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-admin-accent hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-admin-accent hover:underline"
                   >
                     {item.actionLabel}
                     <ArrowRight className="w-3 h-3" />

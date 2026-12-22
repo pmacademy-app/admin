@@ -9,6 +9,7 @@ import { apiPost } from '@/lib/api/client'
 import type { AdminBroadcastsResponse } from '@/lib/api/contracts/admin'
 import type { BroadcastListResult } from '@/lib/admin/broadcast-service'
 import type { AdminTemplateListItem } from '@/lib/admin/communications-service'
+import { formatDateTime } from '@/lib/admin/format'
 
 interface AdminBroadcastsViewProps {
   initialData: BroadcastListResult | null
@@ -28,7 +29,7 @@ function StatusBadge({ status }: { status: string }) {
   const cfg = STATUS_CONFIG[status] ?? STATUS_CONFIG.draft
   const Icon = cfg.icon
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${cfg.color}`}>
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-bold ${cfg.color}`}>
       <Icon className="w-3 h-3" />
       {cfg.label}
     </span>
@@ -43,7 +44,7 @@ function ProgressBar({ sent, total }: { sent: number; total: number | null }) {
       <div className="w-24 h-1.5 rounded-full bg-admin-surface-raised overflow-hidden">
         <div className="h-full bg-admin-success rounded-full transition-[width]" style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-[11px] text-admin-fg-muted font-mono">{sent}/{total}</span>
+      <span className="text-xs text-admin-fg-muted tabular-nums">{sent}/{total}</span>
     </div>
   )
 }
@@ -170,12 +171,12 @@ export function AdminBroadcastsView({ initialData, templates }: AdminBroadcastsV
           <table className="w-full min-w-[560px] text-xs">
             <thead className="bg-admin-bg/60 border-b border-admin-border">
               <tr>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Name</th>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Template</th>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Status</th>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Progress</th>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Scheduled</th>
-                <th className="text-right px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Actions</th>
+                <th className="text-left px-4 py-3 font-medium text-admin-fg-muted">Name</th>
+                <th className="text-left px-4 py-3 font-medium text-admin-fg-muted">Template</th>
+                <th className="text-left px-4 py-3 font-medium text-admin-fg-muted">Status</th>
+                <th className="text-left px-4 py-3 font-medium text-admin-fg-muted">Progress</th>
+                <th className="text-left px-4 py-3 font-medium text-admin-fg-muted">Scheduled</th>
+                <th className="text-right px-4 py-3 font-medium text-admin-fg-muted">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-admin-border">
@@ -184,10 +185,10 @@ export function AdminBroadcastsView({ initialData, templates }: AdminBroadcastsV
                   <tr className="hover:bg-admin-surface-raised/40 transition-colors">
                     <td className="px-4 py-3">
                       <p className="font-semibold text-admin-fg">{b.name}</p>
-                      {b.description && <p className="text-[11px] text-admin-fg-muted truncate max-w-48">{b.description}</p>}
+                      {b.description && <p className="text-xs text-admin-fg-muted truncate max-w-48">{b.description}</p>}
                     </td>
                     <td className="px-4 py-3">
-                      <span className="font-mono text-admin-fg-muted text-[11px] bg-admin-bg px-1.5 py-0.5 rounded">
+                      <span className="font-mono text-admin-fg-muted text-xs bg-admin-bg px-1.5 py-0.5 rounded">
                         {b.template_key}
                       </span>
                     </td>
@@ -197,11 +198,11 @@ export function AdminBroadcastsView({ initialData, templates }: AdminBroadcastsV
                     <td className="px-4 py-3">
                       <ProgressBar sent={b.sent_count} total={b.total_recipients} />
                       {(b.failed_count > 0) && (
-                        <p className="text-[10px] text-admin-danger mt-0.5">{b.failed_count} failed</p>
+                        <p className="text-xs text-admin-danger mt-0.5">{b.failed_count} failed</p>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-admin-fg-muted font-mono">
-                      {b.scheduled_at ? new Date(b.scheduled_at).toLocaleString() : '-'}
+                    <td className="px-4 py-3 text-admin-fg-muted tabular-nums">
+                      {b.scheduled_at ? formatDateTime(b.scheduled_at) : '-'}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-2">
@@ -212,7 +213,7 @@ export function AdminBroadcastsView({ initialData, templates }: AdminBroadcastsV
                             onClick={() => handleExecute(b.id)}
                             disabled={executing === b.id}
                             title="Execute next batch"
-                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded bg-admin-success-soft border border-admin-success/25 text-admin-success text-[11px] font-semibold hover:bg-admin-success/20 transition-colors disabled:opacity-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded bg-admin-success-soft border border-admin-success/25 text-admin-success text-xs font-semibold hover:bg-admin-success/20 transition-colors disabled:opacity-50 cursor-pointer"
                           >
                             <Play className="w-3 h-3" />
                             {executing === b.id ? 'Sending…' : 'Execute'}
@@ -225,7 +226,7 @@ export function AdminBroadcastsView({ initialData, templates }: AdminBroadcastsV
                             onClick={() => handleCancel(b.id)}
                             disabled={cancelling === b.id}
                             title="Cancel broadcast"
-                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded bg-admin-surface-raised border border-admin-border text-admin-fg-muted text-[11px] font-semibold hover:text-admin-danger hover:border-admin-danger/30 transition-colors disabled:opacity-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded bg-admin-surface-raised border border-admin-border text-admin-fg-muted text-xs font-semibold hover:text-admin-danger hover:border-admin-danger/30 transition-colors disabled:opacity-50 cursor-pointer"
                           >
                             <XCircle className="w-3 h-3" />
                             Cancel

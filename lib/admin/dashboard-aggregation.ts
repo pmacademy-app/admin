@@ -4,6 +4,7 @@ import type {
   AdminFunnelStage,
   AdminTimeSeriesPoint,
 } from './types'
+import { getAdminTimezone } from './security-digest/time'
 
 /**
  * Pure aggregation helpers for the Phase 2 Admin Dashboard.
@@ -21,10 +22,11 @@ const DAY_MS = 24 * 60 * 60 * 1000
  *
  * Windows and buckets must agree on the same calendar days — mixing local-time
  * windows with UTC bucketing silently drops/duplicates data around midnight.
- * Defaults to the server's local timezone (overridable via ADMIN_TIMEZONE).
+ * ADMIN_TIMEZONE overrides it; the default is Asia/Kolkata, the same zone the security
+ * summary and every date shown in the console use. It used to be the server's own zone, which
+ * is UTC on Vercel, so "today" started at 5:30 AM for the people reading the dashboard.
  */
-export const DASHBOARD_TIME_ZONE: string =
-  process.env.ADMIN_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+export const DASHBOARD_TIME_ZONE: string = getAdminTimezone()
 
 interface TzParts {
   year: number

@@ -14,7 +14,7 @@ export const ADMIN_CACHE_GRACE_MS = 5_000
  * payload's shape does not change its key. Bump this when a cached shape changes, so the
  * new build never reads an entry the previous one wrote.
  */
-export const ADMIN_CACHE_VERSION = 'v1'
+export const ADMIN_CACHE_VERSION = 'v2'
 
 interface CachedEnvelope<T> {
   value: T

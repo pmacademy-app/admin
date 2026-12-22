@@ -17,6 +17,7 @@ import { AdminModuleCard } from '@/components/admin/curriculum/AdminModuleCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { cn } from '@/lib/utils'
 import type { AdminCurriculumKpis, AdminModuleOverview } from '@/lib/admin/types'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AdminCurriculumWorkspaceProps {
   initialModules: AdminModuleOverview[]
@@ -102,21 +103,21 @@ export function AdminCurriculumWorkspace({
           />
           <AdminKpiCard
             title="Lessons"
-            value={initialKpis.lessons.toLocaleString()}
+            value={formatNumber(initialKpis.lessons)}
             subtitle="Total lessons"
             icon={BookOpen}
             iconColor="text-admin-info"
           />
           <AdminKpiCard
             title="Quiz Questions"
-            value={initialKpis.quizzes.toLocaleString()}
+            value={formatNumber(initialKpis.quizzes)}
             subtitle="Across all lessons"
             icon={HelpCircle}
             iconColor="text-admin-warning"
           />
           <AdminKpiCard
             title="Flashcards"
-            value={initialKpis.flashcards.toLocaleString()}
+            value={formatNumber(initialKpis.flashcards)}
             subtitle="Across all lessons"
             icon={CardsIcon}
             iconColor="text-admin-success"
@@ -153,7 +154,7 @@ export function AdminCurriculumWorkspace({
                 className={cn(
                   'px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer',
                   activity === f.key
-                    ? 'bg-admin-accent text-admin-accent-contrast'
+                    ? 'bg-admin-accent text-admin-accent-fg'
                     : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
                 )}
               >
@@ -161,7 +162,7 @@ export function AdminCurriculumWorkspace({
               </button>
             ))}
           </div>
-          <span className="text-xs text-admin-fg-subtle font-mono shrink-0">
+          <span className="text-xs text-admin-fg-subtle tabular-nums shrink-0">
             {filtered.length} of {initialModules.length} modules
           </span>
         </>
@@ -186,9 +187,9 @@ export function AdminCurriculumWorkspace({
       )}
 
       {!initialLoadFailed && (
-        <p className="text-[11px] text-admin-fg-subtle font-mono">
-          {totalLearners.toLocaleString()} learners have completed at least one lesson ·{' '}
-          {totalLessonsCompleted.toLocaleString()} lessons completed in total
+        <p className="text-xs text-admin-fg-subtle tabular-nums">
+          {formatNumber(totalLearners)} learners have completed at least one lesson ·{' '}
+          {formatNumber(totalLessonsCompleted)} lessons completed in total
         </p>
       )}
     </AdminPageShell>

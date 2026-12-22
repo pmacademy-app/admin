@@ -7,6 +7,7 @@ import { AdminDataTable, Column } from '@/components/admin/ui/AdminDataTable'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { FeatureFlagToggle } from '@/components/admin/settings/FeatureFlagToggle'
 import type { FeatureFlagRecord } from '@/lib/notifications/feature-flags/types'
+import { formatDateTime } from '@/lib/admin/format'
 
 // Category mapping for feature flags
 interface FlagCategory {
@@ -67,7 +68,7 @@ export function FeatureFlagsSection({
         <div className="flex items-center gap-2">
           <span className="font-mono font-bold text-admin-accent">{flag.key}</span>
           {FLAG_CATEGORIES[flag.key] && (
-            <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-admin-surface-raised border border-admin-border text-admin-fg-muted">
+            <span className="px-1.5 py-0.5 text-xs font-medium rounded bg-admin-surface-raised border border-admin-border text-admin-fg-muted">
               {FLAG_CATEGORIES[flag.key].label}
             </span>
           )}
@@ -94,8 +95,8 @@ export function FeatureFlagsSection({
     {
       header: 'Last Changed',
       cell: (flag) => (
-        <span className="text-admin-fg-muted font-mono text-[11px]">
-          {new Date(flag.updatedAt).toLocaleString()}
+        <span className="text-admin-fg-muted tabular-nums text-xs">
+          {formatDateTime(flag.updatedAt)}
         </span>
       ),
     },

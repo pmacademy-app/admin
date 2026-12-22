@@ -102,21 +102,21 @@ export function AdminTemplateList({ templates, category, search }: AdminTemplate
       cell: (tpl) => (
         <div className="min-w-0">
           <p className="text-xs font-bold text-admin-fg truncate">{tpl.name}</p>
-          <p className="font-mono text-[11px] text-admin-accent font-semibold">{tpl.key}</p>
+          <p className="font-mono text-xs text-admin-accent font-semibold">{tpl.key}</p>
         </div>
       ),
     },
     {
       header: 'Category',
       cell: (tpl) => (
-        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border uppercase tracking-wider">
+        <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border capitalize">
           {tpl.category}
         </span>
       ),
     },
     {
       header: 'Trigger',
-      cell: (tpl) => <span className="text-[11px] text-admin-fg-muted max-w-xs block truncate">{tpl.trigger}</span>,
+      cell: (tpl) => <span className="text-xs text-admin-fg-muted max-w-xs block truncate">{tpl.trigger}</span>,
     },
     {
       header: 'Status',
@@ -130,7 +130,7 @@ export function AdminTemplateList({ templates, category, search }: AdminTemplate
     },
     {
       header: 'Subject',
-      cell: (tpl) => <span className="text-[11px] text-admin-fg-muted max-w-xs block truncate">{tpl.subjectLine}</span>,
+      cell: (tpl) => <span className="text-xs text-admin-fg-muted max-w-xs block truncate">{tpl.subjectLine}</span>,
     },
   ]
 
@@ -145,7 +145,7 @@ export function AdminTemplateList({ templates, category, search }: AdminTemplate
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="px-2.5 py-1 rounded bg-admin-accent-soft hover:bg-admin-accent/20 text-admin-accent text-[11px] font-bold border border-admin-accent/30 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1 rounded bg-admin-accent-soft hover:bg-admin-accent/20 text-admin-accent text-xs font-bold border border-admin-accent/30 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3 h-3" />
               New Template
@@ -153,7 +153,7 @@ export function AdminTemplateList({ templates, category, search }: AdminTemplate
             <button
               type="button"
               onClick={() => setBroadcastOpen(true)}
-              className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg text-xs font-semibold border border-admin-border transition-colors inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Radio className="w-3 h-3 text-admin-accent" />
               Push Broadcast
@@ -161,7 +161,7 @@ export function AdminTemplateList({ templates, category, search }: AdminTemplate
             <button
               type="button"
               onClick={() => setProductionOpen(true)}
-              className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg text-xs font-semibold border border-admin-border transition-colors inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Send className="w-3 h-3 text-admin-accent" />
               Direct Send
@@ -181,7 +181,7 @@ export function AdminTemplateList({ templates, category, search }: AdminTemplate
                 className={cn(
                   'px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer',
                   category === tab
-                    ? 'bg-admin-accent text-admin-accent-contrast'
+                    ? 'bg-admin-accent text-admin-accent-fg'
                     : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
                 )}
               >
@@ -237,7 +237,7 @@ export function AdminTemplateList({ templates, category, search }: AdminTemplate
                   type="button"
                   onClick={() => setTestTarget(tpl)}
                   title="Send test email"
-                  className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg text-xs font-semibold border border-admin-border transition-colors cursor-pointer"
                 >
                   Test
                 </button>
