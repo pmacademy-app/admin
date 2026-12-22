@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const db = vi.hoisted(() => ({
   rows: {} as Record<string, Record<string, unknown> | null>,
-  upserts: [] as unknown[],
+  writes: [] as unknown[],
   readError: null as { message: string } | null,
   /** Keys whose read fails while the others succeed. */
   readErrorKeys: [] as string[],
@@ -27,12 +27,22 @@ function client() {
         maybeSingle: async () =>
           db.readError || db.readErrorKeys.includes(key)
             ? { data: null, error: db.readError ?? { message: `read of ${key} failed` } }
-            : { data: db.rows[key] ? { value: db.rows[key] } : null, error: null },
-        upsert: async (row: unknown) => {
-          db.upserts.push(row)
-          return { error: null }
-        },
+            : { data: db.rows[key] ? { value: db.rows[key], updated_at: '2026-12-01T00:00:00Z' } : null, error: null },
+        insert: (row: { key: string; value: Record<string, unknown> }) => write(() => row.key, row.value),
+        update: (row: { value: Record<string, unknown> }) => write(() => key, row.value),
       }
+      /** Saves when the finished query is awaited, by then the filters have named the row. */
+      const write = (keyOf: () => string, value: Record<string, unknown>) => ({
+        eq: (column: string, filter: string) => {
+          if (column === 'key') key = filter
+          return write(keyOf, value)
+        },
+        select: async () => {
+          db.writes.push(value)
+          db.rows[keyOf()] = value
+          return { data: [{ key: keyOf() }], error: null }
+        },
+      })
       return chain
     },
   }
@@ -55,7 +65,7 @@ const STALE_ADMIN_RECORD = { xpPerLessonComplete: 50, xpPerQuizPass: 100, xpPerF
 
 beforeEach(() => {
   db.rows = {}
-  db.upserts = []
+  db.writes = []
   db.readError = null
   db.readErrorKeys = []
   invalidateRuntimeXpCache()
@@ -146,13 +156,6 @@ describe('admin learning settings', () => {
   })
 
   it('a save marks the record as the runtime source, keeps current values for invalid input, and applies', async () => {
-    const upsert = vi
-      .spyOn(SettingsService as unknown as { upsertSettings: (s: string, v: unknown) => Promise<unknown> }, 'upsertSettings')
-      .mockImplementation(async (_section, value) => {
-        db.rows.learning_settings = value as Record<string, unknown>
-        return value
-      })
-
     await SettingsService.updateLearningSettings({
       xpFormVersion: XP_SETTINGS_VERSION,
       xpPerLessonComplete: 15,
@@ -160,7 +163,7 @@ describe('admin learning settings', () => {
       xpQuizPerfectBonus: 0,
     })
 
-    const saved = upsert.mock.calls[0][1] as LearningSettings
+    const saved = db.rows.learning_settings as unknown as LearningSettings
     expect(saved.xpSettingsVersion).toBe(XP_SETTINGS_VERSION)
     expect(saved.xpPerLessonComplete).toBe(15)
     expect(saved.xpPerQuizPass).toBe(XP_VALUES.QUIZ_CORRECT) // 0 is invalid: kept
@@ -188,15 +191,6 @@ describe('a save from a form loaded before the reconciliation', () => {
     quizPassThreshold: 70,
   }
 
-  const storeUpserts = () =>
-    vi
-      .spyOn(SettingsService as unknown as { upsertSettings: (s: string, v: unknown) => Promise<unknown> }, 'upsertSettings')
-      .mockImplementation(async (_section, value) => {
-        db.rows.learning_settings = value as Record<string, unknown>
-        SettingsService.invalidateCache()
-        return value
-      })
-
   it('hands the form its version on every read, without storing it', async () => {
     expect((await SettingsService.getLearningSettings()).xpFormVersion).toBe(XP_SETTINGS_VERSION)
 
@@ -206,8 +200,6 @@ describe('a save from a form loaded before the reconciliation', () => {
   })
 
   it('leaves every XP value as it was when the stale form saves over an unversioned record', async () => {
-    storeUpserts()
-
     await SettingsService.updateLearningSettings(STALE_FORM_BODY)
 
     expect(await getRuntimeXpValues(client(), true)).toEqual(XP_VALUES)
@@ -216,19 +208,16 @@ describe('a save from a form loaded before the reconciliation', () => {
   it('still saves the other fields of a stale form, and keeps the legacy record in charge of XP', async () => {
     db.rows.learning_settings = STALE_ADMIN_RECORD
     db.rows.learning = { xpPerLessonComplete: 20 }
-    const upsert = storeUpserts()
 
     await SettingsService.updateLearningSettings({ ...STALE_FORM_BODY, quizPassThreshold: 85 })
 
-    const saved = upsert.mock.calls[0][1] as LearningSettings
+    const saved = db.rows.learning_settings as unknown as LearningSettings
     expect(saved.quizPassThreshold).toBe(85)
     const xp = await getRuntimeXpValues(client(), true)
     expect(xp).toEqual({ ...XP_VALUES, THEORY_READ: 20 })
   })
 
   it('cannot be turned into the runtime source by sending the stored version itself', async () => {
-    storeUpserts()
-
     await SettingsService.updateLearningSettings({ ...STALE_FORM_BODY, xpSettingsVersion: XP_SETTINGS_VERSION })
 
     expect(await getRuntimeXpValues(client(), true)).toEqual(XP_VALUES)
@@ -236,11 +225,9 @@ describe('a save from a form loaded before the reconciliation', () => {
 
   // The gate is an exact match on the number 2: nothing that merely looks like it passes.
   it.each([['2'], [1], [null], [true]])('leaves XP unchanged and stamps no version for xpFormVersion %o', async (version) => {
-    const upsert = storeUpserts()
-
     await SettingsService.updateLearningSettings({ ...STALE_FORM_BODY, xpFormVersion: version } as unknown as Partial<LearningSettings>)
 
-    const saved = upsert.mock.calls[0][1] as LearningSettings
+    const saved = db.rows.learning_settings as unknown as LearningSettings
     expect(saved.xpSettingsVersion).toBeUndefined()
     expect(saved).not.toHaveProperty('xpFormVersion')
     expect(saved).toMatchObject(xpFieldsFromRuntime(XP_VALUES))
@@ -248,12 +235,11 @@ describe('a save from a form loaded before the reconciliation', () => {
   })
 
   it('applies XP changes from the reconciled form, and never stores the form version', async () => {
-    const upsert = storeUpserts()
     const form = await SettingsService.getLearningSettings()
 
     await SettingsService.updateLearningSettings({ ...form, xpPerLessonComplete: 30, xpPerFlashcardReview: 4 })
 
-    const saved = upsert.mock.calls[0][1] as LearningSettings
+    const saved = db.rows.learning_settings as unknown as LearningSettings
     expect(saved.xpSettingsVersion).toBe(XP_SETTINGS_VERSION)
     expect(saved).not.toHaveProperty('xpFormVersion')
     const xp = await getRuntimeXpValues(client(), true)
@@ -262,11 +248,10 @@ describe('a save from a form loaded before the reconciliation', () => {
 
   it('keeps customised XP on a live record when the stale form saves over it', async () => {
     db.rows.learning_settings = { xpPerLessonComplete: 12, xpPerQuizPass: 7, xpSettingsVersion: XP_SETTINGS_VERSION }
-    const upsert = storeUpserts()
 
     await SettingsService.updateLearningSettings({ ...STALE_FORM_BODY, quizPassThreshold: 85 })
 
-    const saved = upsert.mock.calls[0][1] as LearningSettings
+    const saved = db.rows.learning_settings as unknown as LearningSettings
     expect(saved.quizPassThreshold).toBe(85)
     expect(saved.xpSettingsVersion).toBe(XP_SETTINGS_VERSION)
     const xp = await getRuntimeXpValues(client(), true)
@@ -304,7 +289,7 @@ describe('a strict read when the live XP values cannot be read', () => {
     await expect(
       SettingsService.updateLearningSettings({ xpFormVersion: XP_SETTINGS_VERSION, quizPassThreshold: 85 }),
     ).rejects.toBeInstanceOf(SettingsReadError)
-    expect(db.upserts).toEqual([])
+    expect(db.writes).toEqual([])
   })
 
   it('does not poison the runtime cache: awards keep the last good values', async () => {

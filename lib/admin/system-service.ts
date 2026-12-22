@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '../supabase'
 import { AdminConsoleService } from './service'
 import { auditActionLabel, auditActionsLabelled } from './audit-labels'
+import { runCountedPage, type RangeableCountQuery } from './counted-page'
 import { ADMIN_TIME_ZONE, EMPTY_VALUE, formatDateTime, formatNumber } from './format'
 import { buildIlikeOrFilter, escapeIlikeTerm } from './search-filter'
 import { dayBounds, isValidDay } from './security-digest/time'
@@ -352,7 +353,7 @@ export class SystemService {
     const action = params.action?.trim()
     const target = params.target?.trim()
 
-    try {
+    const build = () => {
       let query = supabase
         .from('admin_audit_logs')
         .select('id, admin_user_id, admin_email, action, target_resource, target_id, metadata, created_at', {
@@ -374,13 +375,11 @@ export class SystemService {
           : query.lte('created_at', params.to)
       }
 
-      const { data, count, error } = await query
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .range((page - 1) * pageSize, page * pageSize - 1)
-      if (error) throw new Error(error.message)
+      return query.order('created_at', { ascending: false }).order('id', { ascending: false })
+    }
 
-      const rows = (data || []) as Array<{
+    try {
+      const { rows, total } = await runCountedPage<{
         id: string
         admin_user_id: string | null
         admin_email: string
@@ -389,7 +388,7 @@ export class SystemService {
         target_id: string | null
         metadata: Record<string, unknown> | null
         created_at: string
-      }>
+      }>(() => build() as unknown as RangeableCountQuery, (page - 1) * pageSize, page * pageSize - 1)
       const entries: AdminAuditEntry[] = rows.map((r) => ({
         id: String(r.id),
         adminId: r.admin_user_id ? String(r.admin_user_id) : null,
@@ -402,7 +401,6 @@ export class SystemService {
         createdAt: String(r.created_at),
       }))
 
-      const total = count || 0
       return { entries, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) }
     } catch (err) {
       console.warn('[SystemService] getAuditLog failed:', err)

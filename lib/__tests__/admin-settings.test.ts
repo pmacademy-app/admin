@@ -17,6 +17,9 @@ vi.mock('@/lib/admin/guard', () => ({
 }))
 
 const mockStorage: Record<string, unknown> = {}
+/** `updated_at` of the rows that were written; a row a test put there itself has the first one. */
+const mockVersions: Record<string, string> = {}
+const FIRST_VERSION = '2026-12-01T00:00:00+00:00'
 /** Failure switches for the database stand-in: every write, and reads of the listed keys (or all). */
 const faults = {
   writes: false,
@@ -44,18 +47,26 @@ global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (isSupabaseCall) {
     if (init?.method === 'POST' || init?.method === 'PATCH' || init?.method === 'PUT') {
       if (faults.writes) return failed()
-      try {
-        if (faults.writeKeys.includes(JSON.parse(String(init.body))?.key)) return failed()
-      } catch {}
-      faults.writeCount += 1
-      try {
-        const body = JSON.parse(String(init.body))
-        if (body?.key) {
-          faults.written.push(body.key)
-          mockStorage[body.key] = body.value
+      const query = new URL(urlStr).searchParams
+      const equals = (column: string) => query.get(column)?.replace(/^eq\./, '')
+      const body = (() => {
+        try {
+          return JSON.parse(String(init.body))
+        } catch {
+          return null
         }
-      } catch {}
-      return new Response(JSON.stringify([{ success: true }]), {
+      })()
+      const key: string | undefined = body?.key ?? equals('key')
+      if (key && faults.writeKeys.includes(key)) return failed()
+      const version = equals('updated_at')
+      const matches = !version || !key || version === (mockVersions[key] ?? FIRST_VERSION)
+      if (matches) faults.writeCount += 1
+      if (matches && key) {
+        faults.written.push(key)
+        mockStorage[key] = body.value
+        mockVersions[key] = body.updated_at
+      }
+      return new Response(JSON.stringify(matches ? [{ key }] : []), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
@@ -63,7 +74,7 @@ global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (faults.reads === 'all' || faults.reads.some((key) => urlStr.includes(`eq.${key}`))) return failed()
     for (const key of Object.keys(mockStorage)) {
       if (urlStr.includes(encodeURIComponent(key)) || urlStr.includes(key)) {
-        return new Response(JSON.stringify({ value: mockStorage[key] }), {
+        return new Response(JSON.stringify({ value: mockStorage[key], updated_at: mockVersions[key] ?? FIRST_VERSION }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -84,6 +95,7 @@ describe('Admin Settings Unit Test Suite', () => {
   beforeEach(() => {
     for (const key of Object.keys(mockStorage)) {
       delete mockStorage[key]
+      delete mockVersions[key]
     }
   })
 
@@ -206,7 +218,7 @@ describe('Admin Settings Unit Test Suite', () => {
   })
 
   it('SettingsService.updateProductSettings merges partial updates and preserves existing values', async () => {
-    const updated = await SettingsService.updateProductSettings({
+    const { data: updated } = await SettingsService.updateProductSettings({
       siteName: 'Prodily Custom',
       maintenanceMode: true,
     })
@@ -217,7 +229,7 @@ describe('Admin Settings Unit Test Suite', () => {
   })
 
   it('SettingsService.updateEmailSettings strips read-only fields on update', async () => {
-    const updated = await SettingsService.updateEmailSettings({
+    const { data: updated } = await SettingsService.updateEmailSettings({
       fromName: 'Prodily Support',
       resendApiKeyConfigured: false,
     })
@@ -226,7 +238,7 @@ describe('Admin Settings Unit Test Suite', () => {
   })
 
   it('SettingsService.updateLearningSettings saves streak freeze and certificate config', async () => {
-    const updated = await SettingsService.updateLearningSettings({
+    const { data: updated } = await SettingsService.updateLearningSettings({
       streakFreezeEnabled: false,
       quizPassThreshold: 85,
       certificateExpiryDays: 365,
@@ -237,7 +249,7 @@ describe('Admin Settings Unit Test Suite', () => {
   })
 
   it('SettingsService.updateNotificationSettings saves reminder and recap config', async () => {
-    const updated = await SettingsService.updateNotificationSettings({
+    const { data: updated } = await SettingsService.updateNotificationSettings({
       dailyReminderEnabled: true,
       dailyReminderTime: '10:30',
       weeklyRecapDay: 5,
@@ -248,7 +260,7 @@ describe('Admin Settings Unit Test Suite', () => {
   })
 
   it('SettingsService.updateOnboardingSettings toggles the onboarding screen on/off', async () => {
-    const updated = await SettingsService.updateOnboardingSettings({ enabled: false })
+    const { data: updated } = await SettingsService.updateOnboardingSettings({ enabled: false })
     expect(updated.enabled).toBe(false)
 
     const reloaded = await SettingsService.getOnboardingSettings()
@@ -276,7 +288,7 @@ describe('Admin Settings Unit Test Suite', () => {
       },
     ]
 
-    const updated = await SettingsService.updateOnboardingSettings({
+    const { data: updated } = await SettingsService.updateOnboardingSettings({
       fieldOptions: {
         goal: customGoalOptions,
         experience_level: customExpOptions,
@@ -309,7 +321,10 @@ describe('settings when the database fails', () => {
   }
 
   beforeEach(() => {
-    for (const key of Object.keys(mockStorage)) delete mockStorage[key]
+    for (const key of Object.keys(mockStorage)) {
+      delete mockStorage[key]
+      delete mockVersions[key]
+    }
     faults.writes = false
     faults.writeKeys = []
     faults.reads = []
@@ -482,7 +497,7 @@ describe('settings when the database fails', () => {
       expect(page.data.product.siteName).toBe('Prodily')
       await expect(SettingsService.getProductSettings({ strict: true })).resolves.toMatchObject({ allowSignups: true })
 
-      const updated = await SettingsService.updateProductSettings({ maintenanceMode: true })
+      const { data: updated } = await SettingsService.updateProductSettings({ maintenanceMode: true })
 
       expect(updated.maintenanceMode).toBe(true)
       expect(faults.writeCount).toBe(1)

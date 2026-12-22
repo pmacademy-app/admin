@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getCapstoneForModule } from '@/config/capstones'
 import { CappedDb, type FakeRow } from './helpers/capped-db-fake'
@@ -34,6 +34,7 @@ vi.mock('@/lib/admin/route-failure', () => ({ logAdminRouteFailure: vi.fn(async 
 import { POST as reviewCapstone } from '@/app/api/admin/capstones/[id]/review/route'
 import { PATCH as changeFeedback } from '@/app/api/admin/feedback/[id]/route'
 import { PATCH as reviewFellow } from '@/app/api/admin/fellow-requests/[id]/route'
+import { logAdminRouteFailure } from '@/lib/admin/route-failure'
 import { AdminConsoleService } from '@/lib/admin/service'
 
 const ID = '11111111-1111-4111-8111-111111111111'
@@ -149,6 +150,106 @@ describe('capstone review', () => {
   it('answers 500, not 404, when the capstone cannot be read', async () => {
     state.db.failing.set('capstone_submissions', { message: 'timeout' })
     expect((await call(reviewCapstone, 'POST', ID, approve)).status).toBe(500)
+  })
+
+  it('keeps the scores and the feedback with the review', async () => {
+    const result = await call(reviewCapstone, 'POST', ID, { action: 'request_changes', scores, feedback: 'Add the metrics.' })
+    expect(result.body.feedbackStored).toBe(true)
+    expect(row()).toMatchObject({ review_scores: scores, review_feedback: 'Add the metrics.', review_history: [{ action: 'request_changes' }] })
+  })
+
+  /** Makes every update of the table fail the way `error` says, and leaves reads working. */
+  function failUpdates(error: (payload: Record<string, unknown>) => { code?: string; message: string } | null) {
+    const from = state.db.from.bind(state.db)
+    vi.spyOn(state.db, 'from').mockImplementation((table: string) => {
+      const query = from(table)
+      const update = query.update.bind(query)
+      query.update = (payload: unknown) => {
+        const refused = table === 'capstone_submissions' ? error(payload as Record<string, unknown>) : null
+        if (refused) state.db.failing.set(table, refused)
+        else state.db.failing.delete(table)
+        return update(payload)
+      }
+      return query
+    })
+  }
+
+  it('records an incident when the review cannot be saved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    failUpdates(() => ({ code: '57014', message: 'statement timeout' }))
+
+    expect((await call(reviewCapstone, 'POST', ID, approve)).status).toBe(500)
+
+    expect(logAdminRouteFailure).toHaveBeenCalledTimes(1)
+    const incident = vi.mocked(logAdminRouteFailure).mock.calls[0][0]
+    expect(incident.operation).toBe('admin.capstones.review')
+    expect(String(incident.error)).toContain('statement timeout')
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  // The four columns come with a migration that a database may not have yet.
+  describe('without the columns for scores, feedback and history', () => {
+    const FEEDBACK_COLUMNS = ['revision_count', 'review_history', 'review_scores', 'review_feedback']
+    const failedReads = () =>
+      state.db.queriesFor('capstone_submissions').filter((query) => query.columns.includes('review_history')).length
+    // Each test starts long after the one before, so nothing is remembered from it.
+    let now = Date.parse('2027-01-01T00:00:00Z')
+
+    beforeEach(() => {
+      now += 24 * 60 * 60_000
+      vi.spyOn(Date, 'now').mockImplementation(() => now)
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      for (const column of FEEDBACK_COLUMNS) delete row()[column]
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it.each([
+      ['approve', true],
+      ['request_changes', false],
+    ])('saves %s and says the feedback was not stored', async (action, isPublic) => {
+      const result = await call(reviewCapstone, 'POST', ID, { action, scores, feedback: 'Add the metrics.' })
+
+      expect(result).toMatchObject({ status: 200, body: { success: true, isPublic, feedbackStored: false } })
+      expect(row()).toMatchObject({ status: 'reviewed', is_public: isPublic, reviewed_by: 'admin-1' })
+      for (const column of FEEDBACK_COLUMNS) expect(row()).not.toHaveProperty(column)
+      // The learner still gets the feedback in the notice.
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ id: `capstone-reviewed-${ID}`, payload: expect.objectContaining({ feedback: 'Add the metrics.' }) })
+      )
+      expect(logAdminRouteFailure).not.toHaveBeenCalled()
+    })
+
+    it('asks for the columns again after a few minutes, not on every review', async () => {
+      await call(reviewCapstone, 'POST', ID, approve)
+      now += 60_000
+      await call(reviewCapstone, 'POST', ID, { action: 'reject', scores, feedback: 'Add the metrics.' })
+      expect(failedReads()).toBe(1)
+
+      // The migration has been applied in the meantime.
+      Object.assign(row(), { revision_count: 0, review_history: null, review_scores: null, review_feedback: null })
+      now += 10 * 60_000
+      const result = await call(reviewCapstone, 'POST', ID, approve)
+
+      expect(result.body.feedbackStored).toBe(true)
+      expect(row().review_history).toHaveLength(1)
+    })
+
+    it('copes when only the API has not noticed the new columns yet', async () => {
+      Object.assign(row(), { revision_count: 0, review_history: null, review_scores: null, review_feedback: null })
+      failUpdates((payload) =>
+        'review_scores' in payload
+          ? { code: 'PGRST204', message: "Could not find the 'review_feedback' column of 'capstone_submissions' in the schema cache" }
+          : null
+      )
+
+      const result = await call(reviewCapstone, 'POST', ID, approve)
+
+      expect(result).toMatchObject({ status: 200, body: { isPublic: true, feedbackStored: false } })
+      expect(row()).toMatchObject({ status: 'reviewed', review_scores: null })
+      expect(dispatch).toHaveBeenCalledTimes(1)
+    })
   })
 })
 

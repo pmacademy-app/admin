@@ -63,6 +63,7 @@ export const POST = withRoute(
           success: true,
           status: 'reviewed',
           isPublic: outcome.isPublic,
+          feedbackStored: outcome.feedbackStored,
           learnerCachePurged: outcome.learnerCachePurged,
         })
     }

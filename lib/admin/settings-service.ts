@@ -9,8 +9,16 @@ import type {
   OnboardingSettings,
   SettingsSectionKey,
 } from './types'
+import { PublicError } from '../errors/public-error'
 import { listFeatureFlags, type AdminFeatureFlag } from './feature-flags'
-import { UNUSED_SETTING_KEYS } from './settings-schema'
+import { readSettingsRow, writeSettingsRow } from './settings-row'
+import {
+  isOvertaken,
+  UNUSED_SETTING_KEYS,
+  type EditableSettingsSection,
+  type LoadedSettings,
+  type SettingsExpectation,
+} from './settings-schema'
 import { normalizeReferralRewardXp, REFERRAL_REWARD_XP } from '../referral/reward'
 import {
   XP_SETTINGS_VERSION,
@@ -216,6 +224,22 @@ export interface SettingsReadOptions {
 
 const STRICT: SettingsReadOptions = { strict: true }
 
+/** A save that finds a newer version of the section reads it, and tries once more. */
+const WRITE_ATTEMPTS = 2
+
+interface EditableSettings {
+  product: ProductSettings
+  learning: LearningSettings
+  email: EmailSettings
+  notifications: NotificationSettings
+  onboarding: OnboardingSettings
+}
+
+/** A finished save. `before` is what it replaced, which can be newer than what the form showed. */
+export interface SavedSettings<T extends object> extends LoadedSettings<T> {
+  before: T
+}
+
 /** What the admin settings screen loads: every section, and which of them could not be read. */
 export interface AdminWorkspaceSettings {
   data: {
@@ -244,31 +268,21 @@ export class SettingsService {
   private static sectionCache = new Map<string, { value: unknown; timestamp: number }>()
   private static readonly MEMORY_TTL_MS = 10_000
 
-  /** Reads one section from the database, merged over its defaults. Throws on a read error. */
-  private static async readSection<T>(section: SettingsSectionKey): Promise<T> {
-    const supabase = createServiceRoleClient()
-    const key = SETTINGS_KEYS[section]
+  /** One section from the database, merged over its defaults, and its version. Throws on a read error. */
+  private static async readStored<T extends object>(section: SettingsSectionKey): Promise<LoadedSettings<T>> {
+    const { value, updatedAt } = await readSettingsRow(SETTINGS_KEYS[section])
+    const defaults = getDefaultSettings<T>(section)
+    // Merge with defaults to ensure all keys exist
+    return { data: value && typeof value === 'object' ? { ...defaults, ...(value as T) } : defaults, updatedAt }
+  }
 
-    type DBSelect = {
-      select: (cols: string) => {
-        eq: (col: string, val: string) => {
-          maybeSingle: () => Promise<{ data: { value: unknown } | null; error: { message: string } | null }>
-        }
-      }
+  private static async readStoredStrict<T extends object>(section: SettingsSectionKey): Promise<LoadedSettings<T>> {
+    try {
+      return await this.readStored<T>(section)
+    } catch (err) {
+      console.warn(`[SettingsService] ${section} settings could not be read:`, err)
+      throw new SettingsReadError(section)
     }
-    const { data, error } = await (supabase.from('system_settings') as unknown as DBSelect)
-      .select('value')
-      .eq('key', key)
-      .maybeSingle()
-
-    if (error) throw new Error(error.message)
-
-    const rawValue = data?.value
-    if (rawValue && typeof rawValue === 'object') {
-      // Merge with defaults to ensure all keys exist
-      return { ...getDefaultSettings<T>(section), ...(rawValue as T) }
-    }
-    return getDefaultSettings<T>(section)
   }
 
   /**
@@ -277,15 +291,16 @@ export class SettingsService {
    * A failed read throws, and unstable_cache never stores a rejection, so defaults standing in
    * for an outage are never cached. Values are plain JSON objects, safe for the data cache.
    */
-  private static async readSectionShared<T>(section: SettingsSectionKey): Promise<T> {
+  private static async readSectionShared<T extends object>(section: SettingsSectionKey): Promise<T> {
+    const read = async () => (await SettingsService.readStored<T>(section)).data
     try {
-      return await unstable_cache(() => SettingsService.readSection<T>(section), ['system-settings', 'v1', section], {
+      return await unstable_cache(read, ['system-settings', 'v1', section], {
         tags: [SYSTEM_SETTINGS_TAG],
         revalidate: SYSTEM_SETTINGS_REVALIDATE_SECONDS,
       })()
     } catch (error) {
       if (!isMissingIncrementalCache(error)) throw error
-      return SettingsService.readSection<T>(section)
+      return read()
     }
   }
 
@@ -300,15 +315,11 @@ export class SettingsService {
    * stale read there would show the admin the old values or write them back over the new ones.
    * A failed strict read throws SettingsReadError.
    */
-  private static async getSettings<T>(section: SettingsSectionKey, { strict = false }: SettingsReadOptions = {}): Promise<T> {
-    if (strict) {
-      try {
-        return await this.readSection<T>(section)
-      } catch (err) {
-        console.warn(`[SettingsService] getSettings(${section}) failed:`, err)
-        throw new SettingsReadError(section)
-      }
-    }
+  private static async getSettings<T extends object>(
+    section: SettingsSectionKey,
+    { strict = false }: SettingsReadOptions = {}
+  ): Promise<T> {
+    if (strict) return (await this.readStoredStrict<T>(section)).data
 
     const now = Date.now()
     const cached = this.sectionCache.get(section)
@@ -326,26 +337,66 @@ export class SettingsService {
     }
   }
 
-  /**
-   * Generic upsert for a settings section.
-   */
-  private static async upsertSettings<T>(section: SettingsSectionKey, value: T): Promise<T> {
-    const supabase = createServiceRoleClient()
-    const key = SETTINGS_KEYS[section]
+  /** Adds what a stored section does not say by itself: live XP values, the enforced daily limit. */
+  private static async completeSection<S extends EditableSettingsSection>(
+    section: S,
+    stored: EditableSettings[S],
+    options: SettingsReadOptions
+  ): Promise<EditableSettings[S]> {
+    const complete: { [K in EditableSettingsSection]: (settings: EditableSettings[K]) => Promise<EditableSettings[K]> } = {
+      product: async (settings) => settings,
+      learning: (settings) => this.completeLearningSettings(settings, options),
+      email: (settings) => this.completeEmailSettings(settings, options),
+      notifications: async (settings) => settings,
+      onboarding: async (settings) => this.completeOnboardingSettings(settings),
+    }
+    return complete[section](stored)
+  }
 
+  /** A section as the admin form shows it, straight from the database, with its version. */
+  public static async loadSection<S extends EditableSettingsSection>(
+    section: S
+  ): Promise<LoadedSettings<EditableSettings[S]>> {
+    const { data, updatedAt } = await this.readStoredStrict<EditableSettings[S]>(section)
+    return { data: await this.completeSection(section, data, STRICT), updatedAt }
+  }
+
+  /**
+   * Applies `merge` to the section as it is now and saves the result over exactly that version, so
+   * two saves at the same moment are both kept. Throws a 409 when `change` would undo what another
+   * admin saved since the form was loaded, or when the section keeps changing.
+   */
+  private static async saveSection<S extends EditableSettingsSection>(
+    section: S,
+    change: Partial<EditableSettings[S]>,
+    expected: SettingsExpectation,
+    merge: (current: EditableSettings[S]) => EditableSettings[S]
+  ): Promise<SavedSettings<EditableSettings[S]>> {
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+      const current = await this.loadSection(section)
+      if (isOvertaken(current, change, expected)) break
+      const data = merge(current.data)
+      const updatedAt = await this.writeSection(section, data, current.updatedAt)
+      if (updatedAt) return { before: current.data, data, updatedAt }
+    }
+    throw new PublicError(
+      'Someone else changed these settings while you were editing, so your changes were not saved. Reload the page and make them again.',
+      { status: 409, code: 'CONFLICT' }
+    )
+  }
+
+  /** Returns the new version, or null when someone else saved after `version` was read. */
+  private static async writeSection(
+    section: EditableSettingsSection,
+    value: object,
+    version: string | null
+  ): Promise<string | null> {
     try {
-      type DBChain = { upsert: (row: unknown) => Promise<{ error: { message?: string } | null }> }
-      const { error } = await (supabase.from('system_settings') as unknown as DBChain).upsert({
-        key,
-        value,
-        updated_at: new Date().toISOString(),
-      })
-      // supabase-js returns a failed write instead of throwing it.
-      if (error) throw new Error(error.message || 'upsert failed')
-      SettingsService.invalidateCache()
-      return value
+      const updatedAt = await writeSettingsRow(SETTINGS_KEYS[section], value, version)
+      if (updatedAt) SettingsService.invalidateCache()
+      return updatedAt
     } catch (err) {
-      console.warn(`[SettingsService] upsertSettings(${section}) failed:`, err)
+      console.warn(`[SettingsService] ${section} settings could not be saved:`, err)
       throw new Error(`Failed to save ${section} settings. Try again in a minute.`)
     }
   }
@@ -406,7 +457,13 @@ export class SettingsService {
    * Every read carries `xpFormVersion`, which the form echoes back on save (see updateLearningSettings).
    */
   public static async getLearningSettings(options: SettingsReadOptions = {}): Promise<LearningSettings> {
-    const settings = await this.getSettings<LearningSettings>('learning', options)
+    return this.completeLearningSettings(await this.getSettings<LearningSettings>('learning', options), options)
+  }
+
+  private static async completeLearningSettings(
+    settings: LearningSettings,
+    options: SettingsReadOptions
+  ): Promise<LearningSettings> {
     if (settings.xpSettingsVersion === XP_SETTINGS_VERSION) {
       return { ...settings, xpFormVersion: XP_SETTINGS_VERSION }
     }
@@ -441,8 +498,13 @@ export class SettingsService {
   }
 
   public static async getEmailSettings(options: SettingsReadOptions = {}): Promise<EmailSettings> {
-    const settings = await this.getSettings<EmailSettings>('email', options)
+    return this.completeEmailSettings(await this.getSettings<EmailSettings>('email', options), options)
+  }
 
+  private static async completeEmailSettings(
+    settings: EmailSettings,
+    options: SettingsReadOptions
+  ): Promise<EmailSettings> {
     // `dailySendLimit` is surfaced from `system_settings.email_daily_send_limit` —
     // the key the queue processor's quota gate actually reads. This section used to
     // persist its own `email_settings.dailySendLimit` that no runtime code consumed,
@@ -476,8 +538,10 @@ export class SettingsService {
   }
 
   public static async getOnboardingSettings(options: SettingsReadOptions = {}): Promise<OnboardingSettings> {
-    const settings = await this.getSettings<OnboardingSettings>('onboarding', options)
+    return this.completeOnboardingSettings(await this.getSettings<OnboardingSettings>('onboarding', options))
+  }
 
+  private static completeOnboardingSettings(settings: OnboardingSettings): OnboardingSettings {
     // Phase 4C: the single-screen onboarding consumes only the goal and experience option
     // lists. Fall back to the defaults when a group is missing or empty. Any legacy option
     // groups still present in stored JSON (e.g. topics / learning_preference from the old
@@ -506,19 +570,28 @@ export class SettingsService {
   }
 
   public static async updateProductSettings(
-    partial: Partial<ProductSettings>
-  ): Promise<ProductSettings> {
-    // Strict here and in every update below: never merge the change over defaults standing in for a
-    // record that could not be read.
-    const current = await this.getProductSettings(STRICT)
-    const updated = { ...current, ...partial }
-    return this.upsertSettings('product', updated)
+    partial: Partial<ProductSettings>,
+    expected: SettingsExpectation = {}
+  ): Promise<SavedSettings<ProductSettings>> {
+    return this.saveSection('product', partial, expected, (current) => ({ ...current, ...partial }))
   }
 
   public static async updateLearningSettings(
+    partial: Partial<LearningSettings>,
+    expected: SettingsExpectation = {}
+  ): Promise<SavedSettings<LearningSettings>> {
+    const saved = await this.saveSection('learning', partial, expected, (current) =>
+      this.mergeLearningSettings(current, partial)
+    )
+    // This instance picks the change up at once; others within their 30s runtime cache.
+    invalidateRuntimeXpCache()
+    return { ...saved, data: { ...saved.data, xpFormVersion: XP_SETTINGS_VERSION } }
+  }
+
+  private static mergeLearningSettings(
+    { xpFormVersion: _currentFormVersion, ...current }: LearningSettings,
     partial: Partial<LearningSettings>
-  ): Promise<LearningSettings> {
-    const { xpFormVersion: _currentFormVersion, ...current } = await this.getLearningSettings(STRICT)
+  ): LearningSettings {
     void _currentFormVersion
     // Neither marker is taken from the body: the form version is a per-request proof and is never
     // stored, and the stored version is only ever set below.
@@ -557,20 +630,16 @@ export class SettingsService {
     // From now on this record drives runtime XP (lib/xp/xp.ts). An older form does not make that
     // switch: the record keeps whichever version it had, so live XP stays exactly as it was.
     if (fromReconciledForm) updated.xpSettingsVersion = XP_SETTINGS_VERSION
-    const saved = await this.upsertSettings('learning', updated)
-    // This instance picks the change up at once; others within their 30s runtime cache.
-    invalidateRuntimeXpCache()
-    return { ...saved, xpFormVersion: XP_SETTINGS_VERSION }
+    return updated
   }
 
   public static async updateEmailSettings(
-    partial: Partial<EmailSettings>
-  ): Promise<EmailSettings> {
-    const current = await this.getEmailSettings(STRICT)
+    partial: Partial<EmailSettings>,
+    expected: SettingsExpectation = {}
+  ): Promise<SavedSettings<EmailSettings>> {
     // Don't allow overwriting read-only field
     const allowed = { ...partial }
     delete (allowed as { resendApiKeyConfigured?: boolean }).resendApiKeyConfigured
-    const updated = { ...current, ...allowed }
 
     // Write `dailySendLimit` through to the key the send pipeline enforces, so this
     // control and the Communications workspace's daily limit stay one value rather
@@ -579,10 +648,10 @@ export class SettingsService {
       typeof allowed.dailySendLimit === 'number' && Number.isFinite(allowed.dailySendLimit)
         ? Math.max(10, Math.min(1000, Math.trunc(allowed.dailySendLimit)))
         : null
-    if (limitVal !== null) updated.dailySendLimit = limitVal
+    if (limitVal !== null) allowed.dailySendLimit = limitVal
 
     // The section first: if it fails, "Failed to save" is true and the enforced limit is untouched.
-    const saved = await this.upsertSettings('email', updated)
+    const saved = await this.saveSection('email', allowed, expected, (current) => ({ ...current, ...allowed }))
 
     if (limitVal !== null) {
       try {
@@ -605,19 +674,17 @@ export class SettingsService {
   }
 
   public static async updateNotificationSettings(
-    partial: Partial<NotificationSettings>
-  ): Promise<NotificationSettings> {
-    const current = await this.getNotificationSettings(STRICT)
-    const updated = { ...current, ...partial }
-    return this.upsertSettings('notifications', updated)
+    partial: Partial<NotificationSettings>,
+    expected: SettingsExpectation = {}
+  ): Promise<SavedSettings<NotificationSettings>> {
+    return this.saveSection('notifications', partial, expected, (current) => ({ ...current, ...partial }))
   }
 
   public static async updateOnboardingSettings(
-    partial: Partial<OnboardingSettings>
-  ): Promise<OnboardingSettings> {
-    const current = await this.getOnboardingSettings(STRICT)
-    const updated = { ...current, ...partial }
-    return this.upsertSettings('onboarding', updated)
+    partial: Partial<OnboardingSettings>,
+    expected: SettingsExpectation = {}
+  ): Promise<SavedSettings<OnboardingSettings>> {
+    return this.saveSection('onboarding', partial, expected, (current) => ({ ...current, ...partial }))
   }
 
   /**

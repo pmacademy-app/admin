@@ -2,6 +2,7 @@ import { globalFeatureFlagService, DEFAULT_FEATURE_FLAGS } from '@/lib/notificat
 import type { StandardFeatureFlagKey } from '@/lib/notifications/feature-flags/types'
 import { PublicError } from '@/lib/errors/public-error'
 import { createServiceRoleClient } from '../supabase'
+import { readSettingsRow, writeSettingsRow } from './settings-row'
 
 /**
  * Reading and changing the feature flags from the console.
@@ -75,18 +76,12 @@ interface StoredFlags {
 }
 
 async function readStoredFlags(): Promise<StoredFlags> {
-  const { data, error } = await createServiceRoleClient()
-    .from('system_settings')
-    .select('value, updated_at')
-    .eq('key', FLAGS_ROW)
-    .maybeSingle()
-  if (error) throw new Error(`feature flags could not be read: ${error.message}`)
-  if (!data) return { value: {}, updatedAt: null }
-  const { value } = data
+  const { value, updatedAt } = await readSettingsRow(FLAGS_ROW)
+  if (updatedAt === null) return { value: {}, updatedAt }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('the stored feature flags are not an object')
   }
-  return { value, updatedAt: data.updated_at }
+  return { value: value as Record<string, unknown>, updatedAt }
 }
 
 /** When each flag was last switched. Best effort: without it the date is unknown, not wrong. */
@@ -127,8 +122,8 @@ export async function listFeatureFlags(): Promise<AdminFeatureFlag[]> {
 export async function setFeatureFlag(key: StandardFeatureFlagKey, enabled: boolean): Promise<AdminFeatureFlag> {
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
     const stored = await readStoredFlags()
-    const updatedAt = new Date().toISOString()
-    if (!(await writeFlags(stored, { ...stored.value, [key]: enabled }, updatedAt))) continue
+    const updatedAt = await writeSettingsRow(FLAGS_ROW, { ...stored.value, [key]: enabled }, stored.updatedAt)
+    if (!updatedAt) continue
     // This server uses the new value at once; the others within their ten-second cache.
     await globalFeatureFlagService.ensureHydrated(true)
     return describe(key, enabled, updatedAt)
@@ -137,17 +132,4 @@ export async function setFeatureFlag(key: StandardFeatureFlagKey, enabled: boole
     status: 409,
     code: 'CONFLICT',
   })
-}
-
-/** Writes over the version that was read. False when someone else saved in between. */
-async function writeFlags(stored: StoredFlags, value: Record<string, unknown>, updatedAt: string): Promise<boolean> {
-  const table = createServiceRoleClient().from('system_settings')
-  const row = { value: value as Record<string, never>, updated_at: updatedAt }
-  const { data, error } =
-    stored.updatedAt === null
-      ? await table.insert({ key: FLAGS_ROW, ...row }).select('key')
-      : await table.update(row).eq('key', FLAGS_ROW).eq('updated_at', stored.updatedAt).select('key')
-  const insertedByOther = error?.code === '23505'
-  if (error && !insertedByOther) throw new Error(`the feature flag was not saved: ${error.message}`)
-  return !insertedByOther && (data ?? []).length > 0
 }

@@ -5,6 +5,8 @@ import { CappedDb } from './helpers/capped-db-fake'
 /**
  * SYS-14, SYS-15, SYS-16: the settings API stored any JSON it was sent, its audit row did not say
  * what changed, and the learner site was told to refresh without anyone checking that it did.
+ * It also wrote a whole form over whatever was stored, which undid what another admin had saved
+ * since the form was loaded.
  */
 
 const { state, logAdminAction, revalidateLearner } = vi.hoisted(() => ({
@@ -26,7 +28,9 @@ import { GET, PATCH } from '@/app/api/admin/settings/route'
 interface Body {
   success: boolean
   error?: string
+  code?: string
   data?: Record<string, unknown>
+  updatedAt?: string | null
   changed?: string[]
   learnerCachePurged?: boolean
   unusedKeys?: string[]
@@ -46,24 +50,50 @@ async function send(handler: typeof GET, method: string, section: string, body?:
 const load = (section: string) => send(GET, 'GET', section)
 const save = (section: string, body: unknown) => send(PATCH as typeof GET, 'PATCH', section, body)
 
-const stored = (key: string) => state.db.tables.system_settings.find((row) => row.key === key)?.value
+const rowOf = (key: string) => state.db.tables.system_settings.find((row) => row.key === key)
+const stored = (key: string) => rowOf(key)?.value
+
+/** Runs right before a stored row is updated, after it was read. */
+const beforeUpdate = vi.fn()
+
+/** What another admin does in the meantime. */
+let version = 0
+function savedByOther(key: string, value: Record<string, unknown>) {
+  version += 1
+  const updated_at = new Date(Date.parse('2026-12-02T00:00:00Z') + version * 1000).toISOString()
+  const row = rowOf(key)
+  if (row) Object.assign(row, { value, updated_at })
+  else state.db.tables.system_settings.push({ key, value, updated_at })
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
-  // The settings service saves with upsert, which the fake database does not have.
+  beforeUpdate.mockReset()
+  // The fake database has no upsert, and does not know that a key can only exist once.
   state.db = new CappedDb({ system_settings: [{ key: 'none', value: {}, updated_at: '2026-12-01T00:00:00Z' }] })
   const from = state.db.from.bind(state.db)
-  vi.spyOn(state.db, 'from').mockImplementation((table: string) =>
-    Object.assign(from(table), {
+  vi.spyOn(state.db, 'from').mockImplementation((table: string) => {
+    const query = from(table)
+    const update = query.update.bind(query)
+    return Object.assign(query, {
+      update: (payload: unknown) => {
+        beforeUpdate()
+        return update(payload)
+      },
       upsert: async (row: { key: string }) => {
-        const rows = state.db.tables[table]
-        const index = rows.findIndex((existing) => existing.key === row.key)
-        if (index === -1) rows.push(row)
-        else rows[index] = { ...rows[index], ...row }
+        if (rowOf(row.key)) Object.assign(rowOf(row.key)!, row)
+        else state.db.tables[table].push(row)
         return { error: null }
       },
+      insert: (row: { key: string }) => ({
+        select: async () => {
+          if (rowOf(row.key)) return { data: null, error: { code: '23505', message: 'duplicate key value' } }
+          state.db.tables[table].push(row)
+          return { data: [row], error: null }
+        },
+      }),
     })
-  )
+  })
 })
 
 describe('saving settings', () => {
@@ -144,6 +174,111 @@ describe('saving settings', () => {
   it('does not know other sections', async () => {
     expect((await save('billing', {})).status).toBe(400)
     expect((await save('feature-flags', {})).status).toBe(400)
+  })
+})
+
+describe('two admins on the settings page', () => {
+  it('leaves what another admin saved since the form was loaded', async () => {
+    savedByOther('product_settings', { maintenanceMode: false, allowSignups: true })
+    const form = (await load('product')).body.data
+    savedByOther('product_settings', { maintenanceMode: true, allowSignups: true })
+
+    const result = await save('product', { ...form, allowSignups: false, baseline: form })
+
+    expect(result).toMatchObject({ status: 200, body: { changed: ['allowSignups'], data: { maintenanceMode: true, allowSignups: false } } })
+    expect(stored('product_settings')).toMatchObject({ maintenanceMode: true, allowSignups: false })
+    expect(stored('product_settings')).not.toHaveProperty('baseline')
+    expect(logAdminAction.mock.calls[0][5]).toEqual({ changes: { allowSignups: { from: true, to: false } } })
+  })
+
+  it('does not overwrite the same setting when both changed it', async () => {
+    savedByOther('learning_settings', { xpPerLessonComplete: 10, xpSettingsVersion: 2 })
+    const form = (await load('learning')).body.data
+    savedByOther('learning_settings', { xpPerLessonComplete: 30, xpSettingsVersion: 2 })
+
+    const result = await save('learning', { ...form, xpPerLessonComplete: 25, baseline: form })
+
+    expect(result).toMatchObject({ status: 409, body: { success: false, code: 'CONFLICT' } })
+    expect(result.body.error).toContain('were not saved')
+    expect(stored('learning_settings')).toMatchObject({ xpPerLessonComplete: 30 })
+    expect(logAdminAction).not.toHaveBeenCalled()
+    expect(revalidateLearner).not.toHaveBeenCalled()
+  })
+
+  it('accepts a change both of them made', async () => {
+    savedByOther('product_settings', { maintenanceMode: false })
+    const form = (await load('product')).body.data
+    savedByOther('product_settings', { maintenanceMode: true })
+    const result = await save('product', { ...form, maintenanceMode: true, baseline: form })
+    expect(result).toMatchObject({ status: 200, body: { changed: [] } })
+  })
+
+  it('does not take a different key order for a change', async () => {
+    savedByOther('onboarding_settings', { enabled: true, fieldOptions: { goal: [{ id: 'a', label: 'A', enabled: true }] } })
+    const form = (await load('onboarding')).body.data
+    const baseline = { ...form, fieldOptions: { ...(form?.fieldOptions as object), goal: [{ enabled: true, label: 'A', id: 'a' }] } }
+    const fieldOptions = { ...(form?.fieldOptions as object), goal: [{ id: 'a', label: 'B', enabled: true }] }
+
+    const result = await save('onboarding', { ...form, fieldOptions, baseline })
+
+    expect(result).toMatchObject({ status: 200, body: { changed: ['fieldOptions'] } })
+  })
+
+  it('leaves the daily limit that was changed on the email page', async () => {
+    const form = (await load('email')).body.data
+    savedByOther('email_daily_send_limit', { limit: 300 })
+
+    const result = await save('email', { ...form, retryDelayMinutes: 45, baseline: form })
+
+    expect(result).toMatchObject({ status: 200, body: { changed: ['retryDelayMinutes'], data: { dailySendLimit: 300 } } })
+    expect(stored('email_daily_send_limit')).toEqual({ limit: 300 })
+  })
+
+  it('hands out the version of a section, and refuses a save that names an older one', async () => {
+    expect((await load('product')).body.updatedAt).toBeNull()
+    const first = await save('product', { maintenanceMode: true, expectedUpdatedAt: null })
+    expect(first.status).toBe(200)
+    expect((await load('product')).body.updatedAt).toBe(first.body.updatedAt)
+
+    // The same moment, as the database writes it.
+    const sameMoment = first.body.updatedAt!.replace('Z', '+00:00')
+    expect((await save('product', { maintenanceMode: false, expectedUpdatedAt: sameMoment })).status).toBe(200)
+
+    savedByOther('product_settings', { maintenanceMode: true })
+    const late = await save('product', { allowSignups: false, expectedUpdatedAt: first.body.updatedAt })
+    expect(late).toMatchObject({ status: 409, body: { code: 'CONFLICT' } })
+    expect(stored('product_settings')).toEqual({ maintenanceMode: true })
+  })
+
+  it.each(['already saved once', 'never saved'])('keeps both of two saves at the same moment (%s)', async (when) => {
+    if (when === 'already saved once') savedByOther('product_settings', { maintenanceMode: false, allowSignups: true })
+    const form = (await load('product')).body.data
+
+    const results = await Promise.all([
+      save('product', { ...form, maintenanceMode: true }),
+      save('product', { ...form, allowSignups: false }),
+    ])
+
+    expect(results.map((result) => result.status)).toEqual([200, 200])
+    expect(results.map((result) => result.body.changed)).toEqual([['maintenanceMode'], ['allowSignups']])
+    expect(stored('product_settings')).toMatchObject({ maintenanceMode: true, allowSignups: false })
+  })
+
+  it('gives up after one more try when the section keeps changing', async () => {
+    savedByOther('product_settings', { maintenanceMode: false })
+    beforeUpdate.mockImplementation(() => savedByOther('product_settings', { maintenanceMode: false }))
+
+    const result = await save('product', { maintenanceMode: true })
+
+    expect(result).toMatchObject({ status: 409, body: { code: 'CONFLICT' } })
+    expect(beforeUpdate).toHaveBeenCalledTimes(2)
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it.each([{ baseline: ['maintenanceMode'] }, { expectedUpdatedAt: 'yesterday' }])('refuses %j', async (body) => {
+    const result = await save('product', { maintenanceMode: true, ...body })
+    expect(result.status).toBe(400)
+    expect(stored('product_settings')).toBeUndefined()
   })
 })
 

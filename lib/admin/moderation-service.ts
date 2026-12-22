@@ -12,6 +12,7 @@
 
 import { createServiceRoleClient } from '../supabase'
 import { logAdminAction } from './guard'
+import { logAdminRouteFailure } from './route-failure'
 import { trackProductEvent } from '@/lib/events/product-events'
 import { getCapstoneDefinition } from '@/config/capstones'
 import { MAX_OFFSET, MAX_PAGE_SIZE } from '@/lib/api/pagination'
@@ -19,6 +20,7 @@ import { revalidateLearner } from '@/lib/learner-revalidate'
 import { capstoneOgCardPaths, portfolioOgCardPaths } from '@/lib/og/revalidate-capstone-cards'
 import { capstoneSharePath } from '@/lib/portfolio'
 import { publicPortfolioPaths } from '@/lib/portfolio-revalidate'
+import { runCountedPage, type RangeableCountQuery } from './counted-page'
 import { buildIlikeOrFilter, escapeIlikeTerm } from './search-filter'
 import type { AdminCapstoneListRow, AdminCapstoneRow, AdminPortfolioRow } from './achievements-aggregation'
 
@@ -126,40 +128,11 @@ export function normalizeModerationStatus<S extends string>(
   return status && (allowed as readonly string[]).includes(status) ? (status as S) : fallback
 }
 
-// The search-term escaping lives in ./search-filter so the other admin services can use
-// it without importing this module; re-exported here for existing importers.
+// The search-term escaping lives in ./search-filter and the counted page read in
+// ./counted-page, so the other admin services can use them without importing this module;
+// re-exported here for existing importers.
 export { buildIlikeOrFilter, escapeIlikeTerm }
-
-type PageQueryResult = {
-  data: unknown
-  error: { code?: string; message?: string } | null
-  count: number | null
-}
-
-/** A PostgREST select that was built with `{ count: 'exact' }` and can still take a range. */
-export interface RangeableCountQuery {
-  range(from: number, to: number): PromiseLike<PageQueryResult>
-}
-
-/**
- * Runs one page of a counted query. A page past the end makes PostgREST answer 416
- * (PGRST103) instead of an empty page, so that case re-reads the first row only to learn
- * the total and returns no items. Any other error is thrown for the caller to degrade.
- */
-export async function runCountedPage<R>(
-  build: () => RangeableCountQuery,
-  from: number,
-  to: number
-): Promise<{ rows: R[]; total: number }> {
-  const res = await build().range(from, to)
-  if (res.error) {
-    if (res.error.code !== 'PGRST103') throw res.error
-    const head = await build().range(0, 0)
-    if (head.error) throw head.error
-    return { rows: [], total: head.count ?? 0 }
-  }
-  return { rows: (res.data || []) as R[], total: res.count ?? 0 }
-}
+export { runCountedPage, type RangeableCountQuery }
 
 /** Status values the Capstones tab offers (CapstonesView STATUS_FILTERS). */
 export const CAPSTONE_STATUS_FILTERS = ['all', 'submitted', 'reviewed', 'draft'] as const
@@ -238,10 +211,43 @@ interface CapstoneForReview {
   is_public: boolean | null
   submitted_at: string
   reviewed_at: string | null
+}
+
+/** What earlier reviews left on the row. Null when the database has nowhere to keep it. */
+interface StoredFeedback {
   revision_count: number | null
   review_history: unknown[] | null
   review_scores: Record<string, number> | null
   review_feedback: string | null
+}
+
+const REVIEW_COLUMNS = 'id, user_id, module_slug, status, is_public, submitted_at, reviewed_at'
+/**
+ * Added by the web repo's migration 20261113000004, which a database may not have yet. A review
+ * works without them: the decision is saved, the scores and the feedback are not.
+ */
+const FEEDBACK_COLUMNS = ['revision_count', 'review_history', 'review_scores', 'review_feedback'] as const
+/** How long a database without the feedback columns is not asked for them again. */
+const FEEDBACK_COLUMNS_RECHECK_MS = 5 * 60_000
+
+let feedbackColumnsMissingUntil = 0
+
+type QueryError = { code?: string; message?: string } | null
+
+/**
+ * True when a query failed because the feedback columns do not exist, which is then remembered
+ * for a few minutes. 42703 comes from Postgres, PGRST204 from an API that has not loaded the new
+ * columns yet.
+ */
+function noticeMissingFeedbackColumns(error: QueryError): boolean {
+  const missing =
+    (error?.code === '42703' || error?.code === 'PGRST204') &&
+    FEEDBACK_COLUMNS.some((column) => error.message?.includes(column))
+  if (missing) {
+    feedbackColumnsMissingUntil = Date.now() + FEEDBACK_COLUMNS_RECHECK_MS
+    console.warn('[ModerationService] No columns for review scores and feedback, so they are not stored:', error.message)
+  }
+  return missing
 }
 
 /** Where a submission stands, for an admin whose review came too late. */
@@ -253,7 +259,8 @@ export interface CapstoneReviewState {
 }
 
 export type CapstoneReviewOutcome =
-  | { status: 'ok'; isPublic: boolean; learnerCachePurged: boolean }
+  /** `feedbackStored` is false when the decision was saved but the scores and feedback were not. */
+  | { status: 'ok'; isPublic: boolean; feedbackStored: boolean; learnerCachePurged: boolean }
   | { status: 'not_found' }
   /** Someone else reviewed it, or the learner sent a new version. Nothing was changed. */
   | { status: 'conflict'; current: CapstoneReviewState }
@@ -486,8 +493,9 @@ export class ModerationService {
     const supabase = createServiceRoleClient()
     const { action } = review
     try {
-      const current = await this.readCapstoneForReview(supabase, submissionId)
-      if (!current) return { status: 'not_found' }
+      const read = await this.readCapstoneForReview(supabase, submissionId)
+      if (!read) return { status: 'not_found' }
+      const { current, stored } = read
       if (review.expectedSubmittedAt && Date.parse(review.expectedSubmittedAt) !== Date.parse(current.submitted_at)) {
         return { status: 'conflict', current: toReviewState(current) }
       }
@@ -501,48 +509,32 @@ export class ModerationService {
       const publishedNow = action === 'approve' && !(current.status === 'reviewed' && current.is_public === true)
       const reviewedAtIso = new Date().toISOString()
 
-      const history = Array.isArray(current.review_history) ? [...current.review_history] : []
-      history.push({
-        action,
-        scores: review.scores ?? null,
-        feedback: review.feedback ?? null,
-        reviewed_at: reviewedAtIso,
-        reviewed_by: adminUserId,
-      })
-
       // Always set status + visibility. Stamp reviewed_at/reviewed_by only on the first review so
       // the turnaround clock is not reset by a later approve or reject change.
-      const updatePayload: Record<string, unknown> = {
-        status: 'reviewed',
-        is_public: action === 'approve',
-        review_scores: review.scores ?? current.review_scores ?? null,
-        review_feedback: review.feedback ?? current.review_feedback ?? null,
-        review_history: history,
-      }
+      const decision: Record<string, unknown> = { status: 'reviewed', is_public: action === 'approve' }
       if (!alreadyReviewed) {
-        updatePayload.reviewed_at = reviewedAtIso
-        updatePayload.reviewed_by = adminUserId
+        decision.reviewed_at = reviewedAtIso
+        decision.reviewed_by = adminUserId
+      }
+      const feedback = stored && {
+        review_scores: review.scores ?? stored.review_scores ?? null,
+        review_feedback: review.feedback ?? stored.review_feedback ?? null,
+        review_history: [
+          ...(Array.isArray(stored.review_history) ? stored.review_history : []),
+          {
+            action,
+            scores: review.scores ?? null,
+            feedback: review.feedback ?? null,
+            reviewed_at: reviewedAtIso,
+            reviewed_by: adminUserId,
+          },
+        ],
       }
 
-      // Only the row that was read is updated. A second review of the same version, or a
-      // resubmission in between, changes one of these columns and leaves nothing to match.
-      const update = (supabase.from('capstone_submissions') as unknown as DBChain)
-        .update(updatePayload)
-        .eq('id', submissionId)
-        .eq('status', current.status)
-        .eq('submitted_at', current.submitted_at)
-        .is('is_public', current.is_public)
-      const { data, error } = await (current.reviewed_at
-        ? update.eq('reviewed_at', current.reviewed_at)
-        : update.is('reviewed_at', null)
-      ).select('id')
-      if (error) {
-        console.error('[ModerationService] Error reviewing capstone:', error)
-        return { status: 'failed' }
-      }
-      if (!Array.isArray(data) || data.length === 0) {
+      const { saved, feedbackStored } = await this.saveReview(supabase, current, decision, feedback)
+      if (!saved) {
         const latest = await this.readCapstoneForReview(supabase, submissionId)
-        return latest ? { status: 'conflict', current: toReviewState(latest) } : { status: 'not_found' }
+        return latest ? { status: 'conflict', current: toReviewState(latest.current) } : { status: 'not_found' }
       }
 
       if (current.user_id) {
@@ -557,6 +549,7 @@ export class ModerationService {
         action,
       })
 
+      const revisionCount = stored?.revision_count ?? 0
       // Notify the learner on the first review, or when a re-review publishes the capstone.
       if ((!alreadyReviewed || publishedNow) && current.user_id) {
         await this.dispatchCapstoneReviewedNotification(supabase, {
@@ -567,37 +560,76 @@ export class ModerationService {
           reviewedAt: reviewedAtIso,
           action,
           feedback: review.feedback,
-          revisionCount: current.revision_count ?? 0,
+          revisionCount,
           // The first review of the first revision keeps the plain event id. A later review that
           // publishes gets its own, or its in-app notice would be dropped as a duplicate of the
           // first review's.
-          publishedOnReReview: publishedNow && (alreadyReviewed || (current.revision_count ?? 0) > 0),
+          publishedOnReReview: publishedNow && (alreadyReviewed || revisionCount > 0),
         })
       }
 
       return {
         status: 'ok',
         isPublic: action === 'approve',
+        feedbackStored,
         learnerCachePurged: await this.purgeCapstonePages(supabase, current.user_id, current.module_slug),
       }
     } catch (err) {
       console.error('[ModerationService] reviewCapstone failed:', err)
+      await logAdminRouteFailure({
+        operation: 'admin.capstones.review',
+        summary: 'A capstone review could not be saved',
+        error: err,
+        userId: adminUserId,
+      })
       return { status: 'failed' }
     }
   }
 
+  /** `stored` is null when the database has no columns for scores, feedback and history. */
   private static async readCapstoneForReview(
     supabase: ReturnType<typeof createServiceRoleClient>,
     submissionId: string
-  ): Promise<CapstoneForReview | null> {
-    const { data, error } = (await (supabase.from('capstone_submissions') as unknown as DBChain)
-      .select(
-        'id, user_id, module_slug, status, is_public, submitted_at, reviewed_at, revision_count, review_history, review_scores, review_feedback'
-      )
-      .eq('id', submissionId)
-      .maybeSingle()) as unknown as { data: CapstoneForReview | null; error: { message?: string } | null }
+  ): Promise<{ current: CapstoneForReview; stored: StoredFeedback | null } | null> {
+    const read = async (columns: string) =>
+      (await (supabase.from('capstone_submissions') as unknown as DBChain)
+        .select(columns)
+        .eq('id', submissionId)
+        .maybeSingle()) as unknown as { data: (CapstoneForReview & StoredFeedback) | null; error: QueryError }
+
+    let hasFeedback = Date.now() >= feedbackColumnsMissingUntil
+    let { data, error } = await read(hasFeedback ? `${REVIEW_COLUMNS}, ${FEEDBACK_COLUMNS.join(', ')}` : REVIEW_COLUMNS)
+    if (hasFeedback && noticeMissingFeedbackColumns(error)) {
+      hasFeedback = false
+      ;({ data, error } = await read(REVIEW_COLUMNS))
+    }
     if (error) throw new Error(error.message || 'capstone read failed')
-    return data
+    return data && { current: data, stored: hasFeedback ? data : null }
+  }
+
+  /**
+   * Saves a review over the version that was read. A second review of the same version, or a
+   * resubmission in between, changes one of the compared columns, and then nothing is saved.
+   */
+  private static async saveReview(
+    supabase: ReturnType<typeof createServiceRoleClient>,
+    current: CapstoneForReview,
+    decision: Record<string, unknown>,
+    feedback: Record<string, unknown> | null
+  ): Promise<{ saved: boolean; feedbackStored: boolean }> {
+    const update = (supabase.from('capstone_submissions') as unknown as DBChain)
+      .update({ ...decision, ...feedback })
+      .eq('id', current.id)
+      .eq('status', current.status)
+      .eq('submitted_at', current.submitted_at)
+      .is('is_public', current.is_public)
+    const { data, error } = (await (current.reviewed_at
+      ? update.eq('reviewed_at', current.reviewed_at)
+      : update.is('reviewed_at', null)
+    ).select('id')) as { data: unknown; error: QueryError }
+    if (feedback && noticeMissingFeedbackColumns(error)) return this.saveReview(supabase, current, decision, null)
+    if (error) throw new Error(error.message || 'capstone update failed')
+    return { saved: Array.isArray(data) && data.length > 0, feedbackStored: feedback !== null }
   }
 
   /**

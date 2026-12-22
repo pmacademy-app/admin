@@ -7,8 +7,9 @@ import {
   parseSettingsChange,
   UNUSED_SETTING_KEYS,
   type EditableSettingsSection,
+  type SettingsExpectation,
 } from '@/lib/admin/settings-schema'
-import { SettingsService } from '@/lib/admin/settings-service'
+import { SettingsService, type SavedSettings } from '@/lib/admin/settings-service'
 import { requireAdmin } from '@/lib/api/actor'
 import { RouteError, withRoute } from '@/lib/api/with-route'
 
@@ -21,34 +22,32 @@ const patchQuery = z.object({ section: z.enum([...EDITABLE_SECTIONS, 'feature-fl
 /** The record itself, never a page of defaults that a client could send straight back as a save. */
 const STRICT = { strict: true }
 
-/** How each section is read and saved, and what its audit row is called. */
+/** How each section is saved, and what its audit row is called. */
 const SECTIONS: Record<
   EditableSettingsSection,
-  { read: () => Promise<object>; update: (change: Record<string, unknown>) => Promise<object>; action: string }
+  {
+    update: (change: Record<string, unknown>, expected: SettingsExpectation) => Promise<SavedSettings<object>>
+    action: string
+  }
 > = {
   product: {
-    read: () => SettingsService.getProductSettings(STRICT),
-    update: (change) => SettingsService.updateProductSettings(change),
+    update: (change, expected) => SettingsService.updateProductSettings(change, expected),
     action: 'update_product_settings',
   },
   learning: {
-    read: () => SettingsService.getLearningSettings(STRICT),
-    update: (change) => SettingsService.updateLearningSettings(change),
+    update: (change, expected) => SettingsService.updateLearningSettings(change, expected),
     action: 'update_learning_settings',
   },
   email: {
-    read: () => SettingsService.getEmailSettings(STRICT),
-    update: (change) => SettingsService.updateEmailSettings(change),
+    update: (change, expected) => SettingsService.updateEmailSettings(change, expected),
     action: 'update_email_settings',
   },
   notifications: {
-    read: () => SettingsService.getNotificationSettings(STRICT),
-    update: (change) => SettingsService.updateNotificationSettings(change),
+    update: (change, expected) => SettingsService.updateNotificationSettings(change, expected),
     action: 'update_notification_settings',
   },
   onboarding: {
-    read: () => SettingsService.getOnboardingSettings(STRICT),
-    update: (change) => SettingsService.updateOnboardingSettings(change),
+    update: (change, expected) => SettingsService.updateOnboardingSettings(change, expected),
     action: 'update_onboarding_settings',
   },
 }
@@ -69,8 +68,8 @@ export const GET = withRoute(
     if (section === 'feature-flags') {
       return NextResponse.json({ success: true, data: await SettingsService.getFeatureFlags() })
     }
-    const data = await SECTIONS[section].read()
-    return NextResponse.json({ success: true, data, unusedKeys: UNUSED_SETTING_KEYS[section] })
+    const { data, updatedAt } = await SettingsService.loadSection(section)
+    return NextResponse.json({ success: true, data, updatedAt, unusedKeys: UNUSED_SETTING_KEYS[section] })
   }
 )
 
@@ -88,18 +87,19 @@ export const PATCH = withRoute(
       throw new RouteError(400, 'VALIDATION', 'Feature flags are changed with /api/admin/feature-flags.')
     }
 
-    const { read, update, action } = SECTIONS[section]
-    const before = await read()
-    const parsed = parseSettingsChange(section, await request.json().catch(() => null), before)
+    const { update, action } = SECTIONS[section]
+    const current = await SettingsService.loadSection(section)
+    const parsed = parseSettingsChange(section, await request.json().catch(() => null), current.data)
     if (!parsed.ok) throw new RouteError(400, 'VALIDATION', parsed.error)
 
-    const after = await update(parsed.change)
-    const changes = diffSettings(before, after)
+    const saved = await update(parsed.change, parsed.expected)
+    const changes = diffSettings(saved.before, saved.data)
     await logAdminAction(admin.userId, admin.email, action, 'settings', section, { changes })
 
     return NextResponse.json({
       success: true,
-      data: after,
+      data: saved.data,
+      updatedAt: saved.updatedAt,
       changed: Object.keys(changes),
       learnerCachePurged: await SettingsService.purgeLearnerCache(),
     })

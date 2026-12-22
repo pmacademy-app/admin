@@ -24,6 +24,7 @@ vi.mock('@/lib/admin/service', () => ({
 
 import { GET as getAudit } from '@/app/api/admin/system/audit/route'
 import { SystemService } from '@/lib/admin/system-service'
+import { logErrorReport } from '@/lib/monitoring/logger'
 import { auditActionLabel } from '@/lib/admin/audit-labels'
 
 let calls: RecordedQuery[] = []
@@ -83,6 +84,32 @@ describe('GET /api/admin/system/audit', () => {
     const { status, filters } = await audit('?admin=&action=&target=&from=&to=&page=1&pageSize=25')
     expect(status).toBe(200)
     expect(filters).toEqual([])
+  })
+
+  // PostgREST answers a page past the end with an error, not with an empty page.
+  it('shows an empty page with the real total when the page is past the end', async () => {
+    vi.mocked(logErrorReport).mockClear()
+    connect((query) =>
+      (query.range?.[0] ?? 0) >= 30
+        ? { data: null, error: { code: 'PGRST103', message: 'Requested range not satisfiable' } }
+        : { data: [], count: 30 }
+    )
+
+    const res = await getAudit(new Request('http://localhost:3000/api/admin/system/audit?action=login&page=9&pageSize=25'))
+
+    const body = await res.json()
+    expect(body).toMatchObject({ entries: [], total: 30, page: 9, totalPages: 2 })
+    expect(body.failed).toBeUndefined()
+    expect(logErrorReport).not.toHaveBeenCalled()
+    // The total is for the filtered list.
+    expect(calls.map((query) => query.filters)).toEqual([calls[0].filters, calls[0].filters])
+  })
+
+  it('says it failed, and records why, when the log cannot be read', async () => {
+    vi.mocked(logErrorReport).mockClear()
+    connect(() => ({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }))
+    expect(await SystemService.getAuditLog({ page: 2 })).toMatchObject({ entries: [], failed: true })
+    expect(vi.mocked(logErrorReport).mock.calls[0][0].details?.error).toContain('statement timeout')
   })
 
   it('returns a plain-language label with each entry', async () => {

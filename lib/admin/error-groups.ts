@@ -1,4 +1,4 @@
-import { createServiceRoleClient } from '@/lib/supabase'
+import { createServiceRoleClient, type Json } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { readIgnoredFingerprints } from './monitoring-ignore-service'
 import { ATTENTION_WINDOW_DAYS, attentionSinceIso, rowNeedsAttention } from './ops-signals'
@@ -26,6 +26,8 @@ type ServiceClient = ReturnType<typeof createServiceRoleClient>
 const DAY_MS = 86_400_000
 /** Fingerprints per update. Each is 32 characters in the request URL. */
 const UPDATE_CHUNK = 100
+/** Rows written at the same time when each one needs its own update. */
+const PARALLEL_UPDATES = 10
 
 /** The rows a status change applies to. Rows already in the target state are left alone. */
 const CHANGES_FROM: Record<ErrorStatusKey, ErrorStatusKey[]> = {
@@ -258,6 +260,50 @@ async function existingFingerprints(
   return Array.from(new Set(rows.map((row) => row.fingerprint)))
 }
 
+interface ChangedRow {
+  id: string
+  fingerprint: string
+  timestamp: string
+}
+
+/**
+ * Notes the time of an acknowledgement in `details` of each group's newest row, the one the
+ * logger reads: it keeps a repeat quiet for a fixed time from then (see countsOnLatest in
+ * lib/monitoring/logger.ts). Never throws. The status has already changed, and without the note
+ * the logger measures from the first occurrence, so the error only comes back sooner.
+ */
+async function noteAcknowledgement(supabase: ServiceClient, changed: readonly ChangedRow[]): Promise<void> {
+  const newest = new Map<string, ChangedRow>()
+  for (const row of changed) {
+    const known = newest.get(row.fingerprint)
+    if (!known || isBefore(known.timestamp, row.timestamp)) newest.set(row.fingerprint, row)
+  }
+  if (newest.size === 0) return
+  const acknowledgedAt = new Date().toISOString()
+  try {
+    const { data, error } = await supabase
+      .from('system_errors')
+      .select('id, details')
+      .in('id', Array.from(newest.values(), (row) => row.id))
+    if (error) throw new Error(error.message)
+    for (const rows of chunk(data as Array<{ id: string; details: Record<string, Json> | null }>, PARALLEL_UPDATES)) {
+      const results = await Promise.all(
+        rows.map(({ id, details }) =>
+          supabase.from('system_errors').update({ details: { ...details, acknowledgedAt } }).eq('id', id)
+        )
+      )
+      const refused = results.find((result) => result.error)?.error
+      if (refused) throw new Error(refused.message)
+    }
+  } catch (error) {
+    await logAdminRouteFailure({
+      operation: 'admin.system.note_acknowledgement',
+      summary: 'The time an error was acknowledged could not be saved, so it may come back early',
+      error,
+    })
+  }
+}
+
 /**
  * Moves whole groups to `status`. Throws when the database refuses, so a caller never
  * reports a change that did not happen.
@@ -278,7 +324,7 @@ export async function setErrorGroupStatus(
       ? await existingFingerprints(supabase, 'id', [target.id])
       : await existingFingerprints(supabase, 'fingerprint', (target as { fingerprints: string[] }).fingerprints)
 
-  const changed: string[] = []
+  const changed: ChangedRow[] = []
   for (const batch of chunk(fingerprints, UPDATE_CHUNK)) {
     let query = supabase
       .from('system_errors')
@@ -287,9 +333,15 @@ export async function setErrorGroupStatus(
       .in('status', CHANGES_FROM[status])
     // An error that came back since the list was read is no longer stale.
     if (cutoffIso) query = query.lt('updated_at', cutoffIso)
-    const { data, error } = await query.select('fingerprint')
+    const { data, error } = await query.select('id, fingerprint, timestamp')
     if (error) throw new Error(error.message)
-    changed.push(...((data ?? []) as unknown as Array<{ fingerprint: string }>).map((row) => row.fingerprint))
+    const rows = (data ?? []) as unknown as ChangedRow[]
+    if (status === 'acknowledged') await noteAcknowledgement(supabase, rows)
+    changed.push(...rows)
   }
-  return { matchedGroups: fingerprints.length, changedGroups: new Set(changed).size, changedRows: changed.length }
+  return {
+    matchedGroups: fingerprints.length,
+    changedGroups: new Set(changed.map((row) => row.fingerprint)).size,
+    changedRows: changed.length,
+  }
 }

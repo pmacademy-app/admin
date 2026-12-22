@@ -26,6 +26,8 @@ vi.mock('@/lib/admin/cache-tags', async (importOriginal) => ({
 }))
 vi.mock('@/lib/admin/route-failure', () => ({ logAdminRouteFailure: vi.fn(async () => {}) }))
 
+import { logAdminRouteFailure } from '@/lib/admin/route-failure'
+
 import { GET, PATCH } from '@/app/api/admin/system/alerts/route'
 import { PATCH as patchError } from '@/app/api/admin/system/errors/route'
 import { loadOpsSignals } from '@/lib/admin/ops-signals'
@@ -50,6 +52,7 @@ function errorRow(fingerprint: string, seen: number, over: Partial<FakeRow> = {}
     updated_at: ago(seen),
     first_seen_at: ago(seen),
     occurrence_count: 1,
+    details: null,
     app: 'web',
     release: null,
     regression: null,
@@ -96,6 +99,7 @@ beforeEach(() => {
   nextId = 1
   logAdminAction.mockClear()
   revalidateAdminShell.mockClear()
+  vi.mocked(logAdminRouteFailure).mockClear()
 })
 
 describe('GET /api/admin/system/alerts', () => {
@@ -272,6 +276,49 @@ describe('PATCH /api/admin/system/alerts', () => {
     const before = rowsOf('a')[0].updated_at
     await patch({ fingerprints: ['a'], status: 'resolved' })
     expect(rowsOf('a')[0].updated_at).toBe(before)
+  })
+
+  // The logger keeps an acknowledged error quiet from this moment, see countsOnLatest.
+  it('notes when a group was acknowledged on its newest row, and keeps the details', async () => {
+    seed([errorRow('a', 9), errorRow('a', 1, { details: { stack: 'at x' } }), errorRow('b', 1), errorRow('c', 1)])
+    const before = Date.now()
+
+    const { body } = await patch({ fingerprints: ['a', 'b'], status: 'acknowledged' })
+
+    expect(body).toMatchObject({ changedGroups: 2, changedRows: 3 })
+    const [older, newest] = rowsOf('a')
+    expect(newest.details).toEqual({ stack: 'at x', acknowledgedAt: expect.any(String) })
+    expect(Date.parse((newest.details as { acknowledgedAt: string }).acknowledgedAt)).toBeGreaterThanOrEqual(before)
+    expect(older.details).toBeNull()
+    expect(rowsOf('b')[0].details).toEqual({ acknowledgedAt: expect.any(String) })
+    expect(rowsOf('c')[0].details).toBeNull()
+  })
+
+  it('does not note a time when a group is closed', async () => {
+    seed([errorRow('a', 1)])
+    await patch({ fingerprints: ['a'], status: 'resolved' })
+    expect(rowsOf('a')[0].details).toBeNull()
+  })
+
+  it('still acknowledges when the time cannot be noted', async () => {
+    seed([errorRow('a', 1)])
+    const from = state.db.from.bind(state.db)
+    vi.spyOn(state.db, 'from').mockImplementation((table: string) => {
+      const query = from(table)
+      const update = query.update.bind(query)
+      query.update = (payload: unknown) => {
+        if ((payload as FakeRow).details) state.db.failing.set(table, { message: 'timeout' })
+        return update(payload)
+      }
+      return query
+    })
+
+    const { status, body } = await patch({ fingerprints: ['a'], status: 'acknowledged' })
+
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ changedGroups: 1 })
+    expect(statusesOf('a')).toEqual(['acknowledged'])
+    expect(logAdminRouteFailure).toHaveBeenCalledTimes(1)
   })
 
   it('takes a row id and closes the group that row belongs to', async () => {

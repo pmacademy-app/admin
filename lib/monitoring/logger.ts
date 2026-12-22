@@ -78,15 +78,13 @@ export interface LogSystemErrorOptions extends IncidentContext {
 export const DEDUP_WINDOW_MS = 15 * 60 * 1000
 
 /**
- * An acknowledged incident means "known, not fixed": repeats keep counting on the same
- * row, and stay out of the alert list, until the incident has been gone this long.
+ * An acknowledged incident means "known, not fixed": for this long after the
+ * acknowledgement, repeats count on the same row and stay out of the alert list. A repeat
+ * after that opens again as new, so an acknowledgement never silences a problem for good.
  */
 export const ACKNOWLEDGED_QUIET_MS = 7 * 24 * 60 * 60 * 1000
 
-/**
- * A critical incident that is still happening this long after its row was written opens
- * again and alerts, so one acknowledgement can never silence an outage for good.
- */
+/** The same for a critical repeat, which also alerts again. */
 export const CRITICAL_QUIET_MS = 24 * 60 * 60 * 1000
 
 /** `system_settings` key holding the ignore list: a JSON array of fingerprints (contract C). */
@@ -254,17 +252,20 @@ interface LatestIncident {
   status?: string | null
   updated_at?: string | null
   timestamp?: string | null
+  /** Written into `details` by the admin console (setErrorGroupStatus in lib/admin/error-groups.ts). */
+  acknowledged_at?: string | null
 }
 
 /** Whether a repeat is counted on the newest row instead of opening a new one. */
 function countsOnLatest(latest: LatestIncident, severity: ErrorSeverity, now: number): boolean {
-  const insertedMs = Date.parse(latest.timestamp || '')
-  const lastSeenMs = Date.parse(latest.updated_at || latest.timestamp || '')
-  if (latest.status === 'resolved' || !Number.isFinite(lastSeenMs)) return false
-  if (latest.status !== 'acknowledged') return now - lastSeenMs <= DEDUP_WINDOW_MS
-  return severity === 'critical'
-    ? now - insertedMs <= CRITICAL_QUIET_MS
-    : now - lastSeenMs <= ACKNOWLEDGED_QUIET_MS
+  if (latest.status === 'resolved') return false
+  if (latest.status !== 'acknowledged') {
+    return now - Date.parse(latest.updated_at || latest.timestamp || '') <= DEDUP_WINDOW_MS
+  }
+  // Never measured from the last repeat: a problem that repeats all the time would stay quiet
+  // for good. Without a noted time the insertion is used, which cannot be later than it.
+  const acknowledgedMs = Date.parse(latest.acknowledged_at || latest.timestamp || '')
+  return now - acknowledgedMs <= (severity === 'critical' ? CRITICAL_QUIET_MS : ACKNOWLEDGED_QUIET_MS)
 }
 
 /**
@@ -308,7 +309,7 @@ async function persistIncident(args: PersistArgs): Promise<string | null> {
 
     const { data: recentRows, error: lookupErr } = await supabase
       .from('system_errors')
-      .select('id, occurrence_count, status, updated_at, timestamp')
+      .select('id, occurrence_count, status, updated_at, timestamp, acknowledged_at:details->>acknowledgedAt')
       .eq('fingerprint', args.fingerprint)
       .order('timestamp', { ascending: false })
       .limit(1)

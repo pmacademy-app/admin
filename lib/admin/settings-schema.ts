@@ -6,8 +6,10 @@ import type { SettingsSectionKey } from './types'
  * What the settings API accepts.
  *
  * The forms send their whole section back, including fields they do not show and values saved
- * before these limits existed. So only what differs from the stored settings is checked: a new
- * value must be known and in range, and an old one never blocks saving something else.
+ * before these limits existed. So only what the admin changed is checked: a new value must be
+ * known and in range, and an old one never blocks saving something else. What counts as changed
+ * is measured against `baseline`, the section as the form loaded it, when the form sends it, and
+ * against the stored settings otherwise.
  */
 
 export type EditableSettingsSection = Exclude<SettingsSectionKey, 'feature-flags'>
@@ -122,8 +124,14 @@ export const UNUSED_SETTING_KEYS: Record<EditableSettingsSection, readonly strin
 /** Set by the server and echoed by the forms. Not settings, so never checked or compared. */
 const SERVER_KEYS = new Set(['xpFormVersion', 'xpSettingsVersion', 'resendApiKeyConfigured'])
 
+/** The database stores the keys of an object in its own order, a form in the order it was built. */
+const sortKeys = (_key: string, value: unknown) =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : value
+
 /** Values are plain JSON, straight from the database or a request body. */
-const isSame = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const isSame = (a: unknown, b: unknown) => JSON.stringify(a, sortKeys) === JSON.stringify(b, sortKeys)
 
 export interface SettingsDiff {
   [key: string]: { from: unknown; to: unknown }
@@ -140,13 +148,48 @@ export function diffSettings(before: object, after: object): SettingsDiff {
   )
 }
 
+/** A section as it is now, and its version. `updatedAt` is null when it was never saved. */
+export interface LoadedSettings<T extends object = object> {
+  data: T
+  updatedAt: string | null
+}
+
+const expectationSchema = z.object({
+  baseline: z.record(z.string(), z.unknown(), { error: 'baseline must be the settings as they were loaded.' }).optional(),
+  expectedUpdatedAt: z.iso
+    .datetime({ offset: true, error: 'expectedUpdatedAt must be the updatedAt the settings were loaded with.' })
+    .nullable()
+    .optional(),
+})
+
+/** What the form knew when it was loaded. With both, `baseline` decides. */
+export type SettingsExpectation = z.infer<typeof expectationSchema>
+
+const instant = (value: string | null) => (value === null ? null : Date.parse(value))
+
+/**
+ * Whether saving `change` would undo something another admin saved after the form was loaded.
+ * With a baseline that is one of the same settings, now with a third value. With only the
+ * version it is any save of the section.
+ */
+export function isOvertaken(
+  stored: LoadedSettings,
+  change: object,
+  { baseline, expectedUpdatedAt }: SettingsExpectation
+): boolean {
+  if (!baseline) return expectedUpdatedAt !== undefined && instant(expectedUpdatedAt) !== instant(stored.updatedAt)
+  const changedByOthers = diffSettings({ ...stored.data, ...baseline }, stored.data)
+  return Object.entries(change).some(([key, value]) => key in changedByOthers && !isSame(value, changedByOthers[key].to))
+}
+
 export type ParsedSettingsChange =
-  | { ok: true; change: Record<string, unknown> }
+  | { ok: true; change: Record<string, unknown>; expected: SettingsExpectation }
   | { ok: false; error: string }
 
 /**
- * Checks a request body against the stored settings. `change` holds only the new values, plus
- * `xpFormVersion`, which tells the save that the form was loaded from the current XP values.
+ * Checks a request body: the settings, and optionally `baseline` or `expectedUpdatedAt`. `change`
+ * holds only the new values, plus `xpFormVersion`, which tells the save that the form was loaded
+ * from the current XP values.
  */
 export function parseSettingsChange(
   section: EditableSettingsSection,
@@ -156,7 +199,13 @@ export function parseSettingsChange(
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { ok: false, error: 'Send the settings to change as an object.' }
   }
-  const changed = Object.fromEntries(Object.entries(diffSettings(current, body)).map(([key, { to }]) => [key, to]))
+  const { baseline, expectedUpdatedAt, ...settings } = body as Record<string, unknown>
+  const expectation = expectationSchema.safeParse({ baseline, expectedUpdatedAt })
+  if (!expectation.success) return { ok: false, error: expectation.error.issues[0].message }
+  const expected = expectation.data
+
+  const differences = diffSettings({ ...current, ...expected.baseline }, settings)
+  const changed = Object.fromEntries(Object.entries(differences).map(([key, { to }]) => [key, to]))
   const parsed = z
     .strictObject(SECTION_FIELDS[section], {
       error: (issue) =>
@@ -166,6 +215,6 @@ export function parseSettingsChange(
     .safeParse(changed)
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Those settings are not valid.' }
 
-  const { xpFormVersion } = body as { xpFormVersion?: unknown }
-  return { ok: true, change: xpFormVersion === undefined ? parsed.data : { ...parsed.data, xpFormVersion } }
+  const { xpFormVersion } = settings
+  return { ok: true, change: xpFormVersion === undefined ? parsed.data : { ...parsed.data, xpFormVersion }, expected }
 }
