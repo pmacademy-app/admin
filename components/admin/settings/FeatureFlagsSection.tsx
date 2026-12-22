@@ -30,6 +30,12 @@ const FLAG_CATEGORIES: Record<string, FlagCategory> = {
   MARKETING_EMAILS_ENABLED: { label: 'Marketing', icon: Globe, color: 'text-admin-purple' },
   QUEUE_PROCESSING_ENABLED: { label: 'Infrastructure', icon: Zap, color: 'text-admin-success' },
   SCHEDULER_ENABLED: { label: 'Infrastructure', icon: Shield, color: 'text-admin-success' },
+  PRODUCT_HUNT_BANNER_ENABLED: {
+    label: 'Marketing',
+    icon: Globe,
+    color: 'text-admin-purple',
+    description: 'Product Hunt launch bar at the top of prodily.app. Shows from the launch start (23 Dec 2026, 1:31 PM IST) until you switch this off. Takes up to two minutes to disappear.',
+  },
 }
 
 // A flag that reaches this page without an entry above is grouped under "Other".
