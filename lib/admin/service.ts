@@ -18,6 +18,7 @@ import {
   TOTAL_LESSONS,
 } from './users-aggregation'
 import { resolveFilteredUserIds } from './user-filter-query'
+import { fetchActiveUsers } from './analytics-rpc'
 import type {
   AdminSystemHealth,
   AdminUserOverview,
@@ -59,6 +60,17 @@ interface DBChain {
  */
 export const fellowGrantedEventId = (userId: string, grantedAt: string): string =>
   `fellow-granted-${userId}-${Date.parse(grantedAt)}`
+
+/**
+ * Used only when admin_active_users fails: the old capped read, so the KPI degrades to a
+ * low estimate instead of zero.
+ */
+async function countActiveFallback(supabase: ReturnType<typeof createServiceRoleClient>, sinceIso: string): Promise<number> {
+  const { data } = await supabase.from('xp_events').select('user_id').gte('created_at', sinceIso).limit(5000)
+  return new Set(
+    ((data || []) as Array<{ user_id: string | null }>).map((r) => r.user_id).filter((id): id is string => Boolean(id))
+  ).size
+}
 
 export class AdminConsoleService {
   /**
@@ -403,19 +415,17 @@ export class AdminConsoleService {
       const activeSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
       const signupsSince = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
-      const [totalRes, activeRowsRes, signupsRes, completedCountRes] = await Promise.all([
+      const [totalRes, activeUsers, signupsRes, completedCountRes] = await Promise.all([
         supabase.from('users').select('id', { count: 'exact', head: true }),
-        supabase.from('xp_events').select('user_id').gte('created_at', activeSince).limit(5000),
+        // M15: distinct users from admin_active_users, paged to the end. Reading raw xp_events
+        // with a row cap undercounted as soon as 30 days held more than 5000 XP rows.
+        fetchActiveUsers(supabase, activeSince, new Date().toISOString()),
         supabase.from('users').select('id', { count: 'exact', head: true }).gte('created_at', signupsSince),
         supabase.from('user_lesson_progress').select('user_id', { count: 'exact', head: true }).eq('status', 'completed'),
       ])
 
       const totalUsers = totalRes.count || 0
-      const activeLearners30d = new Set(
-        ((activeRowsRes.data || []) as Array<{ user_id: string | null }>)
-          .map((r) => r.user_id)
-          .filter((id): id is string => Boolean(id))
-      ).size
+      const activeLearners30d = activeUsers ? activeUsers.active.size : await countActiveFallback(supabase, activeSince)
       const newSignups24h = signupsRes.count || 0
       const totalCompleted = completedCountRes.count || 0
 

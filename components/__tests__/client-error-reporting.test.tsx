@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 
+import { readAdminComponent } from '@/lib/__tests__/helpers/admin-component-file'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import * as React from 'react'
 import { act } from 'react'
@@ -204,9 +205,7 @@ describe('error boundaries report through the beacon', () => {
 
 describe('listener mounting', () => {
   it('the console shell installs the global listeners exactly once, in an effect', async () => {
-    const { readFileSync } = await import('node:fs')
-    const { join } = await import('node:path')
-    const source = readFileSync(join(__dirname, '..', 'admin', 'AdminConsoleShell.tsx'), 'utf8')
+    const source = readAdminComponent('AdminConsoleShell.tsx')
     expect(source.match(/installClientErrorListeners\(\)/g)).toHaveLength(1)
     expect(source).toMatch(/useEffect\(\(\) => installClientErrorListeners\(\), \[\]\)/)
   })

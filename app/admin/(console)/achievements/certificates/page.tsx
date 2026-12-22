@@ -1,6 +1,6 @@
 import React from 'react'
 import { AchievementsService } from '@/lib/admin/achievements-service'
-import { CertificatesWorkspace } from '@/components/admin/CertificatesWorkspace'
+import { CertificatesWorkspace } from '@/components/admin/achievements/CertificatesWorkspace'
 
 export const revalidate = 0
 

@@ -54,17 +54,17 @@ const stub = vi.hoisted(
       return <div data-testid={name} />
     }
 )
-vi.mock('@/components/admin/AdminRangeSelector', () => ({ AdminRangeSelector: stub('range') }))
-vi.mock('@/components/admin/AnalyticsOverviewTab', () => ({ AnalyticsOverviewTab: stub('overview') }))
-vi.mock('@/components/admin/AnalyticsLearnersTab', () => ({ AnalyticsLearnersTab: stub('learners') }))
-vi.mock('@/components/admin/AnalyticsLearningTab', () => ({ AnalyticsLearningTab: stub('learning') }))
-vi.mock('@/components/admin/AnalyticsGrowthTab', () => ({ AnalyticsGrowthTab: stub('growth') }))
-vi.mock('@/components/admin/charts-lazy', () => ({
+vi.mock('@/components/admin/ui/AdminRangeSelector', () => ({ AdminRangeSelector: stub('range') }))
+vi.mock('@/components/admin/analytics/AnalyticsOverviewTab', () => ({ AnalyticsOverviewTab: stub('overview') }))
+vi.mock('@/components/admin/analytics/AnalyticsLearnersTab', () => ({ AnalyticsLearnersTab: stub('learners') }))
+vi.mock('@/components/admin/analytics/AnalyticsLearningTab', () => ({ AnalyticsLearningTab: stub('learning') }))
+vi.mock('@/components/admin/analytics/AnalyticsGrowthTab', () => ({ AnalyticsGrowthTab: stub('growth') }))
+vi.mock('@/components/admin/ui/charts-lazy', () => ({
   AnalyticsEngagementTabLazy: stub('engagement'),
   AnalyticsOutcomesTabLazy: stub('outcomes'),
 }))
 
-import { AnalyticsWorkspace } from '@/components/admin/AnalyticsWorkspace'
+import { AnalyticsWorkspace } from '@/components/admin/analytics/AnalyticsWorkspace'
 
 const data = (tab: string) =>
   ({

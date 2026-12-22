@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { CapstoneReviewDrawer } from '@/components/admin/CapstoneReviewDrawer'
+import { CapstoneReviewDrawer } from '@/components/admin/moderation/CapstoneReviewDrawer'
 import { CapstoneReviewedEmail } from '@/emails/templates/learning/CapstoneReviewed'
 import type { AdminCapstoneRow } from '@/lib/admin/achievements-aggregation'
 
@@ -17,16 +17,16 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }))
 
-vi.mock('@/components/admin/admin-toast', () => ({
+vi.mock('@/components/admin/shell/admin-toast', () => ({
   useAdminToast: () => ({ toast: vi.fn() }),
 }))
 
-vi.mock('@/components/admin/AdminDrawer', () => ({
+vi.mock('@/components/admin/ui/AdminDrawer', () => ({
   AdminDrawer: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
     open ? <div data-testid="admin-drawer">{children}</div> : null,
 }))
 
-vi.mock('@/components/admin/AdminConfirmDialog', () => ({
+vi.mock('@/components/admin/ui/AdminConfirmDialog', () => ({
   AdminConfirmDialog: () => null,
 }))
 

@@ -244,7 +244,7 @@ describe('lifecycle preview response contract', () => {
     expect(read('app/api/admin/automations/lifecycle-preview/route.ts')).toMatch(
       /NextResponse\.json<AdminLifecyclePreviewResponse>\(/
     )
-    const button = read('components/admin/AdminLifecyclePreviewButton.tsx')
+    const button = read('components/admin/communications/AdminLifecyclePreviewButton.tsx')
     expect(button).toContain("from '@/lib/api/contracts/admin'")
     expect(button).not.toMatch(/interface LifecyclePreviewResponse/)
   })

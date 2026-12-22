@@ -15,8 +15,8 @@ vi.mock('@/lib/api/client', () => ({
   apiPost: (...args: unknown[]) => apiPost(...args),
 }))
 
-import { AdminNudgeReadoutCard, formatLift } from '@/components/admin/AdminNudgeReadoutCard'
-import { AdminLifecyclePreviewButton } from '@/components/admin/AdminLifecyclePreviewButton'
+import { AdminNudgeReadoutCard, formatLift } from '@/components/admin/dashboard/AdminNudgeReadoutCard'
+import { AdminLifecyclePreviewButton } from '@/components/admin/communications/AdminLifecyclePreviewButton'
 
 let container: HTMLDivElement
 let root: Root

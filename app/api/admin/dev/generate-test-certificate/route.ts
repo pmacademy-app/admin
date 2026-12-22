@@ -21,6 +21,12 @@ export const POST = withRoute(
   // 1. RBAC is enforced by the actor policy above.
   const authGuard = requireAdmin(actor)
 
+  // L14: this issues a real certificate (and its notification) to a real learner. It is a QA
+  // tool, so production refuses it; preview and local deployments keep it.
+  if (process.env.VERCEL_ENV === 'production') {
+    return NextResponse.json({ error: 'Not available in production' }, { status: 404 })
+  }
+
   try {
     const body = await request.json()
     const { targetUserId, type = 'full_curriculum', moduleSlug = null } = body as {

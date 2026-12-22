@@ -1,15 +1,15 @@
 import React, { Suspense } from 'react'
 import { Activity } from 'lucide-react'
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
-import { AdminDashboardRefreshButton } from '@/components/admin/AdminDashboardRefreshButton'
-import { AdminRangeSelector } from '@/components/admin/AdminRangeSelector'
-import { OverviewAttention } from '@/components/admin/overview/OverviewAttention'
-import { OverviewKpis } from '@/components/admin/overview/OverviewKpis'
-import { OverviewCharts } from '@/components/admin/overview/OverviewCharts'
-import { OverviewFunnel } from '@/components/admin/overview/OverviewFunnel'
-import { OverviewRecentActivity } from '@/components/admin/overview/OverviewRecentActivity'
-import { OverviewSystemSnapshot } from '@/components/admin/overview/OverviewSystemSnapshot'
-import { OverviewNorthStarTile, OverviewNorthStarTileSkeleton } from '@/components/admin/OverviewNorthStarTile'
+import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
+import { AdminDashboardRefreshButton } from '@/components/admin/ui/AdminDashboardRefreshButton'
+import { AdminRangeSelector } from '@/components/admin/ui/AdminRangeSelector'
+import { OverviewAttention } from '@/components/admin/dashboard/OverviewAttention'
+import { OverviewKpis } from '@/components/admin/dashboard/OverviewKpis'
+import { OverviewCharts } from '@/components/admin/dashboard/OverviewCharts'
+import { OverviewFunnel } from '@/components/admin/dashboard/OverviewFunnel'
+import { OverviewRecentActivity } from '@/components/admin/dashboard/OverviewRecentActivity'
+import { OverviewSystemSnapshot } from '@/components/admin/dashboard/OverviewSystemSnapshot'
+import { OverviewNorthStarTile, OverviewNorthStarTileSkeleton } from '@/components/admin/dashboard/OverviewNorthStarTile'
 import {
   OverviewAttentionSkeleton,
   OverviewChartsSkeleton,
@@ -17,7 +17,7 @@ import {
   OverviewKpisSkeleton,
   OverviewRecentActivitySkeleton,
   OverviewSystemSnapshotSkeleton,
-} from '@/components/admin/overview/OverviewSkeletons'
+} from '@/components/admin/dashboard/OverviewSkeletons'
 import type { AdminDateRangeKey } from '@/lib/admin/types'
 
 export const revalidate = 0

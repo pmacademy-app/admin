@@ -9,7 +9,7 @@
  * They live here rather than in `settings-service.ts` for the same reason the
  * portfolio layout constants moved out of `portfolio-db.ts` in B9-C. Two client
  * components need them — `app/onboarding/OnboardingWizard.tsx` and
- * `components/admin/OnboardingSettingsSection.tsx` — and importing them from the
+ * `components/admin/settings/OnboardingSettingsSection.tsx` — and importing them from the
  * service dragged `createServiceRoleClient` and the `system_settings` query code
  * into the browser bundle, which the build output confirmed.
  *

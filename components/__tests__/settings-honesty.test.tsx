@@ -10,11 +10,11 @@ import type { LearningSettings, OnboardingSettings } from '@/lib/admin/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('@/components/admin/admin-toast', () => ({ useAdminToast: () => ({ toast: vi.fn() }) }))
+vi.mock('@/components/admin/shell/admin-toast', () => ({ useAdminToast: () => ({ toast: vi.fn() }) }))
 
-import { LearningSettingsSection } from '@/components/admin/LearningSettingsSection'
-import { OnboardingSettingsSection } from '@/components/admin/OnboardingSettingsSection'
-import { SettingsWorkspace, type SettingsDataMap } from '@/components/admin/SettingsWorkspace'
+import { LearningSettingsSection } from '@/components/admin/settings/LearningSettingsSection'
+import { OnboardingSettingsSection } from '@/components/admin/settings/OnboardingSettingsSection'
+import { SettingsWorkspace, type SettingsDataMap } from '@/components/admin/settings/SettingsWorkspace'
 
 let container: HTMLDivElement
 let root: Root

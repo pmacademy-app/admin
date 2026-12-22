@@ -14,11 +14,11 @@ import { createRoot, type Root } from 'react-dom/client'
 // request shows the learner's collapsible Fellow history.
 
 vi.mock('@/lib/api/client', () => ({ apiPost: vi.fn(), apiPatch: vi.fn() }))
-vi.mock('@/components/admin/CapstoneReviewDrawer', () => ({ CapstoneReviewDrawer: () => null }))
+vi.mock('@/components/admin/moderation/CapstoneReviewDrawer', () => ({ CapstoneReviewDrawer: () => null }))
 
-import { CapstonesView } from '@/components/admin/CapstonesView'
-import { FellowRequestsView } from '@/components/admin/FellowRequestsView'
-import { FellowRequestHistory } from '@/components/admin/FellowRequestHistory'
+import { CapstonesView } from '@/components/admin/moderation/CapstonesView'
+import { FellowRequestsView } from '@/components/admin/users/FellowRequestsView'
+import { FellowRequestHistory } from '@/components/admin/users/FellowRequestHistory'
 import type { AdminCapstoneRow } from '@/lib/admin/achievements-aggregation'
 import type { AdminFellowRequestItem, FellowHistoryEvent } from '@/lib/admin/fellow-request-service'
 

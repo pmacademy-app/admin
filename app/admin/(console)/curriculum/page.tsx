@@ -1,6 +1,6 @@
 import React from 'react'
 import { CurriculumService } from '@/lib/admin/curriculum-service'
-import { AdminCurriculumWorkspace } from '@/components/admin/AdminCurriculumWorkspace'
+import { AdminCurriculumWorkspace } from '@/components/admin/curriculum/AdminCurriculumWorkspace'
 
 export const revalidate = 0
 

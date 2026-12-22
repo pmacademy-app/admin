@@ -14,7 +14,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn() }),
 }))
 
-import { AnalyticsGrowthTab, CELEBRATIONS_CLAIMED_HINT, GROWTH_GA_NOTE } from '@/components/admin/AnalyticsGrowthTab'
+import { AnalyticsGrowthTab, CELEBRATIONS_CLAIMED_HINT, GROWTH_GA_NOTE } from '@/components/admin/analytics/AnalyticsGrowthTab'
 
 let container: HTMLDivElement
 let root: Root

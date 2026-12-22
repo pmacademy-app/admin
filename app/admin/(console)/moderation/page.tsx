@@ -8,7 +8,7 @@ import {
   type ModerationUrlParams,
 } from '@/lib/admin/moderation-service'
 import { FellowRequestAdminService } from '@/lib/admin/fellow-request-service'
-import { ModerationWorkspace, type ModerationListData } from '@/components/admin/ModerationWorkspace'
+import { ModerationWorkspace, type ModerationListData } from '@/components/admin/moderation/ModerationWorkspace'
 
 export const revalidate = 0
 
