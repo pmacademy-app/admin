@@ -47,7 +47,7 @@ export const STREAK_BUCKETS: Array<{ bucket: string; min: number; max: number }>
   { bucket: '4–7 days', min: 4, max: 7 },
   { bucket: '8–14 days', min: 8, max: 14 },
   { bucket: '15–30 days', min: 15, max: 30 },
-  { bucket: '30+ days', min: 31, max: Number.POSITIVE_INFINITY },
+  { bucket: '31+ days', min: 31, max: Number.POSITIVE_INFINITY },
 ]
 
 /**
@@ -177,14 +177,13 @@ export function computeQuizPerformanceStats(
 }
 
 /**
- * Computes sequential module drop-offs and completion rates across the curriculum.
+ * How many learners started and finished each module. Modules can be started in any order, so
+ * there is no drop-off from one to the next.
  */
 export function computeModuleDropOffs(
   modules: Array<{ slug: string; title: string; order: number; lessonIds: string[] }>,
-  completedLessons: Array<{ lesson_id: string; user_id: string }>,
-  totalPlatformLearners: number
+  completedLessons: Array<{ lesson_id: string; user_id: string }>
 ): AdminModuleDropOff[] {
-
   if (modules.length === 0) return []
 
   // Build per-user completed lesson set
@@ -195,9 +194,8 @@ export function computeModuleDropOffs(
   }
 
   const sortedModules = [...modules].sort((a, b) => a.order - b.order)
-  let prevCompleted = totalPlatformLearners
 
-  return sortedModules.map((mod, idx) => {
+  return sortedModules.map((mod) => {
     const lessonSet = new Set(mod.lessonIds)
     const lessonCount = lessonSet.size
 
@@ -214,10 +212,6 @@ export function computeModuleDropOffs(
     }
 
     const completionPct = startedCount > 0 ? Math.round((completedCount / startedCount) * 1000) / 10 : 0
-    // Drop-off percentage from previous stage or started
-    const dropOffBaseline = idx === 0 ? Math.max(startedCount, 1) : Math.max(prevCompleted, 1)
-    const dropOffPct = Math.max(0, Math.round(((dropOffBaseline - startedCount) / dropOffBaseline) * 1000) / 10)
-    prevCompleted = completedCount
 
     return {
       slug: mod.slug,
@@ -227,7 +221,6 @@ export function computeModuleDropOffs(
       learnersStarted: startedCount,
       learnersCompleted: completedCount,
       completionPct,
-      dropOffPct,
     }
   })
 }

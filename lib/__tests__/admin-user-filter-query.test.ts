@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { resolveRange } from '@/lib/admin/dashboard-aggregation'
 import { CommsDb, uuid, type Row } from './helpers/comms-db-fake'
 
 const state = vi.hoisted(() => ({ db: null as unknown }))
@@ -135,5 +136,20 @@ describe('sample', () => {
     expect(sample).toHaveLength(150)
     expect(sample[0]).toMatchObject({ id: uuid(1500), email: 'person1500@example.com' })
     expect(sample[149].id).toBe(uuid(1351))
+  })
+})
+
+describe('the last N days', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('are the same whole days as on the dashboard, and active and inactive never overlap', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T04:51:00+05:30') })
+    const start = resolveRange('30d').start.getTime()
+    const event = (n: number, at: number) => ({ id: uuid(30_000 + n), user_id: uuid(n), created_at: new Date(at).toISOString() })
+    db.tables.xp_events = [event(1, start), event(2, start - 1)]
+
+    expect([...(await queryUserIds({ activeLastDays: 30 })).userIds]).toEqual([uuid(1)])
+    expect([...(await queryUserIds({ activity: 'active' })).userIds]).toEqual([uuid(1)])
+    expect([...(await queryUserIds({ inactiveLastDays: 30 })).userIds]).toEqual([uuid(2)])
   })
 })

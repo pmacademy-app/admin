@@ -1,4 +1,3 @@
-import { describeUserFilter } from '@/lib/admin/users-aggregation'
 import { formatDateKey } from '@/lib/admin/format'
 import type { AdminUserFilters } from '@/lib/admin/types'
 import { getLevelTitle } from '@/lib/xp/xp'
@@ -39,9 +38,15 @@ export function userFilterChips(filters: AdminUserFilters): UserFilterChip[] {
   if (rest.activeFrom || rest.activeTo) add(dateSpan('Last active', rest.activeFrom, rest.activeTo), 'activeFrom', 'activeTo')
 
   // The panel has no control for the audience filters. A link can still carry them.
-  for (const key of Object.keys(rest) as Array<keyof typeof rest>) {
-    const [label] = describeUserFilter({ [key]: rest[key] })
-    if (label) chips.push({ label, keys: [key] })
-  }
+  if (rest.verification)
+    add(rest.verification === 'verified' ? 'Confirmed their email' : 'Did not confirm their email', 'verification')
+  if (rest.experienceLevels?.length) add(`Experience: ${rest.experienceLevels.join(', ')}`, 'experienceLevels')
+  if (rest.goals?.length) add(`Goal: ${rest.goals.join(', ')}`, 'goals')
+  if (rest.topics?.length) add(`Topics: ${rest.topics.join(', ')}`, 'topics')
+  if (rest.learningPreference) add(`Learns by: ${rest.learningPreference}`, 'learningPreference')
+  if (rest.marketingEmailOptIn) add('Agreed to marketing email', 'marketingEmailOptIn')
+  if (rest.excludeIfReceivedTemplate) add(`Did not get ${rest.excludeIfReceivedTemplate}`, 'excludeIfReceivedTemplate')
+  if (rest.onlyIfReceivedTemplate) add(`Got ${rest.onlyIfReceivedTemplate}`, 'onlyIfReceivedTemplate')
+  if (rest.excludeBroadcastId) add('Did not get an earlier broadcast', 'excludeBroadcastId')
   return chips
 }

@@ -22,6 +22,7 @@ import {
 import { applyUserFilters } from './user-filter-query'
 import { fetchActiveUsers } from './analytics-rpc'
 import { readCount } from './count-rows'
+import { startOfLastDays } from './dashboard-aggregation'
 import { formatNumber } from './format'
 import type {
   AdminAttentionItem,
@@ -248,7 +249,7 @@ export class AdminConsoleService {
       const supabase = createServiceRoleClient()
       const [people, activeUsers, signups, completedLessons] = await Promise.all([
         supabase.from('users').select('id', { count: 'exact', head: true }),
-        fetchActiveUsers(supabase, new Date(now - 30 * dayMs).toISOString(), new Date(now).toISOString()),
+        fetchActiveUsers(supabase, startOfLastDays(30).toISOString(), new Date(now).toISOString()),
         supabase
           .from('users')
           .select('id', { count: 'exact', head: true })

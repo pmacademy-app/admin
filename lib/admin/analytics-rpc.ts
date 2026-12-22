@@ -178,29 +178,24 @@ export async function fetchLessonCompletionStats(
 }
 
 /**
- * Same output as `computeModuleDropOffs(moduleDefs, allCompletedLessons, totalUsers)`.
+ * Same output as `computeModuleDropOffs(moduleDefs, allCompletedLessons)`.
  * `stats.modules` is keyed by the module's 1-based position in `moduleDefs`.
  */
 export function moduleDropOffsFromStats(
   moduleDefs: AdminModuleDef[],
-  stats: AdminLessonCompletionStats,
-  totalPlatformLearners: number
+  stats: AdminLessonCompletionStats
 ): AdminModuleDropOff[] {
   if (moduleDefs.length === 0) return []
   const indexed = moduleDefs.map((mod, i) => ({ mod, idx: i + 1 }))
   const sorted = [...indexed].sort((a, b) => a.mod.order - b.mod.order)
-  let prevCompleted = totalPlatformLearners
 
-  return sorted.map(({ mod, idx }, position) => {
+  return sorted.map(({ mod, idx }) => {
     const lessonCount = new Set(mod.lessonIds).size
     const agg = stats.modules.get(idx) || { started: 0, completed: 0 }
     const startedCount = agg.started
     const completedCount = lessonCount > 0 ? agg.completed : 0
 
     const completionPct = startedCount > 0 ? Math.round((completedCount / startedCount) * 1000) / 10 : 0
-    const dropOffBaseline = position === 0 ? Math.max(startedCount, 1) : Math.max(prevCompleted, 1)
-    const dropOffPct = Math.max(0, Math.round(((dropOffBaseline - startedCount) / dropOffBaseline) * 1000) / 10)
-    prevCompleted = completedCount
 
     return {
       slug: mod.slug,
@@ -210,7 +205,6 @@ export function moduleDropOffsFromStats(
       learnersStarted: startedCount,
       learnersCompleted: completedCount,
       completionPct,
-      dropOffPct,
     }
   })
 }

@@ -76,8 +76,8 @@ export const workspace = (over: Partial<AdminAnalyticsWorkspaceData> = {}): Admi
       scoreDistribution: [{ range: '90–100%', count: 1832 }],
     },
     moduleDropOffs: [
-      { slug: 'a', title: 'Foundations', order: 1, lessonCount: 10, learnersStarted: 894, learnersCompleted: 357, completionPct: 39.9, dropOffPct: 0 },
-      { slug: 'b', title: 'Leadership', order: 6, lessonCount: 10, learnersStarted: 25, learnersCompleted: 2, completionPct: 8, dropOffPct: 93 },
+      { slug: 'a', title: 'Foundations', order: 1, lessonCount: 10, learnersStarted: 894, learnersCompleted: 357, completionPct: 39.9 },
+      { slug: 'b', title: 'Leadership', order: 6, lessonCount: 10, learnersStarted: 25, learnersCompleted: 2, completionPct: 8 },
     ],
     learningSeries: [day],
   },

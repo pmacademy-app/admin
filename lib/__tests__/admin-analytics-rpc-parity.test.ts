@@ -396,7 +396,7 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
       activeUserIds,
       usersActiveBeforeWindow: legacyActiveBeforeSet(xp, range.start.toISOString()),
     })
-    const dropOffs = legacyLessonStats(legacyModuleDefs(state.lessons), progress, users.length)
+    const dropOffs = legacyLessonStats(legacyModuleDefs(state.lessons), progress)
 
     expect(actual.failed).toBeUndefined()
     expect(actual.learners).toMatchObject({
@@ -434,12 +434,11 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
 
   it('lesson stats: drop-offs match, also without modules', () => {
     const defs = legacyModuleDefs(state.lessons)
-    const total = state.tables.users.length
     const stats = parseLessonCompletionStats(
       sqlLessonCompletionStats(state.tables.user_lesson_progress, defs.map((d) => ({ slug: d.slug, lesson_ids: d.lessonIds })))
     )!
-    expect(moduleDropOffsFromStats(defs, stats, total)).toEqual(legacyLessonStats(defs, state.tables.user_lesson_progress, total))
-    expect(moduleDropOffsFromStats([], stats, total)).toEqual([])
+    expect(moduleDropOffsFromStats(defs, stats)).toEqual(legacyLessonStats(defs, state.tables.user_lesson_progress))
+    expect(moduleDropOffsFromStats([], stats)).toEqual([])
   })
 
   it('flashcard stats match', () => {

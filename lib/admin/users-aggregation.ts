@@ -248,35 +248,3 @@ export function serializeUserFilters(filters: AdminUserFilters): Record<string, 
   if (filters.excludeBroadcastId) params.excludeBroadcastId = filters.excludeBroadcastId
   return params
 }
-
-/** Human-readable label for an active filter (used in the chips row). */
-export function describeUserFilter(filters: AdminUserFilters): string[] {
-  const chips: string[] = []
-  if (filters.verification) chips.push(filters.verification === 'verified' ? 'Verified' : 'Unverified')
-  if (filters.role) chips.push(filters.role === 'admin' ? 'Admins' : 'Learners')
-  if (filters.activity) chips.push(filters.activity === 'active' ? 'Active (30d)' : 'Inactive (30d)')
-  if (filters.activeLastDays) chips.push(`Active in last ${filters.activeLastDays}d`)
-  if (filters.inactiveLastDays) chips.push(`Inactive for ${filters.inactiveLastDays}d`)
-  if (filters.progress) {
-    chips.push(
-      filters.progress === 'none' ? 'No progress' : filters.progress === 'started' ? 'In progress' : 'Completed'
-    )
-  }
-  if (filters.minLevel !== undefined) chips.push(`Level ${filters.minLevel}+`)
-  if (filters.joinedFrom || filters.joinedTo) {
-    chips.push(`Joined ${filters.joinedFrom || '…'} → ${filters.joinedTo || '…'}`)
-  }
-  if (filters.activeFrom || filters.activeTo) {
-    chips.push(`Active ${filters.activeFrom || '…'} → ${filters.activeTo || '…'}`)
-  }
-  if (filters.onboardingStatus) chips.push(filters.onboardingStatus === 'completed' ? 'Onboarding done' : 'Onboarding incomplete')
-  if (filters.experienceLevels?.length) chips.push(`Experience: ${filters.experienceLevels.join(', ')}`)
-  if (filters.goals?.length) chips.push(`Goal: ${filters.goals.join(', ')}`)
-  if (filters.topics?.length) chips.push(`Topics: ${filters.topics.join(', ')}`)
-  if (filters.learningPreference) chips.push(`Pref: ${filters.learningPreference}`)
-  if (filters.marketingEmailOptIn) chips.push('Marketing opt-in')
-  if (filters.excludeIfReceivedTemplate) chips.push(`Exclude: received ${filters.excludeIfReceivedTemplate}`)
-  if (filters.onlyIfReceivedTemplate) chips.push(`Only: received ${filters.onlyIfReceivedTemplate}`)
-  if (filters.excludeBroadcastId) chips.push('Exclude prior broadcast')
-  return chips
-}

@@ -49,9 +49,6 @@ import { getCapstoneThresholdConfig, type CapstoneThresholdConfig } from '@/lib/
  * surface can reach this data.
  */
 
-/** Label the admin view shows for any experiment with no live arm comparison. */
-export const NOT_RUNNING_LABEL = 'Not running'
-
 const READOUT_CACHE_SECONDS = 300
 
 /**

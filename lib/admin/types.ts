@@ -858,7 +858,6 @@ export interface AdminModuleDropOff {
   learnersStarted: number
   learnersCompleted: number
   completionPct: number
-  dropOffPct: number
 }
 
 export interface AdminDailyXpPoint {

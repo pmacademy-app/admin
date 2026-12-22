@@ -98,13 +98,12 @@ export function legacyActiveBeforeSet(xpEvents: LegacyXpRow[], rangeStartIso: st
 /** Scan #10: every completed lesson → drop-offs. */
 export function legacyLessonStats(
   moduleDefs: LegacyModuleDef[],
-  progress: LegacyLessonRow[],
-  totalUsersCount: number
+  progress: LegacyLessonRow[]
 ): AdminModuleDropOff[] {
   const allCompletedLessons = progress
     .filter((p) => p.status === 'completed')
     .map((p) => ({ user_id: p.user_id, lesson_id: p.lesson_id }))
-  return computeModuleDropOffs(moduleDefs, allCompletedLessons, totalUsersCount)
+  return computeModuleDropOffs(moduleDefs, allCompletedLessons)
 }
 
 /** Scan #17: every flashcard SRS row. */

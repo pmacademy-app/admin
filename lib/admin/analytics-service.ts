@@ -424,7 +424,7 @@ export class AnalyticsService {
 
       // ── Process Learning Deep Analytics ──────────────────────────────────────
       // Module drop-offs and completion
-      const moduleDropOffs = lessonStats ? moduleDropOffsFromStats(moduleDefs, lessonStats, totalUsersCount) : []
+      const moduleDropOffs = lessonStats ? moduleDropOffsFromStats(moduleDefs, lessonStats) : []
 
       const courseCompletionPct = milestones ? completionPctOf(milestones) : 0
       const moduleCompletionPct = computeModuleCompletionPct(

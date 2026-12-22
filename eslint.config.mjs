@@ -23,85 +23,23 @@ const prodily = {
 const WRAPPER_EXEMPT_ROUTES = [];
 
 /**
- * B11-C: legacy components permitted to retain raw <button> during migration.
- *
- * B11-A adopted the Button primitive in the 10 highest-traffic components and
- * established standard variants. This allowlist captures pre-existing legacy
- * call sites so that all new components and converted feature surfaces are
- * strictly enforced, while unmigrated files are converted as they are touched.
- *
- * `components/ui/button.tsx` defines the primitive and is inherently exempt.
+ * Files that draw their own <button>: kit controls with a shape of their own (switch, tabs,
+ * table row, page number) and the few pages with one. Everything else uses AdminButton.
+ * `components/ui/button.tsx` defines the primitive and is exempt by itself.
  */
 const RAW_BUTTON_ALLOWLIST = [
-  "admin/communications/AdminAnnouncementEditorModal.tsx",
-  "admin/communications/AdminAnnouncementsView.tsx",
-  "admin/achievements/AdminBadgeCard.tsx",
-  "admin/communications/AdminBroadcastModal.tsx",
-  "admin/communications/AdminBroadcastsView.tsx",
   "admin/communications/AdminContactInbox.tsx",
-  "admin/communications/AdminCreateBroadcastModal.tsx",
-  "admin/communications/AdminCreateInAppNotificationModal.tsx",
-  "admin/communications/AdminCreateTemplateModal.tsx",
-  "admin/curriculum/AdminCurriculumWorkspace.tsx",
-  "admin/ui/AdminDashboardRefreshButton.tsx",
-  "admin/ui/AdminDataTable.tsx",
-  "admin/ui/AdminDrawer.tsx",
-  "admin/communications/AdminEditInAppNotificationModal.tsx",
-  "admin/communications/AdminEmailAutomationsView.tsx",
-  "admin/communications/AdminEmailDashboard.tsx",
-  "admin/system/AdminErrorDetailDrawer.tsx",
-  "admin/ui/AdminErrorState.tsx",
-  "admin/shell/AdminHeader.tsx",
-  "admin/communications/AdminInAppNotificationView.tsx",
-  "admin/achievements/AdminLeaderboardView.tsx",
   "admin/dashboard/AdminLearningActivityChart.tsx",
-  "admin/curriculum/AdminLessonDetailView.tsx",
-  "admin/curriculum/AdminLessonPreview.tsx",
-  "admin/ui/AdminModal.tsx",
-  "admin/curriculum/AdminModuleDetailView.tsx",
-  "admin/ui/AdminPagination.tsx",
-  "admin/communications/AdminProductionSendModal.tsx",
-  "admin/communications/AdminQueueView.tsx",
-  "admin/ui/AdminRangeSelector.tsx",
-  "admin/ui/AdminRetryButton.tsx",
-  "admin/ui/AdminSearchInput.tsx",
-  "admin/communications/AdminSendTestEmailModal.tsx",
   "admin/shell/AdminSidebar.tsx",
-  "admin/system/AdminSystemAlertsView.tsx",
-  "admin/system/AdminSystemAuditView.tsx",
-  "admin/system/AdminSystemErrorsView.tsx",
+  "admin/shell/admin-toast.tsx",
   "admin/system/AdminSystemHealthWorkspace.tsx",
-  "admin/communications/AdminTemplateEditor.tsx",
-  "admin/communications/AdminTemplateList.tsx",
+  "admin/ui/AdminDataTable.tsx",
+  "admin/ui/AdminPagination.tsx",
+  "admin/ui/AdminRangeSelector.tsx",
+  "admin/ui/AdminSearchInput.tsx",
   "admin/ui/AdminToggle.tsx",
   "admin/ui/AdminUserMultiSelectPicker.tsx",
-  "admin/analytics/AnalyticsWorkspace.tsx",
-  "admin/achievements/BadgesWorkspace.tsx",
-  "admin/moderation/CapstoneReviewDrawer.tsx",
-  "admin/moderation/CapstonesView.tsx",
-  "admin/achievements/CertificatesWorkspace.tsx",
-  "admin/users/DeveloperActionsSection.tsx",
-  "admin/settings/EmailSettingsSection.tsx",
-  "admin/moderation/FeedbackListView.tsx",
-  "admin/moderation/FeedbackModerationView.tsx",
-  "admin/users/FellowRequestsView.tsx",
-  "admin/settings/LearningSettingsSection.tsx",
-  "admin/moderation/ModerationWorkspace.tsx",
-  "admin/settings/OnboardingSettingsSection.tsx",
-  "admin/moderation/PortfoliosView.tsx",
-  "admin/communications/ProcessEmailQueueButton.tsx",
-  "admin/settings/ProductSettingsSection.tsx",
-  "admin/communications/SendProductionEmailModal.tsx",
-  "admin/communications/SendTestEmailButton.tsx",
-  "admin/settings/SettingsWorkspace.tsx",
-  "admin/users/UserDetailDrawer.tsx",
-  "admin/users/UserFellowToggle.tsx",
-  "admin/users/UserPortfolioVerificationToggle.tsx",
-  "admin/users/UserRoleToggle.tsx",
-  "admin/users/UserTabPanels.tsx",
   "admin/users/UsersFilterBar.tsx",
-  "admin/users/UsersWorkspace.tsx",
-  "admin/shell/admin-toast.tsx",
   "quiz/QuizOption.tsx",
 ];
 

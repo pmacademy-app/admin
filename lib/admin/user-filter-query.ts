@@ -12,6 +12,7 @@
 
 import { createServiceRoleClient } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/db/pagination'
+import { startOfLastDays } from './dashboard-aggregation'
 import type { AdminUserFilters } from './types'
 import { dayBounds, getAdminTimezone, isValidDay } from './security-digest/time'
 
@@ -212,8 +213,6 @@ function dayBound(name: string, day: string | undefined, end: 'start' | 'end'): 
   return end === 'start' ? startIso : new Date(Date.parse(endIso) - 1).toISOString()
 }
 
-const daysAgo = (days: number): string => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
-
 const without = (from: Set<string>, removed: Set<string>): Set<string> =>
   new Set([...from].filter((id) => !removed.has(id)))
 
@@ -243,10 +242,10 @@ function buildConstraints(
   const activeDays = filters.activeLastDays ?? (filters.activity === 'active' ? 30 : undefined)
   const inactiveDays = filters.inactiveLastDays ?? (filters.activity === 'inactive' ? 30 : undefined)
   if (activeDays !== undefined) {
-    keep.push(fetchActiveUserIds(supabase, daysAgo(activeDays)))
+    keep.push(fetchActiveUserIds(supabase, startOfLastDays(activeDays).toISOString()))
   } else if (inactiveDays !== undefined) {
     // Inactive means active at some point, but not since the cutoff.
-    const cutoff = daysAgo(inactiveDays)
+    const cutoff = startOfLastDays(inactiveDays).toISOString()
     keep.push(fetchActiveUserIds(supabase, undefined, cutoff))
     remove.push(fetchActiveUserIds(supabase, cutoff))
   }

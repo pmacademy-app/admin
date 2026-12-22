@@ -125,6 +125,14 @@ export function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * DAY_MS)
 }
 
+/**
+ * When "the last N days" began: whole calendar days, today included. Every list and number that
+ * says "last N days" starts here, so two pages never disagree about the same people.
+ */
+export function startOfLastDays(days: number, timeZone: string = DASHBOARD_TIME_ZONE): Date {
+  return addDays(startOfDay(new Date(), timeZone), -(days - 1))
+}
+
 /** Parses a YYYY-MM-DD key as local midnight in `timeZone`. */
 export function parseLocalDateKey(key: string, timeZone: string = DASHBOARD_TIME_ZONE): Date {
   const [year, month, day] = key.split('-').map(Number)
@@ -159,7 +167,7 @@ export function resolveRange(
     case '90d': {
       const days = key === '7d' ? 7 : key === '30d' ? 30 : 90
       end = now
-      start = addDays(startOfDay(now, timeZone), -(days - 1))
+      start = startOfLastDays(days, timeZone)
       break
     }
     case 'custom':
@@ -178,7 +186,7 @@ export function resolveRange(
       } else {
         // Missing/invalid custom bounds → fall back to the last 30 calendar days.
         end = now
-        start = addDays(startOfDay(now, timeZone), -29)
+        start = startOfLastDays(30, timeZone)
       }
       break
     }

@@ -8,7 +8,7 @@
  */
 
 import type { BadgeDefinition } from '@/config/badges'
-import { parseLocalDateKey, toDateKey } from './dashboard-aggregation'
+import { parseLocalDateKey, startOfLastDays, toDateKey } from './dashboard-aggregation'
 
 export interface AdminBadgeOverview {
   key: string
@@ -202,12 +202,12 @@ export function startOfMonth(now: Date = new Date()): Date {
 export function computeCertificateKpis(certificates: AdminCertificateRow[]): AdminCertificateKpis {
   const now = new Date()
   const monthStart = startOfMonth(now)
-  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+  const recentStart = startOfLastDays(30)
   const real = certificates.filter((c) => !c.isTest)
   return {
     totalIssued: real.length,
     issuedThisMonth: real.filter((c) => new Date(c.issuedAt) >= monthStart).length,
-    recentlyIssued: real.filter((c) => new Date(c.issuedAt) >= thirtyDaysAgo).length,
+    recentlyIssued: real.filter((c) => new Date(c.issuedAt) >= recentStart).length,
     distinctTypes: new Set(real.map((c) => certificateKind(c.type))).size,
   }
 }
