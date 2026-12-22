@@ -253,38 +253,44 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
       isActions: true,
       headerClassName: 'text-right',
       className: 'text-right',
-      cell: (broadcast) => (
-        <div className="flex flex-wrap justify-end gap-2">
-          {sendLabelOf(startedOf(broadcast), now) && (
-            <AdminButton
-              size="sm"
-              icon={Send}
-              onClick={() =>
-                setTarget({
-                  id: broadcast.id,
-                  name: broadcast.name,
-                  templateKey: broadcast.template_key,
-                  templateName: emailName(broadcast.template_key),
-                  filters: broadcast.recipient_filters,
-                  fixedCount: broadcast.status === 'draft' ? null : broadcast.total_recipients,
-                  alreadyQueued: ['draft', 'scheduled'].includes(broadcast.status) ? null : broadcast.sent_count,
-                  seen: {
-                    expectedUpdatedAt: broadcast.updated_at,
-                    expectedTemplateUpdatedAt: templates?.find(({ key }) => key === broadcast.template_key)?.liveUpdatedAt,
-                  },
-                })
-              }
-            >
-              {sendLabelOf(startedOf(broadcast), now)}
-            </AdminButton>
-          )}
-          {(broadcast.status === 'draft' || isStoppable(broadcast)) && (
-            <AdminButton size="sm" variant="ghost" onClick={() => setQuestion(stopQuestionFor(broadcast))}>
-              {stopLabelOf(broadcast)}
-            </AdminButton>
-          )}
-        </div>
-      ),
+      cell: (broadcast) => {
+        const sendLabel = sendLabelOf(startedOf(broadcast), now)
+        const canStop = broadcast.status === 'draft' || isStoppable(broadcast)
+        // Nothing at all, so the card on a phone drops its footer too.
+        if (!sendLabel && !canStop) return null
+        return (
+          <div className="flex flex-wrap justify-end gap-2">
+            {sendLabel && (
+              <AdminButton
+                size="sm"
+                icon={Send}
+                onClick={() =>
+                  setTarget({
+                    id: broadcast.id,
+                    name: broadcast.name,
+                    templateKey: broadcast.template_key,
+                    templateName: emailName(broadcast.template_key),
+                    filters: broadcast.recipient_filters,
+                    fixedCount: broadcast.status === 'draft' ? null : broadcast.total_recipients,
+                    alreadyQueued: ['draft', 'scheduled'].includes(broadcast.status) ? null : broadcast.sent_count,
+                    seen: {
+                      expectedUpdatedAt: broadcast.updated_at,
+                      expectedTemplateUpdatedAt: templates?.find(({ key }) => key === broadcast.template_key)?.liveUpdatedAt,
+                    },
+                  })
+                }
+              >
+                {sendLabel}
+              </AdminButton>
+            )}
+            {canStop && (
+              <AdminButton size="sm" variant="ghost" onClick={() => setQuestion(stopQuestionFor(broadcast))}>
+                {stopLabelOf(broadcast)}
+              </AdminButton>
+            )}
+          </div>
+        )
+      },
     },
   ]
 
