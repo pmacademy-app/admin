@@ -44,8 +44,6 @@ export interface BuildersWorkspaceProps {
 }
 
 const BASE_PATH = '/admin/builders'
-/** Creates the tables that lib/admin/builders-service.ts reads. */
-const BUILDERS_MIGRATION = '20261130000001_builder_contributions.sql'
 const NO_FILTERS = { status: undefined, type: undefined, from: undefined, to: undefined, q: undefined, sort: undefined }
 
 const COLUMNS: Column<BuildersListItem>[] = [
@@ -110,7 +108,7 @@ export function BuildersWorkspace({ list, kpis, detail }: BuildersWorkspaceProps
         <AdminEmptyState
           icon={Hammer}
           title="Builders is not set up in this database yet"
-          description={`Nothing can be sent in or shown until two things are in place: the tables from ${BUILDERS_MIGRATION}, and the Builders form on the learner site.`}
+          description="Contributions will show here once two things are built: the Builders tables in the database, and the public Builders form on the learner site. Neither exists yet."
         />
       </AdminPageShell>
     )

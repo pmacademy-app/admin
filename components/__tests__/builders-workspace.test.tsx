@@ -127,7 +127,7 @@ describe('Builders list', () => {
       />
     )
     expect(text()).toContain('Builders is not set up in this database yet')
-    expect(text()).toContain('20261130000001_builder_contributions.sql')
+    expect(text()).toContain('the Builders tables in the database')
     expect(text()).not.toMatch(/\b0\b|Unavailable/)
     expect(all('input, select, [role="dialog"]')).toHaveLength(0)
   })
