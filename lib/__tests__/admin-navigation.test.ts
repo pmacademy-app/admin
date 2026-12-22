@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { getAdminBreadcrumb } from '@/lib/admin/navigation'
+import { ADMIN_NAV, getAdminBreadcrumb } from '@/lib/admin/navigation'
 
 const CONSOLE = path.resolve(process.cwd(), 'app/admin/(console)')
 
@@ -28,6 +28,11 @@ describe('admin pages', () => {
 
   it.each(pageRoutes())('%s shows its own outline while it loads', (route) => {
     expect(existsSync(path.join(CONSOLE, route.replace('/admin', ''), 'loading.tsx'))).toBe(true)
+  })
+
+  it('has one entry for each page, so one entry is the current one', () => {
+    const pages = ADMIN_NAV.flatMap((group) => group.items.map((item) => item.href.split('?')[0]))
+    expect(new Set(pages).size).toBe(pages.length)
   })
 
   it('does not say the same thing twice', () => {

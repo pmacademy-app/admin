@@ -44,6 +44,8 @@ export interface AdminConsoleShellContext {
   /** Sources with something waiting, most urgent first (the bell list). */
   attentionItems: AdminAttentionItem[]
   attentionTotal: number
+  /** A count could not be read, so the list may be missing something. */
+  attentionIncomplete: boolean
   /** Overall platform status, from the same rules as the System page. */
   systemStatus: HealthStatus
   /** False when the builder tables do not exist, so the sidebar hides Builders. */
@@ -165,6 +167,7 @@ export class AdminConsoleService {
       badges: buildNavBadges(signals),
       attentionItems: items,
       attentionTotal: items.reduce((sum, item) => sum + item.count, 0),
+      attentionIncomplete: signals.partial,
       systemStatus: overallHealth(signals),
       buildersAvailable: signals.buildersAvailable,
     }
@@ -834,37 +837,48 @@ export class AdminConsoleService {
    * Automatic eligibility (computed live from profile completeness) remains
    * the default source of truth — this override exists ONLY for admins to
    * force-verify or force-reject a specific portfolio. Passing `null` clears
-   * the override and returns the portfolio to automatic evaluation.
+   * the override and returns the portfolio to automatic evaluation. With `expected`, the
+   * override the admin was looking at, nothing changes when it is no longer that.
    */
   public static async setPortfolioVerificationOverride(
     targetUserId: string,
-    override: 'verified' | 'rejected' | null
-  ): Promise<boolean> {
+    override: PortfolioVerificationOverride,
+    expected?: PortfolioVerificationOverride
+  ): Promise<{ status: 'ok' | 'failed' } | { status: 'conflict'; current: PortfolioVerificationOverride }> {
     const supabase = createServiceRoleClient()
 
     type UserQueryChain = {
       select: (cols: string) => {
         eq: (col: string, val: string) => {
-          maybeSingle: () => Promise<{ data: { id: string; username: string | null } | null; error: unknown }>
+          maybeSingle: () => Promise<{
+            data: { id: string; username: string | null; portfolio_verification_override: PortfolioVerificationOverride } | null
+            error: unknown
+          }>
         }
       }
     }
-    const { data: userRow } = await (supabase.from('users') as unknown as UserQueryChain)
-      .select('id, username')
-      .eq('id', targetUserId)
-      .maybeSingle()
+    const readUser = () =>
+      (supabase.from('users') as unknown as UserQueryChain)
+        .select('id, username, portfolio_verification_override')
+        .eq('id', targetUserId)
+        .maybeSingle()
+    const { data: userRow } = await readUser()
 
     if (!userRow) {
-      return false
+      return { status: 'failed' }
     }
 
-    type DBUpdateChain = { update: (data: Record<string, unknown>) => { eq: (col: string, val: string) => Promise<{ error: unknown }> } }
-    const { error } = await (supabase.from('users') as unknown as DBUpdateChain)
-      .update({ portfolio_verification_override: override })
-      .eq('id', targetUserId)
+    let update = supabase.from('users').update({ portfolio_verification_override: override }).eq('id', targetUserId)
+    if (expected === null) update = update.is('portfolio_verification_override', null)
+    else if (expected) update = update.eq('portfolio_verification_override', expected)
+    const { data: changed, error } = await update.select('id')
 
     if (error) {
-      return false
+      return { status: 'failed' }
+    }
+    if (changed.length === 0) {
+      const { data: latest } = await readUser()
+      return latest ? { status: 'conflict', current: latest.portfolio_verification_override } : { status: 'failed' }
     }
 
     if (userRow.username) {
@@ -882,7 +896,7 @@ export class AdminConsoleService {
       }
     }
 
-    return true
+    return { status: 'ok' }
   }
 
   /** Email queue counts by status, all time, plus the ten newest rows. */

@@ -10,17 +10,28 @@ import { AdminButton } from '@/components/admin/ui/AdminButton'
 const MIN_SPIN_MS = 600
 
 /** Why the cache could not be cleared, for the toast and the screen-reader status. */
-function failureMessage(status: number): string {
-  if (status === 429) return 'Too many refreshes. These numbers are up to 90 seconds old. Try again in a minute.'
-  return 'The numbers could not be refreshed. They may be up to 90 seconds old.'
+function failureMessage(status: number, maxAge: string): string {
+  if (status === 429) return `Too many refreshes. These numbers are up to ${maxAge} old. Try again in a minute.`
+  return `The numbers could not be refreshed. They may be up to ${maxAge} old.`
 }
 
+/** "Needs attention" and the system status sit on the dashboard but come from the shell's cache. */
+const DASHBOARD_TAGS = ['admin-dashboard', 'admin-shell']
+
 /**
- * Drops the cached dashboard sections (tag `admin-dashboard`) and re-renders the page,
- * so the numbers are fresh rather than up to 90s old. If the revalidate call fails the
+ * Drops the cached numbers of a page (the dashboard's by default) and renders it again, so they
+ * are fresh rather than up to `maxAge` old. If the revalidate call fails the
  * page still refreshes, showing whatever the cache holds, and the admin is told so.
  */
-export function AdminDashboardRefreshButton() {
+export function AdminDashboardRefreshButton({
+  tag = DASHBOARD_TAGS,
+  maxAge = '90 seconds',
+}: {
+  /** The caches the page reads: tags that `/api/admin/cache/revalidate` accepts. */
+  tag?: string | readonly string[]
+  /** How long that cache keeps its numbers, in words. */
+  maxAge?: string
+}) {
   const router = useRouter()
   const [posting, setPosting] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -34,12 +45,15 @@ export function AdminDashboardRefreshButton() {
     if (refreshing) return
     setPosting(true)
     const started = Date.now()
-    const result = await apiPost('/api/admin/cache/revalidate', { tag: 'admin-dashboard' })
-    if (result.ok) {
+    const results = await Promise.all(
+      [tag].flat().map((name) => apiPost('/api/admin/cache/revalidate', { tag: name }))
+    )
+    const failed = results.find((result) => !result.ok)
+    if (!failed) {
       setLastFailure('')
     } else {
-      console.warn('[AdminDashboardRefreshButton] cache revalidate failed:', result.error.code)
-      const message = failureMessage(result.error.status)
+      console.warn('[AdminDashboardRefreshButton] cache revalidate failed:', failed.error.code)
+      const message = failureMessage(failed.error.status, maxAge)
       setLastFailure(message)
       toast(message, 'error')
     }

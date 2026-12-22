@@ -2,13 +2,11 @@
 
 import React from 'react'
 import Link from 'next/link'
-import { usePathname, useSearchParams } from 'next/navigation'
-import { LogOut } from 'lucide-react'
+import { usePathname } from 'next/navigation'
+import { AdminAccountMenu } from '@/components/admin/shell/AdminAccountMenu'
 import { AdminAttentionBell } from '@/components/admin/shell/AdminAttentionBell'
 import type { AdminConsoleUser } from '@/components/admin/shell/AdminConsoleShell'
 import { AdminQuickSearch } from '@/components/admin/shell/AdminQuickSearch'
-import { useSignOut } from '@/components/admin/shell/use-sign-out'
-import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { ADMIN_TONES, type AdminTone } from '@/components/admin/ui/tones'
 import { BrandLogo } from '@/components/brand/BrandLogo'
 import { getAdminBreadcrumb } from '@/lib/admin/navigation'
@@ -19,6 +17,8 @@ interface AdminHeaderProps {
   user?: AdminConsoleUser
   /** Sources with something waiting, most urgent first (the bell list). */
   attentionItems?: AdminAttentionItem[]
+  /** A count could not be read, so the bell list may be missing something. */
+  attentionIncomplete?: boolean
   /** Overall platform status, from the same rules as the System page. */
   systemStatus?: AdminSystemStatus
 }
@@ -31,7 +31,7 @@ const SYSTEM_STATUS: Record<AdminSystemStatus, { label: string; tone: AdminTone 
 }
 
 function Breadcrumb() {
-  const { title, parent } = getAdminBreadcrumb(usePathname(), useSearchParams())
+  const { title, parent } = getAdminBreadcrumb(usePathname())
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex min-w-0 items-center text-sm">
@@ -57,9 +57,7 @@ function Breadcrumb() {
   )
 }
 
-export function AdminHeader({ user, attentionItems = [], systemStatus = 'unknown' }: AdminHeaderProps) {
-  const { signOut, signingOut } = useSignOut()
-  const displayName = user?.name || user?.email.split('@')[0] || 'Admin'
+export function AdminHeader({ user, attentionItems = [], attentionIncomplete = false, systemStatus = 'unknown' }: AdminHeaderProps) {
   const status = SYSTEM_STATUS[systemStatus]
 
   return (
@@ -74,7 +72,7 @@ export function AdminHeader({ user, attentionItems = [], systemStatus = 'unknown
 
       <div className="flex shrink-0 items-center gap-1 md:gap-2.5">
         <AdminQuickSearch />
-        <AdminAttentionBell items={attentionItems} />
+        <AdminAttentionBell items={attentionItems} isIncomplete={attentionIncomplete} />
 
         {/* Platform status, linked to the page that explains it */}
         <Link
@@ -85,29 +83,7 @@ export function AdminHeader({ user, attentionItems = [], systemStatus = 'unknown
           <span className={ADMIN_TONES[status.tone].text}>{status.label}</span>
         </Link>
 
-        {user && (
-          <div
-            title={user.email}
-            className="hidden h-9 items-center gap-2 rounded-lg border border-admin-border bg-admin-surface pl-1.5 pr-3 xl:flex"
-          >
-            <span
-              aria-hidden="true"
-              className="flex size-6 items-center justify-center rounded-full bg-admin-accent-soft text-xs font-bold uppercase text-admin-accent"
-            >
-              {displayName.slice(0, 2)}
-            </span>
-            <span className="max-w-[120px] truncate text-xs font-semibold text-admin-fg">{displayName}</span>
-          </div>
-        )}
-
-        <AdminButton
-          icon={LogOut}
-          busy={signingOut}
-          onClick={signOut}
-          className="hidden px-3 text-xs text-admin-danger hover:bg-admin-danger-soft md:inline-flex"
-        >
-          Sign out
-        </AdminButton>
+        {user && <AdminAccountMenu user={user} />}
       </div>
     </header>
   )

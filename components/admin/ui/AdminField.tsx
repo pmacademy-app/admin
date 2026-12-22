@@ -81,8 +81,11 @@ export function AdminField({
           {hint}
         </p>
       )}
-      {/* The container is always there, so a message that appears later is read out. */}
-      <div aria-live="polite">
+      {/*
+        Always there, so a message that appears later is read out. While it is empty it takes
+        back the gap above it, so the field ends at its control and lines up with a button.
+      */}
+      <div aria-live="polite" className="empty:-mt-1.5">
         {error && (
           <p id={errorId} className="text-xs font-medium leading-relaxed text-admin-danger">
             {error}

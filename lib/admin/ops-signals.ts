@@ -409,7 +409,7 @@ const COMMUNICATIONS = '/admin/communications'
 const MODERATION = '/admin/moderation'
 
 const ATTENTION: readonly AttentionDefinition[] = [
-  { key: 'systemAlerts', id: 'system-alerts', label: `Error groups, last ${ATTENTION_WINDOW_DAYS} days`, severity: 'critical', href: '/admin/system?tab=alerts', actionLabel: 'View alerts', navHref: '/admin/system' },
+  { key: 'systemAlerts', id: 'system-alerts', label: `Errors to check, last ${ATTENTION_WINDOW_DAYS} days`, severity: 'critical', href: '/admin/system?tab=alerts', actionLabel: 'View alerts', navHref: '/admin/system' },
   { key: 'failedEmails', id: 'failed-emails', label: `Failed emails, last ${ATTENTION_WINDOW_DAYS} days`, severity: 'critical', href: `${COMMUNICATIONS}?tab=queue&status=failed`, actionLabel: 'Open queue', navHref: COMMUNICATIONS },
   { key: 'contactMessages', id: 'contact-messages', label: 'New contact messages', severity: 'warning', href: `${COMMUNICATIONS}?tab=contact`, actionLabel: 'Open inbox', navHref: COMMUNICATIONS },
   { key: 'pendingCapstones', id: 'pending-capstones', label: 'Capstones to review', severity: 'warning', href: `${MODERATION}?tab=capstones`, actionLabel: 'Review', navHref: MODERATION },

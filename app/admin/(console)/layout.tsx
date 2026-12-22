@@ -46,6 +46,7 @@ export default async function AdminConsoleLayout({ children }: { children: React
       user={adminUser}
       badges={shell.badges}
       attentionItems={shell.attentionItems}
+      attentionIncomplete={shell.attentionIncomplete}
       systemStatus={shell.systemStatus}
       hiddenNav={shell.buildersAvailable ? [] : ['/admin/builders']}
       sidebar={parseSidebarState(cookieStore.get(SIDEBAR_COOKIE)?.value)}

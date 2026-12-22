@@ -23,6 +23,8 @@ interface AdminConsoleShellProps {
   badges?: Record<string, number>
   /** Sources with something waiting, most urgent first (the bell list). */
   attentionItems?: AdminAttentionItem[]
+  /** A count could not be read, so the bell list may be missing something. */
+  attentionIncomplete?: boolean
   /** Overall platform status (header chip). */
   systemStatus?: AdminSystemStatus
   /** Nav hrefs to leave out, for features this database is not set up for. */
@@ -36,6 +38,7 @@ export function AdminConsoleShell({
   user,
   badges = {},
   attentionItems = [],
+  attentionIncomplete = false,
   systemStatus = 'unknown',
   hiddenNav = [],
   sidebar,
@@ -60,9 +63,9 @@ export function AdminConsoleShell({
           >
             Skip to content
           </a>
-          <AdminSidebar user={user} attention={badges} hiddenNav={hiddenNav} initialState={sidebar} />
+          <AdminSidebar attention={badges} hiddenNav={hiddenNav} initialState={sidebar} />
           <div className="flex-1 flex flex-col min-w-0">
-            <AdminHeader user={user} attentionItems={attentionItems} systemStatus={systemStatus} />
+            <AdminHeader user={user} attentionItems={attentionItems} attentionIncomplete={attentionIncomplete} systemStatus={systemStatus} />
             {/* Bottom padding on phones keeps the last row clear of the tab bar. */}
             <main
               id="admin-main"

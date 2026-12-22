@@ -135,6 +135,11 @@
   /* Height of the header bar without the notch. Sticky table headers stop under it. */
   --admin-header-height:    3.5rem;
 
+  /* Sidebar: rows, group headings and the space between groups. */
+  --admin-nav-row:          2.25rem;
+  --admin-nav-heading:      1.75rem;
+  --admin-nav-gap:          0.75rem;
+
   /* Text */
   --admin-fg:               #0F172A;
   --admin-fg-muted:         #475569;
@@ -169,6 +174,23 @@
   :root,
   .admin-console {
     --admin-header-height: 4rem;
+  }
+}
+
+/* A laptop-height window: every section still fits without scrolling. */
+@media (max-height: 51.25rem) {
+  .admin-console {
+    --admin-nav-row: 2.125rem;
+    --admin-nav-heading: 1.5rem;
+    --admin-nav-gap: 0.375rem;
+  }
+}
+
+/* The sidebar on a touch tablet. */
+@media (pointer: coarse) {
+  .admin-console {
+    --admin-nav-row: 2.5rem;
+    --admin-nav-heading: 2rem;
   }
 }
 
@@ -415,12 +437,14 @@ body {
   border-radius: var(--radius-full);
 }
 
-/* Fades the end of a sideways scroller that has more to show. Tabs set the attributes. */
+/* Fades the end of a scroller that has more to show: sideways, or down with scroll-edges-y.
+   `useScrollEdges` sets the attributes. */
 @utility scroll-edges {
+  --edge-direction: to right;
   --edge-start: 0px;
   --edge-end: 0px;
   mask-image: linear-gradient(
-    to right,
+    var(--edge-direction),
     transparent,
     #000 var(--edge-start),
     #000 calc(100% - var(--edge-end)),
@@ -434,6 +458,10 @@ body {
   &[data-more-end] {
     --edge-end: 2.5rem;
   }
+}
+
+@utility scroll-edges-y {
+  --edge-direction: to bottom;
 }
 
 /*---break---

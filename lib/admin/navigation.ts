@@ -1,7 +1,6 @@
 import {
   LayoutDashboard,
   Users,
-  UserCheck,
   MessagesSquare,
   ShieldAlert,
   ShieldCheck,
@@ -38,7 +37,6 @@ import {
  */
 export interface AdminNavItem {
   name: string
-  /** May carry a query (`?section=onboarding`) when the page is one view of another page. */
   href: string
   icon: LucideIcon
   built: boolean
@@ -114,10 +112,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
   },
   {
     label: 'Settings',
-    items: [
-      { name: 'Settings', href: '/admin/settings', icon: Settings, built: true },
-      { name: 'Onboarding', href: '/admin/settings?section=onboarding', icon: UserCheck, built: true },
-    ],
+    items: [{ name: 'Settings', href: '/admin/settings', icon: Settings, built: true }],
   },
 ]
 
@@ -141,15 +136,9 @@ interface NavMatch {
   item: AdminNavItem
 }
 
-/** Whether `item` covers this address, and how closely: a higher number is a closer match. */
-function matchScore(item: AdminNavItem, pathname: string, search: URLSearchParams): number {
-  const [path, query] = item.href.split('?')
-  const covers =
-    pathname === path || (path !== '/admin' && pathname.startsWith(`${path}/`))
-  if (!covers) return 0
-  const wanted = [...new URLSearchParams(query)]
-  if (wanted.some(([key, value]) => search.get(key) !== value)) return 0
-  return item.href.length
+/** Whether `item` is this page or a page above it. */
+function covers({ href }: AdminNavItem, pathname: string): boolean {
+  return pathname === href || (href !== '/admin' && pathname.startsWith(`${href}/`))
 }
 
 /**
@@ -157,25 +146,19 @@ function matchScore(item: AdminNavItem, pathname: string, search: URLSearchParam
  * belongs to "Activation funnel" and not to "Analytics", while `/admin/curriculum/strategy`,
  * which has no item of its own, belongs to "Curriculum".
  */
-function findNavMatch(pathname: string, search: string | URLSearchParams = ''): NavMatch | undefined {
-  const params = new URLSearchParams(search)
-  let best: (NavMatch & { score: number }) | undefined
+function findNavMatch(pathname: string): NavMatch | undefined {
+  let best: NavMatch | undefined
   for (const group of ADMIN_NAV) {
     for (const item of group.items) {
-      const score = matchScore(item, pathname, params)
-      if (score > (best?.score ?? 0)) best = { group, item, score }
+      if (covers(item, pathname) && item.href.length > (best?.item.href.length ?? 0)) best = { group, item }
     }
   }
   return best
 }
 
-/** Whether `item` is the page being shown. Pass the query too, or Onboarding looks like Settings. */
-export function isAdminNavItemActive(
-  item: Pick<AdminNavItem, 'href'>,
-  pathname: string,
-  search?: string | URLSearchParams
-): boolean {
-  return findNavMatch(pathname, search)?.item.href === item.href
+/** Whether `item` is the page being shown. */
+export function isAdminNavItemActive(item: Pick<AdminNavItem, 'href'>, pathname: string): boolean {
+  return findNavMatch(pathname)?.item.href === item.href
 }
 
 /** The sidebar group a page belongs to. */
@@ -203,15 +186,12 @@ export interface AdminBreadcrumb {
  * group that would only repeat the page ("System / System") or that holds nothing else
  * ("Overview / Dashboard") is left out.
  */
-export function getAdminBreadcrumb(
-  pathname: string,
-  search?: string | URLSearchParams
-): AdminBreadcrumb {
-  const match = findNavMatch(pathname, search)
+export function getAdminBreadcrumb(pathname: string): AdminBreadcrumb {
+  const match = findNavMatch(pathname)
   if (!match) return { title: 'Admin' }
   const { group, item } = match
 
-  const below = pathname.slice(item.href.split('?')[0].length + 1)
+  const below = pathname.slice(item.href.length + 1)
   const page = below && item.pages?.find(({ path }) => matchesPattern(below, path))
   if (page) return { title: page.title, parent: { name: item.name, href: item.href } }
 

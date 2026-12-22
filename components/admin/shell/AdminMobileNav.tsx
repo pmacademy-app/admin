@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react'
 import Link from 'next/link'
-import { usePathname, useSearchParams } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import {
   LayoutDashboard,
   Users,
@@ -40,7 +40,7 @@ function CountBadge({ count, className }: { count: number; className?: string })
   return (
     <span
       className={cn(
-        'absolute min-w-4.5 rounded-full bg-admin-danger px-1 text-center text-xs font-bold leading-4.5 tabular-nums text-white',
+        'absolute min-w-4.5 rounded-full bg-admin-warning px-1 text-center text-xs font-bold leading-4.5 tabular-nums text-white',
         className
       )}
     >
@@ -79,11 +79,10 @@ export interface AdminMobileNavProps {
  */
 export function AdminMobileNav({ user, attention = {}, hiddenNav = [] }: AdminMobileNavProps) {
   const pathname = usePathname()
-  const searchParams = useSearchParams()
   const { signOut, signingOut } = useSignOut()
   const [moreOpen, setMoreOpen] = useState(false)
 
-  const isActive = (item: { href: string }) => isAdminNavItemActive(item, pathname, searchParams)
+  const isActive = (item: { href: string }) => isAdminNavItemActive(item, pathname)
   const groups = visibleNav(hiddenNav)
   const isElsewhere = !TABS.some(isActive)
   const countUnderMore = groups
@@ -144,7 +143,7 @@ export function AdminMobileNav({ user, attention = {}, hiddenNav = [] }: AdminMo
                 <p className="truncate text-sm font-semibold">{displayName}</p>
                 <p className="truncate text-xs text-admin-fg-subtle">{user.email}</p>
               </div>
-              <AdminButton icon={LogOut} busy={signingOut} onClick={signOut} className="text-admin-danger">
+              <AdminButton icon={LogOut} busy={signingOut} onClick={signOut}>
                 Sign out
               </AdminButton>
             </div>
@@ -153,7 +152,10 @@ export function AdminMobileNav({ user, attention = {}, hiddenNav = [] }: AdminMo
       >
         {groups.map((group) => (
           <section key={group.label}>
-            <h3 className="pb-2 text-xs font-medium text-admin-fg-subtle">{group.label}</h3>
+            {/* Over a single entry a heading would only repeat it. */}
+            <h3 className={group.items.length > 1 ? 'pb-2 text-xs font-medium text-admin-fg-subtle' : 'sr-only'}>
+              {group.label}
+            </h3>
             <ul className="grid grid-cols-3 gap-2">
               {group.items.map((item) => {
                 const Icon = item.icon

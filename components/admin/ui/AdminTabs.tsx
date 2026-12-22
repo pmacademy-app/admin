@@ -4,6 +4,7 @@ import * as React from 'react'
 import { Button as ButtonPrimitive } from '@base-ui/react/button'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useScrollEdges } from '@/components/admin/ui/use-scroll-edges'
 import { formatNumber } from '@/lib/admin/format'
 import { cn } from '@/lib/utils'
 
@@ -56,30 +57,10 @@ function TabContent({ tab, isActive }: { tab: AdminTabItem; isActive: boolean })
   )
 }
 
-/**
- * Keeps the active tab in view and marks which ends of the strip have more to show. Only the
- * strip is scrolled: `scrollIntoView` would also move the page.
- */
+/** Keeps the active tab in view. Only the strip is scrolled: `scrollIntoView` would also move the page. */
 function useTabStrip(active: string) {
   const ref = React.useRef<HTMLDivElement>(null)
-
-  React.useEffect(() => {
-    const strip = ref.current
-    if (!strip) return
-    const markEdges = () => {
-      const hidden = strip.scrollWidth - strip.clientWidth
-      strip.toggleAttribute('data-more-start', strip.scrollLeft > 1)
-      strip.toggleAttribute('data-more-end', strip.scrollLeft < hidden - 1)
-    }
-    markEdges()
-    strip.addEventListener('scroll', markEdges, { passive: true })
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(markEdges)
-    observer?.observe(strip)
-    return () => {
-      strip.removeEventListener('scroll', markEdges)
-      observer?.disconnect()
-    }
-  }, [])
+  useScrollEdges(ref, 'x')
 
   React.useEffect(() => {
     const strip = ref.current
@@ -100,12 +81,18 @@ export function AdminLinkTabs<Id extends string>({
   label,
   tabs,
   active,
+  onSelect,
   className,
 }: {
   /** Names the group for screen readers, e.g. "Communications sections". */
   label: string
   tabs: ReadonlyArray<AdminLinkTab<Id>>
   active: Id
+  /**
+   * Runs inside the transition that loads the tab. Set a `useOptimistic` value here to mark the
+   * open view as old until the new one arrives.
+   */
+  onSelect?: (id: Id) => void
   className?: string
 }) {
   const router = useRouter()
@@ -129,6 +116,7 @@ export function AdminLinkTabs<Id extends string>({
                 event.preventDefault()
                 startTransition(() => {
                   setShown(tab.id)
+                  onSelect?.(tab.id)
                   router.push(tab.href, { scroll: false })
                 })
               }}
