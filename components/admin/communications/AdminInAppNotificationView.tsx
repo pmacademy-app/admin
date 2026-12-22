@@ -1,595 +1,363 @@
 'use client'
 
-import React, { useState } from 'react'
-import {
-  Bell,
-  Plus,
-  Send,
-  Calendar,
-  Search,
-  CheckCircle2,
-  Clock,
-  Pause,
-  Play,
-  Trash2,
-  Edit2,
-  ChevronDown,
-  ChevronUp,
-  Info,
-  Sparkles,
-} from 'lucide-react'
-import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
-import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
-import { AdminSection } from '@/components/admin/ui/AdminSection'
-import { AdminDataTable, Column } from '@/components/admin/ui/AdminDataTable'
-import { useAdminToast } from '@/components/admin/shell/admin-toast'
-import { apiPost, apiDelete } from '@/lib/api/client'
+import * as React from 'react'
+import { Bell, Plus, Send } from 'lucide-react'
 import { AdminCreateInAppNotificationModal } from '@/components/admin/communications/AdminCreateInAppNotificationModal'
 import { AdminEditInAppNotificationModal } from '@/components/admin/communications/AdminEditInAppNotificationModal'
-import type { InAppBroadcastItem } from '@/lib/admin/in-app-manager-service'
-import type { AdminNotificationEventItem } from '@/lib/admin/communications-service'
-import { formatDate, formatDateTime } from '@/lib/admin/format'
+import { NOTE_ROUTE, NoteSendDialog, type SendableNote } from '@/components/admin/communications/NoteSendDialog'
+import { people } from '@/components/admin/communications/send-problem'
+import {
+  canContinue,
+  continueLabel,
+  describeLeft,
+  describeUnfinished,
+  type StartedMessage,
+} from '@/components/admin/communications/send-state'
+import { inAppOutcome, SendResultDialog } from '@/components/admin/communications/SendResultDialog'
+import { useAdminToast } from '@/components/admin/shell/admin-toast'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
+import { AdminSelect } from '@/components/admin/ui/AdminControls'
+import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
+import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
+import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
+import { AdminPagination } from '@/components/admin/ui/AdminPagination'
+import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
+import { AdminSection } from '@/components/admin/ui/AdminSection'
+import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import type { AdminTone } from '@/components/admin/ui/tones'
+import { useUrlParams } from '@/components/admin/ui/use-url-params'
+import { apiDelete, apiPost } from '@/lib/api/client'
+import type {
+  ExecuteInAppResult,
+  InAppAudienceType,
+  InAppBroadcastItem,
+  InAppBroadcastListResult,
+  InAppBroadcastStatus,
+} from '@/lib/admin/in-app-manager-service'
+import { formatDateTime, pluralize } from '@/lib/admin/format'
 
-interface AdminInAppNotificationViewProps {
-  initialBroadcasts: InAppBroadcastItem[]
-  initialMetrics: {
-    totalCreated: number
-    totalDelivered: number
-    totalRead: number
-    averageReadRate: number
-    scheduledCount: number
-    draftCount: number
-  }
-  diagnosticEvents: AdminNotificationEventItem[]
+const STATUSES: Record<InAppBroadcastStatus, { label: string; tone: AdminTone }> = {
+  draft: { label: 'Draft', tone: 'neutral' },
+  scheduled: { label: 'Scheduled', tone: 'info' },
+  sending: { label: 'Sending', tone: 'info' },
+  completed: { label: 'Delivered', tone: 'success' },
+  paused: { label: 'Paused', tone: 'warning' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  failed: { label: 'Failed', tone: 'danger' },
 }
 
-const STATUS_FILTERS: Array<{ key: string; label: string }> = [
-  { key: 'all', label: 'All' },
-  { key: 'completed', label: 'Completed' },
-  { key: 'scheduled', label: 'Scheduled' },
-  { key: 'draft', label: 'Drafts' },
-  { key: 'paused', label: 'Paused' },
-  { key: 'cancelled', label: 'Cancelled' },
-]
+const AUDIENCES: Record<InAppAudienceType, string> = {
+  all: 'Everyone',
+  filtered: 'Filtered',
+  cohort: 'One cohort',
+  individual: 'One person',
+}
 
-export function AdminInAppNotificationView({
-  initialBroadcasts,
-  initialMetrics,
-  diagnosticEvents,
-}: AdminInAppNotificationViewProps) {
+/** What the button does that sends it, or `null` when there is nothing to send. */
+function sendLabelOf(note: StartedMessage, now: number): string | null {
+  if (['draft', 'scheduled', 'paused'].includes(note.status)) return 'Send now'
+  return canContinue(note, now) ? continueLabel(note.status) : null
+}
+const canCancel = ({ status }: InAppBroadcastItem) => ['scheduled', 'paused', 'sending', 'failed'].includes(status)
+const canDelete = ({ status }: InAppBroadcastItem) => status === 'draft' || status === 'cancelled'
+
+function whenOf(note: InAppBroadcastItem): string {
+  if (note.sentAt) return `Delivered ${formatDateTime(note.sentAt)}`
+  if (note.status === 'paused') return `Was set for ${formatDateTime(note.scheduledAt)}`
+  if (note.scheduledAt) return `Goes out ${formatDateTime(note.scheduledAt)}`
+  return `Created ${formatDateTime(note.createdAt)}`
+}
+
+interface StopQuestion {
+  note: InAppBroadcastItem
+  kind: 'cancel' | 'delete'
+}
+
+function stopText({ note, kind }: StopQuestion) {
+  const kept = `${people(note.totalDelivered)} already ${note.totalDelivered === 1 ? 'has' : 'have'} it and will keep it.`
+  if (kind === 'delete') {
+    return {
+      title: note.status === 'draft' ? 'Delete this draft?' : 'Delete this note from the list?',
+      description: `“${note.title}” leaves this list and cannot be brought back. ${
+        note.totalDelivered > 0 ? kept : 'Nobody ever got it.'
+      }`,
+      confirmLabel: 'Delete',
+    }
+  }
+  return {
+    title: 'Cancel this note?',
+    description: `“${note.title}” goes to nobody else. ${
+      note.totalDelivered > 0 ? kept : 'Nobody has it yet.'
+    } A cancelled note cannot be sent again.`,
+    confirmLabel: 'Cancel note',
+  }
+}
+
+function Metrics({ metrics }: { metrics: InAppBroadcastListResult['metrics'] }) {
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <AdminKpiCard title="Delivered" value={metrics.totalDelivered} subtitle={`From ${pluralize(metrics.totalCreated, 'note')}, all time`} />
+      <AdminKpiCard title="Read" value={metrics.totalRead} subtitle="Opened by the person, all time" />
+      <AdminKpiCard
+        title="Read rate"
+        value={metrics.totalDelivered > 0 ? `${metrics.averageReadRate}%` : '-'}
+        subtitle="Read out of delivered"
+      />
+      <AdminKpiCard title="Scheduled" value={metrics.scheduledCount} subtitle={`And ${pluralize(metrics.draftCount, 'draft')}`} />
+    </div>
+  )
+}
+
+export interface AdminInAppNotificationViewProps {
+  /** `null` when the list could not be read. */
+  list: InAppBroadcastListResult | null
+  status: string
+  search: string
+  /** When the list was read, to tell a running send from one that stopped. */
+  loadedAt: string
+}
+
+export function AdminInAppNotificationView({ list, status, search, loadedAt }: AdminInAppNotificationViewProps) {
   const { toast } = useAdminToast()
+  const { isPending, setFilter, setSearch, setPage, refresh } = useUrlParams()
+  const [isCreating, setIsCreating] = React.useState(false)
+  /** A new number gives the next note an empty form. */
+  const [formKey, setFormKey] = React.useState(0)
+  const [editing, setEditing] = React.useState<InAppBroadcastItem | null>(null)
+  const [sending, setSending] = React.useState<SendableNote | null>(null)
+  const [question, setQuestion] = React.useState<StopQuestion | null>(null)
+  const [sent, setSent] = React.useState<{ note: SendableNote; result: ExecuteInAppResult } | null>(null)
+  /** Sends from this page that ended with people left. */
+  const [cutOff, setCutOff] = React.useState<string[]>([])
+  const [busyId, setBusyId] = React.useState<string | null>(null)
 
-  const [broadcasts, setBroadcasts] = useState<InAppBroadcastItem[]>(initialBroadcasts)
-  const [metrics, setMetrics] = useState(initialMetrics)
-  const [activeStatus, setActiveStatus] = useState<string>('all')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [createModalOpen, setCreateModalOpen] = useState(false)
-  const [editingBroadcast, setEditingBroadcast] = useState<InAppBroadcastItem | null>(null)
-  const [showDiagnostics, setShowDiagnostics] = useState(false)
-  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
+  if (!list) return <AdminErrorState title="The in-app notes could not be loaded" />
 
-  // Filter items based on status & search
-  const filteredBroadcasts = broadcasts.filter((b) => {
-    if (activeStatus !== 'all' && b.status !== activeStatus) return false
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase()
-      if (!b.title.toLowerCase().includes(q) && !b.body.toLowerCase().includes(q)) {
-        return false
-      }
-    }
-    return true
-  })
+  const now = Date.parse(loadedAt)
+  const startedOf = (note: InAppBroadcastItem): StartedMessage => ({ ...note, isCutOff: cutOff.includes(note.id) })
+  const isFiltered = Boolean(status || search)
+  const isEmpty = list.total === 0 && !isFiltered
 
-  // Action handlers
-  const handleExecuteNow = async (id: string) => {
-    setActionLoadingId(id)
-    try {
-      const result = await apiPost<{
-        success: boolean
-        delivered?: number
-        targeted?: number
-        error?: string
-      }>(`/api/admin/notifications/in-app/${id}/execute`, {})
-
-      if (!result.ok || !result.data.success) {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Execution failed')
-        throw new Error(errorMsg)
-      }
-
-      toast(`Notification dispatched to ${result.data.delivered} learners!`, 'success')
-      setBroadcasts((prev) =>
-        prev.map((b) =>
-          b.id === id
-            ? {
-                ...b,
-                status: 'completed',
-                sentAt: new Date().toISOString(),
-                totalTargeted: result.data.targeted ?? b.totalTargeted,
-                totalDelivered: result.data.delivered ?? b.totalDelivered,
-              }
-            : b
-        )
-      )
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Execution failed', 'error')
-    } finally {
-      setActionLoadingId(null)
-    }
+  const startNew = () => {
+    setFormKey((key) => key + 1)
+    setIsCreating(true)
+  }
+  const showSaved = (message: string) => {
+    toast(message, 'success')
+    refresh()
+  }
+  const showResult = (note: SendableNote, result: ExecuteInAppResult) => {
+    if (!result.isComplete) setCutOff((ids) => [...ids, note.id])
+    setSent({
+      note: { ...note, status: result.status, totalDelivered: result.delivered, updatedAt: undefined },
+      result,
+    })
+    refresh()
   }
 
-  const handlePause = async (id: string) => {
-    setActionLoadingId(id)
-    try {
-      const result = await apiPost<{ success: boolean; error?: string }>(
-        `/api/admin/notifications/in-app/${id}/pause`,
-        {}
-      )
-      if (!result.ok || !result.data.success) {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Pause failed')
-        throw new Error(errorMsg)
-      }
-
-      toast('Scheduled notification paused.', 'success')
-      setBroadcasts((prev) => prev.map((b) => (b.id === id ? { ...b, status: 'paused' } : b)))
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Pause failed', 'error')
-    } finally {
-      setActionLoadingId(null)
-    }
+  const continueSending = () => {
+    if (sent) setSending(sent.note)
+    setSent(null)
   }
 
-  const handleResume = async (id: string) => {
-    setActionLoadingId(id)
-    try {
-      const result = await apiPost<{ success: boolean; error?: string }>(
-        `/api/admin/notifications/in-app/${id}/resume`,
-        {}
-      )
-      if (!result.ok || !result.data.success) {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Resume failed')
-        throw new Error(errorMsg)
-      }
-
-      toast('Scheduled notification resumed.', 'success')
-      setBroadcasts((prev) => prev.map((b) => (b.id === id ? { ...b, status: 'scheduled' } : b)))
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Resume failed', 'error')
-    } finally {
-      setActionLoadingId(null)
-    }
+  const togglePause = async (note: InAppBroadcastItem) => {
+    if (busyId) return
+    setBusyId(note.id)
+    const action = note.status === 'paused' ? 'resume' : 'pause'
+    const result = await apiPost<{ message: string }>(`${NOTE_ROUTE}/${note.id}/${action}`, {})
+    setBusyId(null)
+    if (result.ok) showSaved(result.data.message)
+    else toast(result.error.message, 'error')
   }
 
-  const handleCancel = async (id: string) => {
-    if (!confirm('Are you sure you want to cancel this scheduled notification?')) return
-    setActionLoadingId(id)
-    try {
-      const result = await apiPost<{ success: boolean; error?: string }>(
-        `/api/admin/notifications/in-app/${id}/cancel`,
-        {}
-      )
-      if (!result.ok || !result.data.success) {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Cancel failed')
-        throw new Error(errorMsg)
-      }
-
-      toast('Notification cancelled.', 'success')
-      setBroadcasts((prev) => prev.map((b) => (b.id === id ? { ...b, status: 'cancelled', scheduledAt: null } : b)))
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Cancel failed', 'error')
-    } finally {
-      setActionLoadingId(null)
-    }
+  const stop = async ({ note, kind }: StopQuestion) => {
+    const result =
+      kind === 'delete'
+        ? await apiDelete<unknown>(`${NOTE_ROUTE}/${note.id}`)
+        : await apiPost<unknown>(`${NOTE_ROUTE}/${note.id}/cancel`, {})
+    if (result.ok) showSaved(kind === 'delete' ? 'Note deleted.' : 'Note cancelled. Nobody else gets it.')
+    return result
   }
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this notification record?')) return
-    setActionLoadingId(id)
-    try {
-      const result = await apiDelete<{ success: boolean; error?: string }>(
-        `/api/admin/notifications/in-app/${id}`
-      )
-      if (!result.ok || !result.data.success) {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Delete failed')
-        throw new Error(errorMsg)
-      }
-
-      toast('Notification deleted.', 'success')
-      setBroadcasts((prev) => prev.filter((b) => b.id !== id))
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Delete failed', 'error')
-    } finally {
-      setActionLoadingId(null)
-    }
-  }
+  const newButton = (
+    <AdminButton variant="primary" size="sm" icon={Plus} onClick={startNew}>
+      New note
+    </AdminButton>
+  )
 
   const columns: Column<InAppBroadcastItem>[] = [
     {
-      header: 'Notification',
-      cell: (item) => (
-        <div className="space-y-1 max-w-sm">
-          <div className="flex items-center gap-1.5">
-            <span className="font-semibold text-xs text-admin-fg">{item.title}</span>
-            {item.actionUrl && (
-              <span className="text-xs text-admin-fg-muted tabular-nums px-1.5 py-0.2 rounded bg-admin-surface-raised">
-                {item.actionUrl}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-admin-fg-muted line-clamp-1">{item.body}</p>
-        </div>
-      ),
-    },
-    {
-      header: 'Audience',
-      cell: (item) => {
-        let badgeText = 'All Learners'
-        if (item.audience === 'cohort') badgeText = 'Cohort'
-        if (item.audience === 'individual') badgeText = 'User'
-        if (item.audience === 'filtered') badgeText = 'Filtered'
-        return (
-          <span className="px-2 py-0.5 text-xs font-semibold rounded bg-admin-surface-raised border border-admin-border text-admin-fg">
-            {badgeText}
-          </span>
-        )
-      },
-    },
-    {
-      header: 'Priority',
-      cell: (item) => {
-        const p = item.priority
-        const color =
-          p === 'urgent'
-            ? 'text-danger border-red-500/25 bg-red-500/10'
-            : p === 'high'
-            ? 'text-warning border-amber-500/25 bg-amber-500/10'
-            : p === 'medium'
-            ? 'text-info border-blue-500/25 bg-blue-500/10'
-            : 'text-slate-400 border-slate-500/25 bg-slate-500/10'
-
-        return (
-          <span className={`px-2 py-0.5 text-xs font-bold capitalize rounded border ${color}`}>
-            {p}
-          </span>
-        )
-      },
-    },
-    {
-      header: 'Timing & Dates',
-      cell: (item) => (
-        <div className="text-xs space-y-0.5">
-          {item.sentAt ? (
-            <div className="text-admin-fg">
-              <span className="text-admin-fg-muted">Sent: </span>
-              {formatDate(item.sentAt)}
-            </div>
-          ) : item.scheduledAt ? (
-            <div className="text-admin-accent flex items-center gap-1 tabular-nums">
-              <Clock className="w-3 h-3" />
-              {formatDateTime(item.scheduledAt)}
-            </div>
-          ) : (
-            <div className="text-admin-fg-subtle">Draft</div>
-          )}
-          {item.expiresAt && (
-            <div className="text-xs text-admin-fg-subtle">
-              Exp: {formatDate(item.expiresAt)}
-            </div>
-          )}
+      header: 'Note',
+      className: 'max-w-80',
+      cell: (note) => (
+        <div className="min-w-0">
+          <p className="font-semibold text-admin-fg [overflow-wrap:anywhere]">{note.title}</p>
+          <p className="line-clamp-2 text-xs font-normal text-admin-fg-muted">{note.body}</p>
         </div>
       ),
     },
     {
       header: 'Status',
-      cell: (item) => {
-        switch (item.status) {
-          case 'completed':
-            return <AdminStatusBadge status="healthy" label="Delivered" />
-          case 'scheduled':
-            return <AdminStatusBadge status="warning" label="Scheduled" />
-          case 'sending':
-            return <AdminStatusBadge status="warning" label="Sending..." />
-          case 'paused':
-            return <AdminStatusBadge status="neutral" label="Paused" />
-          case 'cancelled':
-            return <AdminStatusBadge status="error" label="Cancelled" />
-          default:
-            return <AdminStatusBadge status="neutral" label="Draft" />
-        }
-      },
-    },
-    {
-      header: 'Delivered / Read',
-      cell: (item) => (
-        <div className="space-y-1 min-w-[100px]">
-          <div className="flex items-center justify-between text-xs tabular-nums">
-            <span className="text-admin-fg font-semibold">{item.totalDelivered}</span>
-            <span className="text-admin-fg-muted">{item.readRate}% read</span>
-          </div>
-          {item.totalDelivered > 0 && (
-            <div className="w-full bg-admin-surface-raised h-1.5 rounded-full overflow-hidden">
-              <div
-                className="bg-admin-accent h-full rounded-full transition-[width]"
-                style={{ width: `${Math.min(100, item.readRate)}%` }}
-              />
-            </div>
-          )}
+      cell: (note) => (
+        <div className="space-y-1">
+          <AdminStatusBadge status={note.status} className="max-w-none" {...(describeUnfinished(startedOf(note), now) ?? STATUSES[note.status])} />
+          <p className="text-admin-fg-muted">{whenOf(note)}</p>
         </div>
       ),
+    },
+    { header: 'Audience', cell: (note) => <span className="text-admin-fg">{AUDIENCES[note.audience]}</span> },
+    {
+      header: 'Delivered',
+      cell: (note) =>
+        note.totalDelivered > 0 ? (
+          <div className="tabular-nums">
+            <p className="text-admin-fg">{people(note.totalDelivered)}</p>
+            <p className="text-admin-fg-muted">{note.readRate}% read it</p>
+            {['sending', 'failed'].includes(note.status) && (
+              <p className="font-medium text-admin-warning">{describeLeft(note.totalTargeted, note.totalDelivered)}</p>
+            )}
+          </div>
+        ) : (
+          <span className="text-admin-fg-muted">Nobody yet</span>
+        ),
     },
     {
       header: 'Actions',
       isActions: true,
-      cell: (item) => {
-        const isLoading = actionLoadingId === item.id
-
-        return (
-          <div className="flex items-center gap-1.5">
-            {(item.status === 'draft' || item.status === 'scheduled' || item.status === 'sending' || item.status === 'failed') && (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleExecuteNow(item.id)}
-                className="p-1 rounded bg-admin-accent-soft text-admin-accent hover:bg-admin-accent hover:text-admin-accent-fg transition-colors cursor-pointer"
-                title={item.status === 'sending' || item.status === 'failed' ? 'Retry Dispatch' : 'Send Immediately'}
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {item.status !== 'cancelled' && (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => setEditingBroadcast(item)}
-                className="p-1 rounded text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised transition-colors cursor-pointer"
-                title="Edit Notification"
-              >
-                <Edit2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {item.status === 'scheduled' && (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => handlePause(item.id)}
-                className="p-1 rounded text-warning hover:bg-amber-400/10 transition-colors cursor-pointer"
-                title="Pause Schedule"
-              >
-                <Pause className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {item.status === 'paused' && (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleResume(item.id)}
-                className="p-1 rounded text-admin-accent hover:bg-admin-accent-soft transition-colors cursor-pointer"
-                title="Resume Schedule"
-              >
-                <Play className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {(item.status === 'scheduled' || item.status === 'sending' || item.status === 'failed') && (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleCancel(item.id)}
-                className="p-1 rounded text-danger hover:bg-red-400/10 transition-colors cursor-pointer"
-                title="Cancel Notification"
-              >
-                <Clock className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {(item.status === 'draft' || item.status === 'cancelled' || item.status === 'failed') && (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleDelete(item.id)}
-                className="p-1 rounded text-danger hover:bg-red-400/10 transition-colors cursor-pointer"
-                title="Delete"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        )
-      },
-    },
-  ]
-
-  const diagnosticColumns: Column<AdminNotificationEventItem>[] = [
-    {
-      header: 'Event Type',
-      cell: (event) => (
-        <span className="font-mono text-xs text-admin-accent font-semibold">{event.eventType}</span>
-      ),
-    },
-    {
-      header: 'User ID',
-      cell: (event) => (
-        <span className="font-mono text-xs text-admin-fg-muted truncate block max-w-[160px]">
-          {event.userId || '-'}
-        </span>
-      ),
-    },
-    {
-      header: 'Channels',
-      cell: (event) => (
-        <span className="text-xs text-admin-fg">{event.channelsNotified.join(', ') || 'None'}</span>
-      ),
-    },
-    {
-      header: 'Outcome',
-      cell: (event) =>
-        event.skippedReason ? (
-          <AdminStatusBadge status="warning" label="Skipped" />
-        ) : (
-          <AdminStatusBadge status="healthy" label="Processed" />
-        ),
-    },
-    {
-      header: 'Timestamp',
-      cell: (event) => (
-        <span className="tabular-nums text-xs text-admin-fg-muted">
-          {formatDateTime(event.createdAt)}
-        </span>
+      headerClassName: 'text-right',
+      className: 'text-right',
+      cell: (note) => (
+        <div className="flex flex-wrap justify-end gap-2">
+          {sendLabelOf(startedOf(note), now) && (
+            <AdminButton size="sm" icon={Send} onClick={() => setSending(note)}>
+              {sendLabelOf(startedOf(note), now)}
+            </AdminButton>
+          )}
+          {note.status !== 'cancelled' && (
+            <AdminButton size="sm" variant="ghost" onClick={() => setEditing(note)}>
+              Edit
+            </AdminButton>
+          )}
+          {(note.status === 'scheduled' || note.status === 'paused') && (
+            <AdminButton size="sm" variant="ghost" busy={busyId === note.id} onClick={() => void togglePause(note)}>
+              {note.status === 'paused' ? 'Resume' : 'Pause'}
+            </AdminButton>
+          )}
+          {canCancel(note) && (
+            <AdminButton size="sm" variant="ghost" onClick={() => setQuestion({ note, kind: 'cancel' })}>
+              Cancel
+            </AdminButton>
+          )}
+          {canDelete(note) && (
+            <AdminButton size="sm" variant="ghost" onClick={() => setQuestion({ note, kind: 'delete' })}>
+              Delete
+            </AdminButton>
+          )}
+        </div>
       ),
     },
   ]
 
   return (
     <div className="space-y-6">
-      {/* Metrics Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <AdminKpiCard
-          title="Total In-App Dispatches"
-          value={metrics.totalCreated}
-          subtitle="Admin notification campaigns"
-          icon={Bell}
-        />
-        <AdminKpiCard
-          title="In-App Delivered"
-          value={metrics.totalDelivered}
-          subtitle="Total inbox deliveries"
-          icon={Send}
-        />
-        <AdminKpiCard
-          title="Total Read"
-          value={metrics.totalRead}
-          subtitle="Opened by learners"
-          icon={CheckCircle2}
-        />
-        <AdminKpiCard
-          title="Average Read Rate"
-          value={`${metrics.averageReadRate}%`}
-          subtitle="Learner open engagement"
-          icon={Sparkles}
-        />
-        <AdminKpiCard
-          title="Scheduled Alerts"
-          value={metrics.scheduledCount}
-          subtitle="Awaiting future delivery"
-          icon={Calendar}
-        />
-      </div>
-
-      {/* Main Operational Section */}
+      <Metrics metrics={list.metrics} />
       <AdminSection
-        title="In-App Notification Manager"
-        icon={Bell}
-        actions={
-          <button
-            type="button"
-            onClick={() => setCreateModalOpen(true)}
-            className="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-admin-accent text-admin-accent-fg hover:bg-admin-accent/90 transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
-          >
-            <Plus className="w-3.5 h-3.5" /> Create In-App Notification
-          </button>
-        }
-        bodyClassName="space-y-4"
+        title="In-app notes"
+        description="Messages in the inbox on the learner site. They send no email."
+        meta={pluralize(list.total, 'note')}
+        actions={newButton}
       >
-        {/* Controls: Search + Filter tabs */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-b border-admin-border pb-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-            {STATUS_FILTERS.map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setActiveStatus(tab.key)}
-                className={`px-3 py-1 text-xs rounded-lg transition-colors cursor-pointer ${
-                  activeStatus === tab.key
-                    ? 'bg-admin-accent-soft text-admin-accent font-semibold border border-admin-accent/30'
-                    : 'text-admin-fg-muted hover:text-admin-fg'
-                }`}
+        {isEmpty ? (
+          <AdminEmptyState
+            icon={Bell}
+            title="No in-app notes yet"
+            description="Use a note for news that does not need an email. It waits in the inbox until the person opens the learner site."
+            action={newButton}
+          />
+        ) : (
+          <>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <AdminSearchInput
+                value={search}
+                onValueChange={(value) => setSearch({ q: value.trim() })}
+                placeholder="Search title or text"
+                aria-label="Search in-app notes"
+                className="sm:w-72"
+              />
+              <AdminSelect
+                aria-label="Status"
+                value={status}
+                onChange={(event) => setFilter({ status: event.target.value })}
+                className="sm:w-44"
               >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="relative max-w-xs w-full">
-            <Search className="w-3.5 h-3.5 text-admin-fg-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search notifications..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-admin-surface-raised border border-admin-border rounded-lg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:border-admin-accent"
+                <option value="">Any status</option>
+                {Object.entries(STATUSES).map(([value, { label }]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </AdminSelect>
+            </div>
+            <AdminDataTable
+              label="In-app notes"
+              columns={columns}
+              data={list.broadcasts}
+              keyExtractor={(note) => note.id}
+              loading={isPending}
+              emptyTitle="No notes match"
+              emptyDescription="Change the search or the status."
+              emptyAction={
+                <AdminButton size="sm" onClick={() => setFilter({ q: null, status: null })}>
+                  Clear filters
+                </AdminButton>
+              }
             />
-          </div>
-        </div>
-
-        {/* In-App Broadcasts Table */}
-        <AdminDataTable
-          columns={columns}
-          data={filteredBroadcasts}
-          keyExtractor={(item) => item.id}
-          emptyTitle="No in-app notifications found"
-          emptyDescription="Create a new in-app notification to dispatch direct alerts, announcements, and reminders to learners."
-        />
+          </>
+        )}
+        {list.totalPages > 1 && (
+          <AdminPagination
+            currentPage={list.page}
+            totalPages={list.totalPages}
+            pageSize={list.pageSize}
+            totalItems={list.total}
+            onPageChange={setPage}
+            busy={isPending}
+          />
+        )}
       </AdminSection>
 
-      {/* Diagnostics Collapsible */}
-      <div className="border border-admin-border rounded-xl bg-admin-surface overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setShowDiagnostics(!showDiagnostics)}
-          className="w-full p-4 flex items-center justify-between text-left hover:bg-admin-surface-raised/40 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-2">
-            <Info className="w-4 h-4 text-admin-info" />
-            <div>
-              <span className="text-xs font-bold text-admin-fg">Automated Event Trigger Diagnostics</span>
-              <p className="text-xs text-admin-fg-muted">
-                Inspect low-level notification dispatcher events triggered by learner curriculum activity
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs tabular-nums text-admin-fg-subtle">{diagnosticEvents.length} events logged</span>
-            {showDiagnostics ? <ChevronUp className="w-4 h-4 text-admin-fg-muted" /> : <ChevronDown className="w-4 h-4 text-admin-fg-muted" />}
-          </div>
-        </button>
-
-        {showDiagnostics && (
-          <div className="p-4 border-t border-admin-border space-y-3">
-            <AdminDataTable
-              columns={diagnosticColumns}
-              data={diagnosticEvents}
-              keyExtractor={(e) => e.id}
-              emptyTitle="No diagnostic events"
-              emptyDescription="Curriculum and achievement events will appear here in real-time."
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Modals */}
       <AdminCreateInAppNotificationModal
-        open={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
-        onCreated={(newItem) => {
-          setBroadcasts((prev) => [newItem, ...prev])
-          setMetrics((prev) => ({
-            ...prev,
-            totalCreated: prev.totalCreated + 1,
-            totalDelivered: newItem.status === 'completed' ? prev.totalDelivered + newItem.totalDelivered : prev.totalDelivered,
-            scheduledCount: newItem.status === 'scheduled' ? prev.scheduledCount + 1 : prev.scheduledCount,
-          }))
+        key={formKey}
+        open={isCreating}
+        onClose={() => setIsCreating(false)}
+        onSent={showResult}
+        onSaved={showSaved}
+        onContentChanged={refresh}
+      />
+      <AdminEditInAppNotificationModal note={editing} onClose={() => setEditing(null)} onSaved={showSaved} />
+      <NoteSendDialog
+        note={sending}
+        onClose={() => setSending(null)}
+        onSent={showResult}
+        onContentChanged={(message) => {
+          toast(message, 'error')
+          refresh()
         }}
       />
-
-      <AdminEditInAppNotificationModal
-        open={Boolean(editingBroadcast)}
-        onClose={() => setEditingBroadcast(null)}
-        broadcast={editingBroadcast}
-        onUpdated={(updated) => {
-          setBroadcasts((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
-        }}
+      <AdminConfirmDialog
+        open={question !== null}
+        onOpenChange={(open) => !open && setQuestion(null)}
+        {...(question ? stopText(question) : { title: '' })}
+        cancelLabel="Keep it"
+        tone="danger"
+        onConfirm={async () => question && stop(question)}
+      />
+      <SendResultDialog
+        outcome={sent && inAppOutcome(sent.result)}
+        onClose={() => setSent(null)}
+        onContinue={continueSending}
       />
     </div>
   )

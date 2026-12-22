@@ -1,321 +1,258 @@
 'use client'
 
-import React, { useState } from 'react'
+import * as React from 'react'
+import { Megaphone, Plus } from 'lucide-react'
+import { AdminAnnouncementEditorModal } from '@/components/admin/communications/AdminAnnouncementEditorModal'
 import {
-  Megaphone,
-  Plus,
-  Play,
-  Pause,
-  Trash2,
-  Edit2,
-  Calendar,
-  Send,
-  Clock,
-} from 'lucide-react'
-import { AdminDataTable, Column } from '@/components/admin/ui/AdminDataTable'
-import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+  ANNOUNCEMENT_STATES,
+  announcementState,
+  describeAnnouncementTime,
+  type AnnouncementState,
+} from '@/components/admin/communications/announcement-state'
+import { useAdminToast } from '@/components/admin/shell/admin-toast'
+import { AdminAlert } from '@/components/admin/ui/AdminAlert'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
+import { AdminSelect } from '@/components/admin/ui/AdminControls'
+import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
+import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
-import { AdminAnnouncementEditorModal } from '@/components/admin/communications/AdminAnnouncementEditorModal'
-import { useAdminToast } from '@/components/admin/shell/admin-toast'
-import { useApiQuery } from '@/lib/api/hooks'
-import { ADMIN_LIST_SWR_CONFIG } from '@/components/admin/shell/admin-swr-config'
-import { apiPost, apiDelete } from '@/lib/api/client'
-import type { AdminAnnouncementsResponse } from '@/lib/api/contracts/admin'
-import type { SystemAnnouncementItem } from '@/lib/admin/announcements-service'
-import { formatDate } from '@/lib/admin/format'
+import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import { useUrlParams } from '@/components/admin/ui/use-url-params'
+import { apiDelete, apiPost } from '@/lib/api/client'
+import type { AnnouncementTarget, SystemAnnouncementItem } from '@/lib/admin/announcements-service'
+import { formatDateTime, pluralize } from '@/lib/admin/format'
 
-interface AdminAnnouncementsViewProps {
-  initialAnnouncements: SystemAnnouncementItem[]
+const ROUTE = '/api/admin/announcements'
+
+const AUDIENCES: Record<AnnouncementTarget, string> = { all: 'Everyone', cohort: 'One cohort', individual: 'One person' }
+const WHO_SEES: Record<AnnouncementTarget, string> = {
+  all: 'Every learner sees it',
+  cohort: 'Everyone in the chosen cohort sees it',
+  individual: 'The person you picked sees it',
 }
 
-const STATUS_TABS = ['all', 'active', 'scheduled', 'draft', 'paused', 'expired']
+interface Question {
+  item: SystemAnnouncementItem
+  action: 'publish' | 'hide' | 'delete'
+}
 
-export function AdminAnnouncementsView({ initialAnnouncements }: AdminAnnouncementsViewProps) {
-  const { toast } = useAdminToast()
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [search, setSearch] = useState('')
-  const [editorOpen, setEditorOpen] = useState(false)
-  const [selectedItem, setSelectedItem] = useState<SystemAnnouncementItem | null>(null)
-  const [actionLoading, setActionLoading] = useState<string | null>(null)
-
-  const { data, mutate: reloadData } = useApiQuery<AdminAnnouncementsResponse>(
-    '/api/admin/announcements',
-    {
-      fallbackData: { success: true, announcements: initialAnnouncements },
-      ...ADMIN_LIST_SWR_CONFIG,
+function questionText({ item, action }: Question) {
+  if (action === 'publish') {
+    const until = item.expiresAt ? `until ${formatDateTime(item.expiresAt)}` : 'until you hide it'
+    return {
+      title: 'Publish this announcement?',
+      description: `“${item.title}” goes live now. ${WHO_SEES[item.targetAudience]} at the top of the learner site ${until}. No email is sent.`,
+      confirmLabel: 'Publish now',
     }
+  }
+  if (action === 'hide') {
+    return {
+      title: 'Hide this announcement?',
+      description: `“${item.title}” disappears from the learner site. You can publish it again later.`,
+      confirmLabel: 'Hide',
+    }
+  }
+  return {
+    title: 'Delete this announcement?',
+    description: `“${item.title}” disappears from the learner site and from this list. This cannot be undone.`,
+    confirmLabel: 'Delete',
+    tone: 'danger' as const,
+  }
+}
+
+function DueAlert({ due }: { due: SystemAnnouncementItem[] }) {
+  if (due.length === 0) return null
+  return (
+    <AdminAlert
+      variant="warning"
+      title={
+        due.length === 1
+          ? `“${due[0].title}” is waiting for you to publish it`
+          : `${due.length} announcements are waiting for you to publish them`
+      }
+      description="The planned time has passed. Announcements do not go live by themselves."
+    />
   )
-  const announcements = data?.announcements ?? initialAnnouncements
+}
 
-  const handlePublish = async (item: SystemAnnouncementItem) => {
-    setActionLoading(item.id)
-    try {
-      const result = await apiPost<{ success: boolean; error?: string }>(
-        `/api/admin/announcements/${item.id}/publish`,
-        {}
-      )
-      if (!result.ok || !result.data.success) {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Failed to publish')
-        throw new Error(errorMsg)
-      }
-      toast('Announcement published successfully', 'success')
-      await reloadData()
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Publish failed', 'error')
-    } finally {
-      setActionLoading(null)
-    }
+export interface AdminAnnouncementsViewProps {
+  /** `null` when the list could not be read. */
+  announcements: SystemAnnouncementItem[] | null
+  /** When the list was read. What is live or over is worked out for this moment. */
+  loadedAt: string
+}
+
+export function AdminAnnouncementsView({ announcements, loadedAt }: AdminAnnouncementsViewProps) {
+  const { toast } = useAdminToast()
+  const { isPending, refresh } = useUrlParams()
+  const [stateFilter, setStateFilter] = React.useState<AnnouncementState | ''>('')
+  const [search, setSearch] = React.useState('')
+  const [isEditing, setIsEditing] = React.useState(false)
+  const [selected, setSelected] = React.useState<SystemAnnouncementItem | null>(null)
+  const [question, setQuestion] = React.useState<Question | null>(null)
+
+  if (!announcements) return <AdminErrorState title="The announcements could not be loaded" />
+
+  const stateOf = (item: SystemAnnouncementItem) => announcementState(item, Date.parse(loadedAt))
+  const query = search.trim().toLowerCase()
+  const shown = announcements.filter(
+    (item) =>
+      (!stateFilter || stateOf(item) === stateFilter) && `${item.title} ${item.content}`.toLowerCase().includes(query)
+  )
+
+  const openEditor = (item: SystemAnnouncementItem | null) => {
+    setSelected(item)
+    setIsEditing(true)
+  }
+  const showSaved = (message: string) => {
+    toast(message, 'success')
+    refresh()
   }
 
-  const handleTogglePause = async (item: SystemAnnouncementItem) => {
-    const nextPaused = item.status !== 'paused'
-    setActionLoading(item.id)
-    try {
-      const result = await apiPost<{ success: boolean; error?: string }>(
-        `/api/admin/announcements/${item.id}/pause`,
-        { paused: nextPaused }
-      )
-      if (!result.ok || !result.data.success) {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Failed to update status')
-        throw new Error(errorMsg)
-      }
-      toast(`Announcement ${nextPaused ? 'paused' : 'resumed'} successfully`, 'success')
-      await reloadData()
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Update failed', 'error')
-    } finally {
-      setActionLoading(null)
-    }
+  const run = async ({ item, action }: Question) => {
+    const url = `${ROUTE}/${item.id}`
+    const result =
+      action === 'publish'
+        ? await apiPost<{ message: string }>(`${url}/publish`, {})
+        : action === 'hide'
+          ? await apiPost<{ message: string }>(`${url}/pause`, { paused: true })
+          : await apiDelete<{ message: string }>(url)
+    if (result.ok) showSaved(result.data.message)
+    return result
   }
 
-  const handleDelete = async (item: SystemAnnouncementItem) => {
-    if (!confirm(`Are you sure you want to delete "${item.title}"?`)) return
-
-    setActionLoading(item.id)
-    try {
-      const result = await apiDelete<{ success: boolean; error?: string }>(
-        `/api/admin/announcements/${item.id}`
-      )
-      if (!result.ok || !result.data.success) {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Failed to delete')
-        throw new Error(errorMsg)
-      }
-      toast('Announcement deleted successfully', 'success')
-      await reloadData()
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Delete failed', 'error')
-    } finally {
-      setActionLoading(null)
-    }
-  }
-
-  const filtered = announcements.filter((a) => {
-    if (statusFilter !== 'all' && a.status !== statusFilter) return false
-    if (search.trim()) {
-      const q = search.toLowerCase()
-      return (
-        a.title.toLowerCase().includes(q) ||
-        a.content.toLowerCase().includes(q) ||
-        (a.targetCohortId && a.targetCohortId.toLowerCase().includes(q))
-      )
-    }
-    return true
-  })
+  const newButton = (
+    <AdminButton variant="primary" size="sm" icon={Plus} onClick={() => openEditor(null)}>
+      New announcement
+    </AdminButton>
+  )
 
   const columns: Column<SystemAnnouncementItem>[] = [
     {
       header: 'Announcement',
+      className: 'max-w-96',
       cell: (item) => (
-        <div className="min-w-0 max-w-xs sm:max-w-md">
-          <p className="text-xs font-bold text-admin-fg truncate">{item.title}</p>
-          <p className="text-xs text-admin-fg-muted line-clamp-1">{item.content}</p>
+        <div className="min-w-0">
+          <p className="font-semibold text-admin-fg [overflow-wrap:anywhere]">{item.title}</p>
+          <p className="line-clamp-2 text-xs font-normal text-admin-fg-muted">{item.content}</p>
         </div>
-      ),
-    },
-    {
-      header: 'Type',
-      cell: (item) => (
-        <span
-          className={`px-2 py-0.5 rounded text-[10px] tabular-nums uppercase font-bold border ${
-            item.type === 'warning'
-              ? 'bg-amber-500/10 text-warning border-amber-500/30'
-              : item.type === 'critical'
-              ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-              : item.type === 'success'
-              ? 'bg-emerald-500/10 text-success border-emerald-500/30'
-              : 'bg-blue-500/10 text-info border-blue-500/30'
-          }`}
-        >
-          {item.type}
-        </span>
-      ),
-    },
-    {
-      header: 'Audience',
-      cell: (item) => (
-        <span className="text-xs tabular-nums text-admin-fg-muted capitalize">
-          {item.targetAudience === 'cohort'
-            ? `Cohort (${item.targetCohortId || 'unspecified'})`
-            : item.targetAudience}
-        </span>
       ),
     },
     {
       header: 'Status',
       cell: (item) => {
-        if (item.status === 'active') return <AdminStatusBadge status="published" label="Active" />
-        if (item.status === 'scheduled') return <AdminStatusBadge status="healthy" label="Scheduled" />
-        if (item.status === 'paused') return <AdminStatusBadge status="archived" label="Paused" />
-        if (item.status === 'expired') return <AdminStatusBadge status="error" label="Expired" />
-        return <AdminStatusBadge status="draft" label="Draft" />
+        const state = stateOf(item)
+        return (
+          <div className="space-y-1">
+            <AdminStatusBadge status={state} {...ANNOUNCEMENT_STATES[state]} />
+            <p className="text-admin-fg-muted">{describeAnnouncementTime(item, state)}</p>
+          </div>
+        )
       },
     },
+    { header: 'Who sees it', cell: (item) => <span className="text-admin-fg">{AUDIENCES[item.targetAudience]}</span> },
     {
-      header: 'Schedule / Expiry',
-      cell: (item) => (
-        <div className="text-xs text-admin-fg-muted space-y-0.5">
-          {item.scheduledAt && (
-            <p className="flex items-center gap-1">
-              <Clock className="w-3 h-3 text-admin-accent" />
-              {formatDate(item.scheduledAt)}
-            </p>
-          )}
-          {item.expiresAt ? (
-            <p className="flex items-center gap-1">
-              <Calendar className="w-3 h-3 text-admin-fg-subtle" />
-              Exp: {formatDate(item.expiresAt)}
-            </p>
-          ) : (
-            <span className="text-admin-fg-subtle text-xs">No expiry</span>
-          )}
-        </div>
-      ),
+      header: 'Actions',
+      isActions: true,
+      headerClassName: 'text-right',
+      className: 'text-right',
+      cell: (item) => {
+        const state = stateOf(item)
+        return (
+          <div className="flex flex-wrap justify-end gap-2">
+            {state !== 'live' && state !== 'ended' && (
+              <AdminButton
+                size="sm"
+                variant={state === 'due' ? 'primary' : 'secondary'}
+                onClick={() => setQuestion({ item, action: 'publish' })}
+              >
+                Publish
+              </AdminButton>
+            )}
+            {state === 'live' && (
+              <AdminButton size="sm" onClick={() => setQuestion({ item, action: 'hide' })}>
+                Hide
+              </AdminButton>
+            )}
+            <AdminButton size="sm" variant="ghost" onClick={() => openEditor(item)}>
+              Edit
+            </AdminButton>
+            <AdminButton size="sm" variant="ghost" onClick={() => setQuestion({ item, action: 'delete' })}>
+              Delete
+            </AdminButton>
+          </div>
+        )
+      },
     },
   ]
 
   return (
     <div className="space-y-6">
+      <DueAlert due={announcements.filter((item) => stateOf(item) === 'due')} />
       <AdminSection
-        title="System Announcements & Sitewide Banners"
-        icon={Megaphone}
-        meta={`${announcements.length} total`}
-        actions={
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedItem(null)
-              setEditorOpen(true)
-            }}
-            className="px-3 py-1.5 rounded-lg bg-admin-accent text-admin-accent-fg hover:bg-admin-accent/90 text-xs font-bold transition-colors shadow-md inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            New Announcement
-          </button>
-        }
-        bodyClassName="space-y-4"
+        title="Announcements"
+        description="Banners at the top of the learner site."
+        meta={pluralize(announcements.length, 'announcement')}
+        actions={newButton}
       >
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-admin-bg/60 border border-admin-border overflow-x-auto">
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setStatusFilter(tab)}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer capitalize ${
-                  statusFilter === tab
-                    ? 'bg-admin-accent text-admin-accent-fg'
-                    : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-          <AdminSearchInput
-            value={search}
-            onValueChange={setSearch}
-            placeholder="Search announcements…"
-            className="w-full sm:w-64"
+        {announcements.length === 0 ? (
+          <AdminEmptyState
+            icon={Megaphone}
+            title="No announcements yet"
+            description="Use a banner for something everyone should see on their next visit, such as planned maintenance or a new course."
+            action={newButton}
           />
-        </div>
-
-        <AdminDataTable
-          columns={columns}
-          data={filtered}
-          keyExtractor={(item) => item.id}
-          rowActions={(item) => {
-            const isLoading = actionLoading === item.id
-
-            return (
-              <div className="flex items-center justify-end gap-1.5">
-                {item.status === 'draft' && (
-                  <button
-                    type="button"
-                    disabled={isLoading}
-                    onClick={() => handlePublish(item)}
-                    title="Publish immediately"
-                    className="p-1.5 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-accent hover:text-admin-accent border border-admin-border transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                {(item.status === 'active' || item.status === 'paused') && (
-                  <button
-                    type="button"
-                    disabled={isLoading}
-                    onClick={() => handleTogglePause(item)}
-                    title={item.status === 'active' ? 'Pause announcement' : 'Resume announcement'}
-                    className="p-1.5 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg border border-admin-border transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    {item.status === 'active' ? (
-                      <Pause className="w-3.5 h-3.5 text-admin-warning" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 text-admin-success" />
-                    )}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={() => {
-                    setSelectedItem(item)
-                    setEditorOpen(true)
-                  }}
-                  title="Edit announcement"
-                  className="p-1.5 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg border border-admin-border transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={() => handleDelete(item)}
-                  title="Delete announcement"
-                  className="p-1.5 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-danger hover:text-admin-danger/80 border border-admin-border transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )
-          }}
-          emptyTitle="No announcements found"
-          emptyDescription={
-            search || statusFilter !== 'all'
-              ? 'Try adjusting your filters or search term.'
-              : 'Create your first system announcement or banner above.'
-          }
-        />
+        ) : (
+          <>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <AdminSearchInput
+                value={search}
+                onValueChange={setSearch}
+                placeholder="Search title or text"
+                aria-label="Search announcements"
+                className="sm:w-72"
+              />
+              <AdminSelect
+                aria-label="Status"
+                value={stateFilter}
+                onChange={(event) => setStateFilter(event.target.value as AnnouncementState | '')}
+                className="sm:w-44"
+              >
+                <option value="">Any status</option>
+                {Object.entries(ANNOUNCEMENT_STATES).map(([value, { label }]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </AdminSelect>
+            </div>
+            <AdminDataTable
+              label="Announcements"
+              columns={columns}
+              data={shown}
+              keyExtractor={(item) => item.id}
+              loading={isPending}
+              emptyTitle="No announcements match"
+              emptyDescription="Change the search or the status."
+            />
+          </>
+        )}
       </AdminSection>
 
       <AdminAnnouncementEditorModal
-        open={editorOpen}
-        onClose={() => {
-          setEditorOpen(false)
-          setSelectedItem(null)
-        }}
-        announcement={selectedItem}
-        onSaved={reloadData}
+        open={isEditing}
+        announcement={selected}
+        onClose={() => setIsEditing(false)}
+        onSaved={showSaved}
+      />
+      <AdminConfirmDialog
+        open={question !== null}
+        onOpenChange={(open) => !open && setQuestion(null)}
+        {...(question ? questionText(question) : { title: '' })}
+        onConfirm={async () => question && run(question)}
       />
     </div>
   )

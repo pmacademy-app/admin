@@ -1,247 +1,218 @@
-import React from 'react'
-import Link from 'next/link'
-import {
-  Mail,
-  FileCode,
-  RefreshCw,
-  Bell,
-  MessageSquare,
-  LayoutDashboard,
-  Zap,
-  Star,
-  Megaphone,
-  Send,
-} from 'lucide-react'
-import { AdminConsoleService } from '@/lib/admin/service'
-import { CommunicationsService } from '@/lib/admin/communications-service'
-import { EmailAutomationsService } from '@/lib/notifications/automations/service'
-import { AnnouncementsService } from '@/lib/admin/announcements-service'
-import { BroadcastService } from '@/lib/admin/broadcast-service'
-import { InAppManagerService } from '@/lib/admin/in-app-manager-service'
-import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
-import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
-import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
-import { ProcessEmailQueueButton } from '@/components/admin/communications/ProcessEmailQueueButton'
-import { AdminEmailAutomationsView } from '@/components/admin/communications/AdminEmailAutomationsView'
-import { AdminCommunicationsOverview } from '@/components/admin/communications/AdminCommunicationsOverview'
-import { AdminEmailDashboardLazy as AdminEmailDashboard } from '@/components/admin/ui/charts-lazy'
-import { AdminTemplateList } from '@/components/admin/communications/AdminTemplateList'
-import { AdminQueueView } from '@/components/admin/communications/AdminQueueView'
-import { AdminContactInbox, type ContactMessageItem } from '@/components/admin/communications/AdminContactInbox'
-import { AdminInAppNotificationView } from '@/components/admin/communications/AdminInAppNotificationView'
+import { Suspense } from 'react'
+import { Mail } from 'lucide-react'
 import { AdminAnnouncementsView } from '@/components/admin/communications/AdminAnnouncementsView'
 import { AdminBroadcastsView } from '@/components/admin/communications/AdminBroadcastsView'
+import { AdminCommunicationsOverview } from '@/components/admin/communications/AdminCommunicationsOverview'
+import { AdminContactInbox } from '@/components/admin/communications/AdminContactInbox'
+import { AdminEmailAutomationsView } from '@/components/admin/communications/AdminEmailAutomationsView'
+import { AdminInAppNotificationView } from '@/components/admin/communications/AdminInAppNotificationView'
+import { AdminQueueView } from '@/components/admin/communications/AdminQueueView'
+import { AdminTemplateList } from '@/components/admin/communications/AdminTemplateList'
+import { inPlainWords } from '@/components/admin/communications/automation-copy'
+import { toContactMessage } from '@/components/admin/communications/contact-message'
+import { NoteEventLog } from '@/components/admin/communications/NoteEventLog'
+import { filterTemplates, toTemplateFilter } from '@/components/admin/communications/template-filter'
+import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
+import {
+  AdminFormSkeleton,
+  AdminKpiRowSkeleton,
+  AdminSectionSkeleton,
+  AdminTableRowsSkeleton,
+  AdminToolbarSkeleton,
+} from '@/components/admin/ui/AdminSkeleton'
+import { AdminLinkTabs } from '@/components/admin/ui/AdminTabs'
+import { AdminEmailDashboardLazy } from '@/components/admin/ui/charts-lazy'
+import { AnnouncementsService } from '@/lib/admin/announcements-service'
+import { BroadcastService } from '@/lib/admin/broadcast-service'
+import { CommunicationsService } from '@/lib/admin/communications-service'
+import { InAppManagerService } from '@/lib/admin/in-app-manager-service'
+import { buildAttentionItems, loadOpsSignals } from '@/lib/admin/ops-signals'
+import { EmailAutomationsService } from '@/lib/notifications/automations/service'
+import { loadAutomationActivity } from './automation-activity'
+import { loadEmailHistory } from './email-history'
+import { describeSending } from './sending-state'
+import { TABS, toTabId, type TabId } from './tabs'
 
 export const revalidate = 0
 
-interface PageProps {
-  searchParams: Promise<{
-    tab?: string
-    status?: string
-    page?: string
-    q?: string
-    category?: string
-    tq?: string
-  }>
+const PAGE_SIZE = 25
+const CONTACT_LIMIT = 100
+
+interface TabParams {
+  status: string
+  search: string
+  page: number
 }
 
-const TABS: Array<{ key: string; label: string; icon: React.ElementType; href?: string }> = [
-  { key: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { key: 'broadcasts', label: 'Broadcasts', icon: Send },
-  { key: 'announcements', label: 'Announcements', icon: Megaphone },
-  { key: 'in-app', label: 'In-App', icon: Bell },
-  { key: 'email', label: 'Email', icon: Mail },
-  { key: 'automations', label: 'Automations', icon: Zap },
-  { key: 'templates', label: 'Templates', icon: FileCode },
-  { key: 'queue', label: 'Queue', icon: RefreshCw },
-  { key: 'contact', label: 'Contact', icon: MessageSquare },
-  { key: 'testimonials', label: 'Testimonials', icon: Star, href: '/admin/moderation?tab=testimonials' },
-  { key: 'feedback', label: 'Feedback', icon: MessageSquare, href: '/admin/moderation?tab=feedback' },
-]
+/** `null` when a read fails, so the section that needs it can say so while the others still show. */
+async function read<T>(what: string, load: () => Promise<T>): Promise<T | null> {
+  try {
+    return await load()
+  } catch (error) {
+    console.error(`[communications] Could not load ${what}:`, error)
+    return null
+  }
+}
 
+async function OverviewTab() {
+  const [signals, isPaused, metrics, overview] = await Promise.all([
+    loadOpsSignals(),
+    read('the email pause', () => EmailAutomationsService.isGlobalPauseActive()),
+    read('the queue numbers', () => CommunicationsService.getQueueMetrics()),
+    read('the latest activity', () => CommunicationsService.getCommunicationsOverview()),
+  ])
+  return (
+    <AdminCommunicationsOverview
+      sending={describeSending(signals, isPaused)}
+      attention={buildAttentionItems(signals, ['failedEmails', 'contactMessages', 'pendingTestimonials', 'newFeedback'])}
+      isPartial={signals.partial}
+      metrics={metrics}
+      newMessages={signals.attention.contactMessages}
+      activity={overview && overview.recentActivity}
+    />
+  )
+}
+
+const loadTemplates = () =>
+  read('the email templates', async () => (await CommunicationsService.getTemplateList()).map(inPlainWords))
+
+async function BroadcastsTab({ page }: TabParams) {
+  const [list, templates] = await Promise.all([
+    read('the broadcasts', () => BroadcastService.listBroadcasts(page, PAGE_SIZE)),
+    loadTemplates(),
+  ])
+  return <AdminBroadcastsView list={list} templates={templates} loadedAt={new Date().toISOString()} />
+}
+
+async function AnnouncementsTab() {
+  const loaded = await read('the announcements', () => AnnouncementsService.getAnnouncements({ limit: 200 }))
+  return <AdminAnnouncementsView announcements={loaded && loaded.announcements} loadedAt={new Date().toISOString()} />
+}
+
+async function InAppTab({ status, search, page }: TabParams) {
+  const [list, events] = await Promise.all([
+    read('the in-app notes', () => InAppManagerService.listBroadcasts(page, PAGE_SIZE, status, search)),
+    read('the automatic notes', () => CommunicationsService.getNotificationEvents(50)),
+  ])
+  return (
+    <div className="space-y-6">
+      <AdminInAppNotificationView list={list} status={status} search={search} loadedAt={new Date().toISOString()} />
+      <NoteEventLog events={events} />
+    </div>
+  )
+}
+
+const loadHistory = async ({ status, search, page }: TabParams) => {
+  const loaded = await read('the emails', () => loadEmailHistory(status, search, page))
+  return loaded ?? { history: null, skipReasons: {} }
+}
+
+async function EmailTab(params: TabParams) {
+  const [metrics, volume, emails] = await Promise.all([
+    read('the queue numbers', () => CommunicationsService.getQueueMetrics()),
+    read('the emails per day', () => CommunicationsService.getEmailVolumeSeries(14)),
+    loadHistory(params),
+  ])
+  return (
+    <AdminEmailDashboardLazy
+      metrics={metrics}
+      volume={volume}
+      status={params.status}
+      search={params.search}
+      {...emails}
+    />
+  )
+}
+
+async function QueueTab(params: TabParams) {
+  const [metrics, emails] = await Promise.all([
+    read('the queue numbers', () => CommunicationsService.getQueueMetrics()),
+    loadHistory(params),
+  ])
+  return <AdminQueueView metrics={metrics} status={params.status} search={params.search} {...emails} />
+}
+
+async function AutomationsTab() {
+  const [automations, signals, activity, metrics] = await Promise.all([
+    EmailAutomationsService.getState(),
+    loadOpsSignals(),
+    loadAutomationActivity(),
+    read('the results of the come-back emails', () => CommunicationsService.getLifecycleMetrics()),
+  ])
+  return (
+    <AdminEmailAutomationsView automations={automations} jobs={signals.cronJobs} activity={activity} metrics={metrics} />
+  )
+}
+
+async function TemplatesTab({ status, search }: TabParams) {
+  const templates = await loadTemplates()
+  const filter = toTemplateFilter(status)
+  return (
+    <AdminTemplateList
+      templates={templates && filterTemplates(templates, filter, search)}
+      filter={filter}
+      search={search}
+    />
+  )
+}
+
+async function ContactTab() {
+  const rows = await read('the contact messages', () => CommunicationsService.getContactMessages(CONTACT_LIMIT))
+  return <AdminContactInbox loaded={rows && rows.map(toContactMessage)} limit={CONTACT_LIMIT} />
+}
+
+const ListSkeleton = () => (
+  <div className="space-y-4">
+    <AdminToolbarSkeleton filters={1} />
+    <AdminTableRowsSkeleton columns={5} rows={6} />
+  </div>
+)
+
+const NumbersSkeleton = ({ chart = false }: { chart?: boolean }) => (
+  <div className="space-y-6">
+    <AdminKpiRowSkeleton />
+    {chart && <AdminSectionSkeleton chart />}
+    <ListSkeleton />
+  </div>
+)
+
+const CONTENT: Record<TabId, { Tab: (params: TabParams) => Promise<React.ReactElement>; skeleton: React.ReactElement }> = {
+  overview: { Tab: OverviewTab, skeleton: <NumbersSkeleton /> },
+  broadcasts: { Tab: BroadcastsTab, skeleton: <ListSkeleton /> },
+  announcements: { Tab: AnnouncementsTab, skeleton: <ListSkeleton /> },
+  'in-app': { Tab: InAppTab, skeleton: <NumbersSkeleton /> },
+  email: { Tab: EmailTab, skeleton: <NumbersSkeleton chart /> },
+  automations: { Tab: AutomationsTab, skeleton: <AdminFormSkeleton rows={8} /> },
+  templates: { Tab: TemplatesTab, skeleton: <ListSkeleton /> },
+  queue: { Tab: QueueTab, skeleton: <NumbersSkeleton /> },
+  contact: { Tab: ContactTab, skeleton: <ListSkeleton /> },
+}
+
+interface PageProps {
+  searchParams: Promise<{ tab?: string; status?: string; page?: string; q?: string }>
+}
+
+/** Reads the open tab only. Filters, search and page live in the address. */
 export default async function AdminCommunicationsPage({ searchParams }: PageProps) {
-  const params = await searchParams
-  const tab = params.tab === 'notifications' ? 'in-app' : params.tab || 'overview'
-
-  // Always fetch queue overview (header action + queue tab + email KPIs).
-  const queue = await AdminConsoleService.getEmailQueueOverview()
-
-  // Fetch per-tab data in parallel; each service degrades to empty fallbacks.
-  const [overview, emailHistory, volumeSeries, automationsState, lifecycleMetrics, templates, notificationEvents, contactMessages, announcementsData, broadcastsData, inAppData] =
-    await Promise.all([
-      tab === 'overview' ? CommunicationsService.getCommunicationsOverview() : Promise.resolve(null),
-      tab === 'email' || tab === 'queue'
-        ? CommunicationsService.getEmailHistory({
-            status: params.status,
-            search: params.q,
-            page: Number(params.page) || 1,
-            pageSize: 25,
-          })
-        : Promise.resolve(null),
-      tab === 'email' ? CommunicationsService.getEmailVolumeSeries(14) : Promise.resolve([]),
-      tab === 'automations' ? EmailAutomationsService.getState() : Promise.resolve(null),
-      tab === 'automations' ? CommunicationsService.getLifecycleMetrics() : Promise.resolve(null),
-      tab === 'templates' || tab === 'broadcasts' ? CommunicationsService.getTemplateList() : Promise.resolve([]),
-      tab === 'in-app' ? CommunicationsService.getNotificationEvents(50) : Promise.resolve([]),
-      tab === 'contact' ? CommunicationsService.getContactMessages(100) : Promise.resolve([]),
-      tab === 'announcements' ? AnnouncementsService.getAnnouncements({ limit: 100 }) : Promise.resolve({ announcements: [] }),
-      tab === 'broadcasts' ? BroadcastService.listBroadcasts(Number(params.page) || 1, 25) : Promise.resolve(null),
-      tab === 'in-app' ? InAppManagerService.listBroadcasts(Number(params.page) || 1, 25, params.status, params.q) : Promise.resolve(null),
-    ])
-
-  const contactMessagesTyped: ContactMessageItem[] = (contactMessages || []).map((c) => ({
-    id: String(c.id),
-    user_id: c.user_id ? String(c.user_id) : null,
-    name: String(c.name || 'Anonymous'),
-    email: String(c.email || ''),
-    subject: String(c.subject || 'Inquiry'),
-    category: String(c.category || 'general'),
-    message: String(c.message || ''),
-    status: (c.status as ContactMessageItem['status']) || 'new',
-    source: (c.source as ContactMessageItem['source']) || 'web_form',
-    admin_notes: c.admin_notes ? String(c.admin_notes) : null,
-    created_at: String(c.created_at || new Date().toISOString()),
-  }))
-
-  // Template list filtering (server-driven via searchParams).
-  const categoryFilter = params.category || 'all'
-  const templateSearch = params.tq || ''
-  const filteredTemplates = (templates || []).filter((tpl) => {
-    if (categoryFilter !== 'all' && tpl.category !== categoryFilter) return false
-    if (templateSearch.trim()) {
-      const q = templateSearch.trim().toLowerCase()
-      if (!`${tpl.name} ${tpl.key} ${tpl.trigger}`.toLowerCase().includes(q)) return false
-    }
-    return true
-  })
+  const { tab, status = '', q = '', page } = await searchParams
+  const active = toTabId(tab)
+  const { Tab, skeleton } = CONTENT[active]
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <AdminPageHeader
         title="Communications"
-        description="Unified management of email, templates, automations, notifications and contact inquiries."
+        description="Everything Prodily sends to learners, and what they write back."
         icon={Mail}
-        actions={<ProcessEmailQueueButton />}
       />
-
-      {/* Secondary navigation tabs */}
-      <nav aria-label="Communications sections" className="border-b border-admin-border flex gap-1 overflow-x-auto scrollbar-thin scrollbar-thumb-admin-border">
-        {TABS.map(({ key, label, icon: Icon, href }) => (
-          <Link
-            key={key}
-            href={href || `/admin/communications?tab=${key}`}
-            aria-current={tab === key ? 'page' : undefined}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium whitespace-nowrap rounded-t-lg transition-colors border-b-2 -mb-px ${
-              tab === key
-                ? 'border-admin-accent text-admin-accent bg-admin-accent-soft/50 font-semibold'
-                : 'border-transparent text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised/50'
-            }`}
-          >
-            <Icon className="w-4 h-4" /> {label}
-          </Link>
-        ))}
-      </nav>
-
-      {/* Overview */}
-      {tab === 'overview' && overview && <AdminCommunicationsOverview data={overview} />}
-
-      {/* Broadcasts */}
-      {tab === 'broadcasts' && (
-        <AdminBroadcastsView initialData={broadcastsData} templates={templates || []} />
-      )}
-
-      {/* Announcements */}
-      {tab === 'announcements' && (
-        <AdminAnnouncementsView initialAnnouncements={announcementsData.announcements} />
-      )}
-
-      {/* Email */}
-      {tab === 'email' && emailHistory && (
-        <AdminEmailDashboard
-          history={emailHistory}
-          volumeSeries={volumeSeries || []}
-          queueCounts={{
-            pending: queue.pendingCount,
-            delivered: queue.deliveredCount,
-            failed: queue.failedCount,
-            deadLetter: queue.deadLetterCount,
-          }}
-        />
-      )}
-
-      {/* Automations */}
-      {tab === 'automations' && automationsState && (
-        <AdminEmailAutomationsView initialState={automationsState} lifecycleMetrics={lifecycleMetrics} />
-      )}
-
-      {/* Templates */}
-      {tab === 'templates' && (
-        <AdminTemplateList templates={filteredTemplates} category={categoryFilter} search={templateSearch} />
-      )}
-
-      {/* Queue & Health */}
-      {tab === 'queue' && (
-        <div className="space-y-8">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <AdminKpiCard title="Pending Queue" value={queue.pendingCount} subtitle="Awaiting worker pickup" icon={Mail} iconColor="text-admin-warning" />
-            <AdminKpiCard title="Processing" value={queue.processingCount} subtitle="Currently dispatching" icon={RefreshCw} iconColor="text-admin-info" />
-            <AdminKpiCard title="Delivered (24h)" value={queue.deliveredCount} subtitle="Successfully delivered" icon={Mail} iconColor="text-admin-success" />
-            <AdminKpiCard title="Failed / Bounced" value={queue.failedCount} subtitle="Delivery failures" icon={Mail} iconColor="text-admin-danger" />
-          </div>
-
-          <div className="p-6 rounded-xl bg-admin-surface border border-admin-border space-y-4 shadow-xl">
-            <h2 className="text-sm font-semibold text-admin-fg">Event Routing Matrix</h2>
-            <div className="space-y-3 text-xs">
-              <div className="p-4 rounded-lg bg-admin-bg/60 border border-admin-border flex items-center justify-between">
-                <div>
-                  <p className="font-bold text-admin-fg">In-App Only (`lesson.completed`, `streak.updated`, `quiz.completed`, `review.completed`, `srs.review_due`, `capstone.submitted`, `capstone.reviewed`)</p>
-                  <p className="text-admin-fg-muted">Routed exclusively to the In-App Notification Center.</p>
-                </div>
-                <AdminStatusBadge status="published" label="In-App Only" />
-              </div>
-
-              <div className="p-4 rounded-lg bg-admin-bg/60 border border-admin-border flex items-center justify-between">
-                <div>
-                  <p className="font-bold text-admin-fg">In-App + Email (`user.registered`, `user.verified`, `password.reset_requested`, `module.completed`, `badge.earned`, `xp.level_up`, `certificate.generated`, `portfolio.published`, `fellow.granted`, `capstone.reviewed` when published)</p>
-                  <p className="text-admin-fg-muted">Routed to both In-App and the Email Queue (respecting user preferences and automation toggles).</p>
-                </div>
-                <AdminStatusBadge status="healthy" label="In-App + Email" />
-              </div>
-
-              <div className="p-4 rounded-lg bg-admin-bg/60 border border-admin-border flex items-center justify-between">
-                <div>
-                  <p className="font-bold text-admin-fg">Scheduled Automations (`learning.weekly_recap`, `learning.daily_reminder`, `lifecycle.d1_never_started`, `lifecycle.d3_started_not_finished`, `lifecycle.streak_broken`)</p>
-                  <p className="text-admin-fg-muted">Not events — dispatched by the scheduler on a cadence, not by learner activity. Lifecycle sequences run a 30% holdout (see the Automations tab).</p>
-                </div>
-                <AdminStatusBadge status="info" label="Scheduled" />
-              </div>
-            </div>
-          </div>
-
-          {emailHistory && <AdminQueueView history={emailHistory} />}
-        </div>
-      )}
-
-      {/* In-App Notifications Manager */}
-      {tab === 'in-app' && (
-        <AdminInAppNotificationView
-          initialBroadcasts={inAppData?.broadcasts || []}
-          initialMetrics={
-            inAppData?.metrics || {
-              totalCreated: 0,
-              totalDelivered: 0,
-              totalRead: 0,
-              averageReadRate: 0,
-              scheduledCount: 0,
-              draftCount: 0,
-            }
-          }
-          diagnosticEvents={notificationEvents || []}
-        />
-      )}
-
-      {/* Contact inbox */}
-      {tab === 'contact' && <AdminContactInbox initialMessages={contactMessagesTyped} />}
+      <AdminLinkTabs
+        label="Communications sections"
+        active={active}
+        tabs={TABS.map((item) => ({ ...item, href: `/admin/communications?tab=${item.id}` }))}
+      />
+      <Suspense key={active} fallback={skeleton}>
+        <Tab status={status} search={q} page={Number(page) || 1} />
+      </Suspense>
     </div>
   )
 }

@@ -15,6 +15,8 @@ vi.mock('@/lib/api/client', () => ({
   apiPost: (...args: unknown[]) => apiPost(...args),
 }))
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+
 import { AdminNudgeReadoutCard, formatLift } from '@/components/admin/dashboard/AdminNudgeReadoutCard'
 import { AdminLifecyclePreviewButton } from '@/components/admin/communications/AdminLifecyclePreviewButton'
 
@@ -46,11 +48,16 @@ const readout = (over: Partial<AdminNudgeReadout>): AdminNudgeReadout => ({
   ...over,
 })
 
-const cells = (key: string) =>
-  Array.from(container.querySelectorAll(`tr[data-nudge="${key}"] td`)).map((td) => td.textContent)
+/** The numbers in the table row of one email. */
+const cells = (name: string) => {
+  const row = Array.from(container.querySelectorAll('tbody tr')).find((tr) => tr.textContent?.startsWith(name))
+  return Array.from(row?.querySelectorAll('td') ?? [])
+    .slice(1)
+    .map((td) => td.textContent)
+}
 
 describe('AdminNudgeReadoutCard', () => {
-  it('shows sent, held out, reminded, both rates and the lift per nudge', () => {
+  it('shows who got the email, who did not, and how both groups did', () => {
     act(() =>
       root.render(
         <AdminNudgeReadoutCard
@@ -72,13 +79,13 @@ describe('AdminNudgeReadoutCard', () => {
       ),
     )
 
-    expect(cells('nudge.portfolio_ready')).toEqual(['240', '100', '80', '25.0%', '10.0%', '+15.0 pts'])
-    expect(cells('nudge.fellow_eligible')).toEqual(['50', '20', '5', '10.0%', '15.0%', '−5.0 pts'])
-    expect(container.textContent).toContain('currently public (not time-bound)')
-    expect(container.textContent).toContain('requested Fellow within 14 days')
+    expect(cells('Portfolio ready')).toEqual(['240', '80', '100', '25.0%', '10.0%', '+15.0 points'])
+    expect(cells('Fellow eligible')).toEqual(['50', '5', '20', '10.0%', '15.0%', '−5.0 points'])
+    expect(container.textContent).toContain('Counts people whose portfolio is public now.')
+    expect(container.textContent).toContain('Counts people who asked for the Fellow title within 14 days.')
   })
 
-  it('shows n/a with an explanation instead of a zero lift when nobody is held out', () => {
+  it('never shows 0% for a group with nobody in it', () => {
     act(() =>
       root.render(
         <AdminNudgeReadoutCard
@@ -100,52 +107,32 @@ describe('AdminNudgeReadoutCard', () => {
       ),
     )
 
-    const liftCell = container.querySelector('tr[data-nudge="nudge.portfolio_ready"] td:last-child')!
-    expect(liftCell.textContent).toContain('n/a')
-    expect(liftCell.textContent).not.toContain('pts')
-    expect(liftCell.textContent).toContain('No holdout group yet')
-    expect(liftCell.querySelector('[title="No holdout group yet"]')).not.toBeNull()
-    expect(liftCell.className).toContain('text-admin-fg-muted')
-    // A measured lift of zero is still a number.
-    expect(cells('nudge.fellow_eligible').slice(-1)).toEqual(['0.0 pts'])
+    expect(cells('Portfolio ready').slice(-2)).toEqual(['Nobody yet', 'Nothing to compare yet'])
+    // A measured difference of zero is still a number.
+    expect(cells('Fellow eligible').slice(-1)).toEqual(['0.0 points'])
   })
 
-  it('gates retiring the manual campaign scripts (B12), never the holdout', () => {
+  it('says when the campaigns sent by hand can stop, and never that the comparison can', () => {
     act(() => root.render(<AdminNudgeReadoutCard retireReady={false} nudges={[readout({})]} />))
-    let line = container.querySelector('[data-testid="nudge-retire-line"]')!
-    expect(line.getAttribute('data-ready')).toBe('false')
-    expect(line.className).toContain('text-admin-fg-muted')
-    expect(line.textContent).toContain('Keep the manual scripts')
-    expect(line.textContent).toContain('≥200 treated users')
+    expect(container.textContent).toContain('Keep sending these campaigns by hand for now.')
+    expect(container.textContent).toContain('200 people')
 
     act(() => root.render(<AdminNudgeReadoutCard retireReady nudges={[readout({ ready: true })]} />))
-    line = container.querySelector('[data-testid="nudge-retire-line"]')!
-    expect(line.getAttribute('data-ready')).toBe('true')
-    expect(line.textContent).toContain('Ready to retire the manual campaign scripts')
-    expect(line.querySelector('svg')?.getAttribute('class')).toContain('text-admin-success')
-    expect(container.textContent?.toLowerCase()).not.toContain('retire the holdout')
+    expect(container.textContent).toContain('You can stop sending these campaigns by hand.')
+    expect(container.textContent).not.toMatch(/holdout|treated|retire/i)
   })
 
-  it('uses readable text tokens and sizes for informational text', () => {
-    act(() => root.render(<AdminNudgeReadoutCard retireReady nudges={[readout({})]} />))
-    expect(container.innerHTML).not.toContain('text-admin-fg-subtle')
-    expect(container.innerHTML).not.toContain('text-[10px]')
-    const line = container.querySelector('[data-testid="nudge-retire-line"]')!
-    expect(line.className).toContain('text-xs')
-    expect(line.className).not.toContain('text-admin-success')
-  })
-
-  it('shows a warning instead of a zero table when the readout failed', () => {
+  it('shows a warning instead of a zero table when the numbers could not be read', () => {
     act(() => root.render(<AdminNudgeReadoutCard retireReady={false} failed nudges={[readout({})]} />))
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('could not be loaded')
     expect(container.querySelector('table')).toBeNull()
-    expect(container.querySelector('[data-testid="nudge-retire-line"]')).toBeNull()
+    expect(container.textContent).not.toContain('by hand')
   })
 
-  it('formats lift in signed percentage points', () => {
-    expect(formatLift(0.123)).toBe('+12.3 pts')
-    expect(formatLift(-0.02)).toBe('−2.0 pts')
-    expect(formatLift(0)).toBe('0.0 pts')
+  it('formats a difference in signed percentage points', () => {
+    expect(formatLift(0.123)).toBe('+12.3 points')
+    expect(formatLift(-0.02)).toBe('−2.0 points')
+    expect(formatLift(0)).toBe('0.0 points')
   })
 })
 
@@ -189,9 +176,10 @@ describe('AdminLifecyclePreviewButton', () => {
     const result = container.querySelector('[data-testid="lifecycle-preview-result"]')!
     expect(result).toBeTruthy()
     const text = result.textContent ?? ''
-    expect(text).toContain('Lifecycle queued7')
-    expect(text).toContain('Lifecycle held out2')
-    expect(text).toContain('Nudges held out3')
+    expect(text).toContain('Come-back emails7')
+    expect(text).toContain('Come-back emails left out on purpose2')
+    expect(text).toContain('Next-step emails left out on purpose3')
+    expect(text).toContain('Nothing was sent or saved.')
     expect(text).toContain('lifecycle.inactive_3d4')
     expect(text).toContain('Portfolio ready5')
     expect(text).toContain('nudge.fellow_eligible1')
