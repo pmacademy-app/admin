@@ -1,7 +1,7 @@
 import { revalidatePath } from 'next/cache'
 import { NextResponse } from 'next/server'
 import { logAdminAction } from '@/lib/admin/guard'
-import { isSendableTemplate, NOT_SENDABLE_REASON } from '@/lib/admin/template-gate'
+import { notSendableReason } from '@/lib/admin/template-gate'
 import { createTemplateSchema } from '@/lib/admin/template-schemas'
 import { createTemplate } from '@/lib/admin/template-service'
 import { requireAdmin } from '@/lib/api/actor'
@@ -29,11 +29,11 @@ export const POST = withRoute(
     })
     revalidatePath('/admin/communications')
 
-    const sendable = isSendableTemplate(key)
+    const reason = notSendableReason(key)
     return NextResponse.json({
       success: true,
-      message: sendable ? 'Template saved.' : `Template saved. ${NOT_SENDABLE_REASON}`,
-      data: { ...data, sendable },
+      message: reason ? `Template saved. ${reason}` : 'Template saved.',
+      data: { ...data, sendable: reason === null },
     })
   }
 )

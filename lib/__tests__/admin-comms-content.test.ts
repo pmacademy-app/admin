@@ -179,6 +179,10 @@ describe('pausing one email', () => {
     expect((await toggle('auth.welcome', true)).status).toBe(200)
   })
 
+  it('says that the password reset is always on', async () => {
+    expect(await toggle('auth.password_reset', true)).toMatchObject({ status: 409, body: { code: 'TEMPLATE_LOCKED' } })
+  })
+
   it.each([
     ['auth.verify_email', true, 409],
     ['admin.direct_message', true, 409],
@@ -208,6 +212,25 @@ describe('the template list', () => {
       notSendableReason: expect.stringContaining('cannot send'),
       requiredVariables: ['userName'],
     })
+  })
+
+  it('says why the emails with a personal link cannot be sent from here', async () => {
+    expect(await find('auth.password_reset')).toMatchObject({
+      sendable: false,
+      canBroadcast: false,
+      notSendableReason: 'Only the learner can ask for a password reset, on the sign-in page.',
+    })
+    expect(await find('auth.email_change_verify')).toMatchObject({ sendable: false, canBroadcast: false })
+    expect(await find('auth.verify_email')).toMatchObject({ sendable: true, canBroadcast: false })
+  })
+
+  it('gives the time the live text changed, not the time of a draft', async () => {
+    useTemplate('auth.welcome', [[1, 'published'], [2, 'draft']])
+    db.tables.notification_template_versions.forEach((version, n) => {
+      version.updated_at = `2026-12-0${n + 1}T00:00:00.000Z`
+    })
+    expect((await find('auth.welcome'))?.liveUpdatedAt).toBe('2026-12-01T00:00:00.000Z')
+    expect((await find('learning.weekly_recap'))?.liveUpdatedAt).toBeNull()
   })
 
   it('does not hide custom templates when they cannot be read', async () => {

@@ -10,9 +10,15 @@ import { RouteError } from '@/lib/api/with-route'
 import { AUTOMATION_METADATA, EmailAutomationsService } from '@/lib/notifications/automations/service'
 import type { EmailAutomationKey } from '@/lib/notifications/automations/types'
 import { createServiceRoleClient } from '@/lib/supabase'
+import { assertUnchanged } from './seen-version'
 import { extractVariableTokens, TEMPLATE_VARIABLES } from './template-variables'
 
-export const NOT_SENDABLE_REASON = 'The learner site cannot send this template yet.'
+const UNKNOWN_TO_LEARNER_SITE = 'The learner site cannot send this template yet.'
+/** Emails around a personal link that only the learner can ask for. */
+const LEARNER_REQUESTED: Record<string, string> = {
+  'auth.password_reset': 'Only the learner can ask for a password reset, on the sign-in page.',
+  'auth.email_change_verify': 'This email only goes out when a learner changes their address in Settings.',
+}
 export const SUBJECT_OVERRIDE_REASON =
   'A custom subject is not supported: the email goes out with the subject of its template. Clear the custom subject, or edit the template.'
 
@@ -36,14 +42,17 @@ export interface TemplateRequirements {
   optional: string[]
 }
 
-export function isSendableTemplate(key: string): boolean {
-  return AUTOMATION_METADATA.some((item) => item.key === key)
+/** Why an admin cannot send this template, or null when they can. */
+export function notSendableReason(key: string): string | null {
+  if (LEARNER_REQUESTED[key]) return LEARNER_REQUESTED[key]
+  return AUTOMATION_METADATA.some((item) => item.key === key) ? null : UNKNOWN_TO_LEARNER_SITE
 }
 
+export const isSendableTemplate = (key: string): boolean => notSendableReason(key) === null
+
 export function assertSendableTemplate(key: string): void {
-  if (!isSendableTemplate(key)) {
-    throw new RouteError(409, 'TEMPLATE_NOT_SENDABLE', NOT_SENDABLE_REASON, { templateKey: key })
-  }
+  const reason = notSendableReason(key)
+  if (reason) throw new RouteError(409, 'TEMPLATE_NOT_SENDABLE', reason, { templateKey: key })
 }
 
 export interface PublishedVersion {
@@ -63,25 +72,30 @@ export function requirementsOf(key: string, published: PublishedVersion | null):
   return { required, optional }
 }
 
-/** What the template needs, or null when there is no such template. Throws on a failed read. */
-export async function getTemplateRequirements(key: string): Promise<TemplateRequirements | null> {
+/** The edited text learners get, or null while they get the built-in one. Throws on a failed read. */
+async function readPublishedVersion(key: string): Promise<(PublishedVersion & { updated_at: string }) | null> {
   const { data, error } = await createServiceRoleClient()
     .from('notification_templates')
     .select('id')
     .eq('template_key', key)
     .maybeSingle()
   if (error) throw new Error(`The template could not be read: ${error.message}`)
-  if (!data) return requirementsOf(key, null)
+  if (!data) return null
   const { data: published, error: versionError } = await createServiceRoleClient()
     .from('notification_template_versions')
-    .select('subject_line, body_html, body_text')
+    .select('subject_line, body_html, body_text, updated_at')
     .eq('template_id', data.id)
     .eq('status', 'published')
     .order('version', { ascending: false })
     .limit(1)
     .maybeSingle()
   if (versionError) throw new Error(`The template could not be read: ${versionError.message}`)
-  return requirementsOf(key, published)
+  return published
+}
+
+/** What the template needs, or null when there is no such template. Throws on a failed read. */
+export async function getTemplateRequirements(key: string): Promise<TemplateRequirements | null> {
+  return requirementsOf(key, await readPublishedVersion(key))
 }
 
 const isBlank = (value: unknown): boolean =>
@@ -167,13 +181,20 @@ export const canBroadcastTemplate = (key: string, requirements: TemplateRequirem
   isSendableTemplate(key) && missingForBroadcast(requirements).length === 0
 
 /** Everything that must hold before a broadcast is scheduled or sent. */
-export async function assertBroadcastTemplate(broadcast: {
-  template_key: string
-  subject_override: string | null
-}): Promise<void> {
+export async function assertBroadcastTemplate(
+  broadcast: { template_key: string; subject_override: string | null },
+  expectedUpdatedAt?: string | null
+): Promise<void> {
   assertSendableTemplate(broadcast.template_key)
   assertNoSubjectOverride(broadcast.subject_override)
-  const requirements = await getTemplateRequirements(broadcast.template_key)
+  const published = await readPublishedVersion(broadcast.template_key)
+  assertUnchanged(
+    'templateUpdatedAt',
+    published?.updated_at ?? null,
+    expectedUpdatedAt,
+    'The template was edited after you opened this broadcast. Refresh, check the email, then try again.'
+  )
+  const requirements = requirementsOf(broadcast.template_key, published)
   if (!requirements) {
     throw new RouteError(409, 'TEMPLATE_NOT_SENDABLE', 'This template no longer exists. Pick another one.')
   }

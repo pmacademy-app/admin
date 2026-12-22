@@ -5,8 +5,12 @@
  * meantime (sent, picked up, retried by someone else) is never sent a second time.
  */
 import { RouteError } from '@/lib/api/with-route'
+import { PRIORITY_MATRIX } from '@/lib/notifications/constants'
+import { getBatchUserNotificationPreferences, isChannelEnabledByPreferences } from '@/lib/notifications/preferences/defaults'
 import { AUTH_EMAIL_EXPIRED_RETRY_MESSAGE, isExpiredAuthQueueRow } from '@/lib/notifications/queue/helpers'
+import type { NotificationCategory } from '@/lib/notifications/types'
 import { createServiceRoleClient } from '@/lib/supabase'
+import { statusOf } from './broadcast-state'
 import type { RecordAudit } from './comms-route'
 import { pluralize } from './format'
 import { ATTENTION_WINDOW_DAYS, FAILED_EMAIL_STATUSES } from './ops-signals'
@@ -18,16 +22,21 @@ const RETRY_ALL_LIMIT = 200
 const STALE_PROCESSING_MS = 15 * 60_000
 const DAY_MS = 86_400_000
 const NEXT_RUN = 'The learner site sends them with its next run, usually within 5 minutes.'
-const COLUMNS = 'id, to_email, template_key, template_variables, status, processing_at, broadcast_id'
+const COLUMNS =
+  'id, user_id, to_email, template_key, template_variables, event_type, priority, status, skipped_reason, processing_at, broadcast_id'
 
 export type FailedStatus = (typeof FAILED_EMAIL_STATUSES)[number]
 
 interface QueueItem {
   id: string
+  user_id: string
   to_email: string
   template_key: string
   template_variables: unknown
+  event_type: string
+  priority: number
   status: string
+  skipped_reason: string | null
   processing_at: string | null
   broadcast_id: string | null
 }
@@ -36,6 +45,8 @@ export interface RetryResult {
   retried: number
   /** The address unsubscribed or bounced. These rows are marked as suppressed. */
   suppressed: number
+  /** The person turned these emails off. These rows are marked as skipped. */
+  optedOut: number
   /** Sign-in emails whose link no longer works. */
   expired: number
   /** They belong to a broadcast that was cancelled. */
@@ -56,7 +67,7 @@ export interface RetryAllResult extends RetryResult {
 const failure = (what: string, error: { message: string }) => new Error(`${what}: ${error.message}`)
 
 /** These two always go out: without them a person cannot get into their account. */
-const ignoresSuppression = (templateKey: string) =>
+const isSignInEmail = (templateKey: string) =>
   templateKey === 'auth.verify_email' || templateKey === 'auth.password_reset'
 
 async function readSuppressed(items: QueueItem[]): Promise<Set<string>> {
@@ -70,17 +81,46 @@ async function readSuppressed(items: QueueItem[]): Promise<Set<string>> {
   return found
 }
 
+/** The switches an email obeys. They are the ones its sender checked when it was first queued. */
+function categoriesOf({ template_key: key, event_type }: QueueItem): NotificationCategory[] {
+  if (event_type === 'admin.broadcast') {
+    return ['learning', 'product_updates', ...(key.startsWith('marketing.') ? (['marketing'] as const) : [])]
+  }
+  if (event_type === 'admin.manual_trigger') return ['learning']
+  if (key.startsWith('auth.')) return ['security']
+  if (key === 'achievement.certificate') return ['certificates']
+  if (key === 'achievement.portfolio_published' || key.startsWith('nudge.')) return ['portfolio']
+  return [key.startsWith('achievement.') ? 'achievements' : 'learning']
+}
+
+/** The emails whose person turned them off, then or since. */
+async function readOptedOut(items: QueueItem[]): Promise<Set<QueueItem>> {
+  const optional = items.filter(
+    (item) => !isSignInEmail(item.template_key) && item.priority !== PRIORITY_MATRIX.critical.numericValue
+  )
+  const found = new Set<QueueItem>()
+  for (const chunk of chunkIds(optional)) {
+    const userIds = chunk.map((item) => item.user_id)
+    const preferences = await getBatchUserNotificationPreferences(createServiceRoleClient(), userIds, { strict: true })
+    for (const item of chunk) {
+      const theirs = preferences.get(item.user_id)
+      const isOff = theirs && categoriesOf(item).some((category) => !isChannelEnabledByPreferences(theirs, category, 'email'))
+      if (isOff || item.skipped_reason === 'opted_out') found.add(item)
+    }
+  }
+  return found
+}
+
 async function readCancelledBroadcasts(items: QueueItem[]): Promise<Set<string>> {
   const ids = [...new Set(items.flatMap((item) => item.broadcast_id ?? []))]
   const found = new Set<string>()
   for (const chunk of chunkIds(ids)) {
     const { data, error } = await createServiceRoleClient()
       .from('email_broadcasts')
-      .select('id')
+      .select('id, status, recipient_filters')
       .in('id', chunk)
-      .eq('status', 'cancelled')
     if (error) throw failure('The broadcasts could not be read', error)
-    for (const row of data) found.add(row.id)
+    for (const row of data) if (statusOf(row) === 'cancelled') found.add(row.id)
   }
   return found
 }
@@ -105,24 +145,30 @@ async function updateClaimed(items: QueueItem[], statuses: string[], changes: Re
 }
 
 async function requeue(items: QueueItem[], statuses: string[], recordAudit: RecordAudit): Promise<RetryResult> {
-  const [suppressedEmails, cancelledBroadcasts] = await Promise.all([readSuppressed(items), readCancelledBroadcasts(items)])
+  const [suppressedEmails, cancelledBroadcasts, turnedOff] = await Promise.all([
+    readSuppressed(items),
+    readCancelledBroadcasts(items),
+    readOptedOut(items),
+  ])
 
   const eligible: QueueItem[] = []
   const suppressed: QueueItem[] = []
+  const optedOut: QueueItem[] = []
   let expired = 0
   let cancelled = 0
   for (const item of items) {
     if (isExpiredAuthQueueRow(item.template_key, item.template_variables)) expired++
     else if (item.broadcast_id && cancelledBroadcasts.has(item.broadcast_id)) cancelled++
-    else if (!ignoresSuppression(item.template_key) && suppressedEmails.has(item.to_email.trim().toLowerCase())) {
+    else if (!isSignInEmail(item.template_key) && suppressedEmails.has(item.to_email.trim().toLowerCase())) {
       suppressed.push(item)
-    } else eligible.push(item)
+    } else if (turnedOff.has(item)) optedOut.push(item)
+    else eligible.push(item)
   }
-  if (eligible.length + suppressed.length > 0) {
-    await recordAudit({ emails: eligible.length, suppressed: suppressed.length, expired, cancelled })
-  }
+  const counts = { suppressed: suppressed.length, optedOut: optedOut.length, expired, cancelled }
+  if (eligible.length + suppressed.length + optedOut.length > 0) await recordAudit({ emails: eligible.length, ...counts })
 
   await updateClaimed(suppressed, statuses, { status: 'suppressed', skipped_reason: 'email_suppressed' })
+  await updateClaimed(optedOut, statuses, { status: 'skipped', skipped_reason: 'opted_out' })
   const retried = await updateClaimed(eligible, statuses, {
     status: 'pending',
     attempt_count: 0,
@@ -134,13 +180,14 @@ async function requeue(items: QueueItem[], statuses: string[], recordAudit: Reco
     next_retry_at: null,
     processing_at: null,
   })
-  return { retried, suppressed: suppressed.length, expired, cancelled, changed: eligible.length - retried }
+  return { retried, ...counts, changed: eligible.length - retried }
 }
 
 /** One sentence for each group that was left out. */
 function leftOut(result: RetryResult): string[] {
   const notes: string[] = []
   if (result.suppressed) notes.push(`${pluralize(result.suppressed, 'address', 'addresses')} unsubscribed or bounced, so nothing is sent there.`)
+  if (result.optedOut) notes.push(`${pluralize(result.optedOut, 'person', 'people')} turned these emails off, so nothing is sent to them.`)
   if (result.expired) notes.push(`${pluralize(result.expired, 'sign-in email')} expired. Ask the learner to request a new one.`)
   if (result.cancelled) notes.push(`${pluralize(result.cancelled, 'email')} belonged to a cancelled broadcast.`)
   if (result.changed) notes.push(`${pluralize(result.changed, 'email')} changed status in the meantime.`)
@@ -244,6 +291,7 @@ export async function retryOne(id: string, recordAudit: RecordAudit): Promise<{ 
   if (result.suppressed) {
     throw new RouteError(409, 'RECIPIENT_SUPPRESSED', `Not sent: ${item.to_email} unsubscribed or bounced.`)
   }
+  if (result.optedOut) throw new RouteError(409, 'RECIPIENT_OPTED_OUT', 'Not sent: this person turned these emails off.')
   if (result.cancelled) throw new RouteError(409, 'BROADCAST_CANCELLED', 'Not sent: the broadcast it belongs to was cancelled.')
   if (result.changed) throw new RouteError(409, 'CONFLICT', 'The status of this email just changed. Refresh and look again.')
   return { message: `The email to ${item.to_email} is back in the queue. It goes out with the next run, usually within 5 minutes.` }

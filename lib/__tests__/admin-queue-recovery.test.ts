@@ -120,11 +120,53 @@ describe('retry all', () => {
     expect([1, 2, 3, 4].map(statusOf)).toEqual(['suppressed', 'failed', 'failed', 'pending'])
   })
 
-  it('changes nothing when the suppressed addresses cannot be read', async () => {
-    useRows(email(1))
-    db.fail('email_suppressions')
+  it.each(['email_suppressions', 'user_notification_preferences'])('changes nothing when %s cannot be read', async (table) => {
+    useRows(email(1, { user_id: uuid(201) }))
+    db.fail(table)
     expect((await run()).status).toBe(500)
     expect(statusOf(1)).toBe('failed')
+  })
+
+  it('leaves out people who turned these emails off since, and nobody else', async () => {
+    db.tables.user_notification_preferences = [
+      { user_id: uuid(201), all_notifications: true, all_email: true, learning_email: false },
+      { user_id: uuid(202), all_notifications: true, all_email: true, achievements_email: false },
+      { user_id: uuid(203), all_notifications: true, all_email: false },
+    ]
+    useRows(
+      email(1, { status: 'dead_letter', user_id: uuid(201) }),
+      email(2, { user_id: uuid(202) }),
+      email(3, { user_id: uuid(202), template_key: 'achievement.badge_earned' }),
+      email(4, { user_id: uuid(203), template_key: 'auth.welcome' }),
+      email(5, { user_id: uuid(203), template_key: 'auth.verify_email' }),
+      email(6, { user_id: uuid(203), priority: 1 }),
+      // An email from an admin follows the learning switch, whatever its template is.
+      email(7, { user_id: uuid(202), template_key: 'achievement.badge_earned', event_type: 'admin.manual_trigger' })
+    )
+    const { body } = await run()
+    expect(body).toMatchObject({ retried: 4, optedOut: 3, suppressed: 0 })
+    expect(body.message).toContain('3 people turned these emails off')
+    expect([1, 2, 3, 4, 5, 6, 7].map(statusOf)).toEqual(['skipped', 'pending', 'skipped', 'skipped', 'pending', 'pending', 'pending'])
+    expect(db.tables.email_queue[0].skipped_reason).toBe('opted_out')
+  })
+
+  it('checks a broadcast against the same switches as when it was sent', async () => {
+    db.tables.user_notification_preferences = [
+      { user_id: uuid(201), all_notifications: true, all_email: true, learning_email: true, product_updates_email: false },
+    ]
+    useRows(email(1, { user_id: uuid(201), event_type: 'admin.broadcast' }), email(2, { user_id: uuid(202), event_type: 'admin.broadcast' }))
+    expect((await run()).body).toMatchObject({ retried: 1, optedOut: 1 })
+    expect([1, 2].map(statusOf)).toEqual(['skipped', 'pending'])
+  })
+
+  it('leaves a broadcast cancelled that the learner site has written over', async () => {
+    db.tables.email_broadcasts.push({
+      id: uuid(50),
+      status: 'completed',
+      recipient_filters: { userIds: [], sourceFilters: {}, cancelledAt: ago(HOUR) },
+    })
+    useRows(email(1, { broadcast_id: uuid(50) }))
+    expect(await run()).toMatchObject({ status: 409, body: { code: 'NOTHING_RETRIED', cancelled: 1 } })
   })
 
   it('works in runs of 200 and says how many are left', async () => {
@@ -181,6 +223,12 @@ describe('retry one', () => {
     useRows(email(1, { status, ...changes }))
     expect(await run()).toMatchObject({ status: 409, body: { code } })
     expect(statusOf(1)).toBe(status)
+  })
+
+  it('refuses a person who was left out of a broadcast because they opted out', async () => {
+    useRows(email(1, { status: 'skipped', skipped_reason: 'opted_out', event_type: 'admin.broadcast' }))
+    expect(await run()).toMatchObject({ status: 409, body: { code: 'RECIPIENT_OPTED_OUT' } })
+    expect(statusOf(1)).toBe('skipped')
   })
 
   it('takes one that got stuck while sending', async () => {

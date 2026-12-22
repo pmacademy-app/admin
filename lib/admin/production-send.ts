@@ -2,13 +2,13 @@
  * One real email to one learner.
  *
  * This app checks the request, queues the email and asks the learner site to send it. The same
- * request within ten minutes finds the email it queued the first time instead of a second one.
+ * email to the same person within ten minutes finds the first one, whoever sent it.
  */
 import { RouteError } from '@/lib/api/with-route'
 import { renderEmailTemplate } from '@/emails'
 import { enqueueNotificationItem, type EnqueueRefusal } from '@/lib/notifications/queue/processor'
 import { createServiceRoleClient } from '@/lib/supabase'
-import { actionKey } from './action-key'
+import { actionPrefix, EARLIER_ROWS, isRepeat, nextActionKey } from './action-key'
 import type { RecordAudit } from './comms-route'
 import { emailQueueNotice, runEmailQueue } from './cron-trigger'
 import {
@@ -21,11 +21,10 @@ import {
 } from './template-gate'
 
 export interface ProductionSendInput {
-  adminId: string
   targetUserId: string
   templateKey: string
   customVariables?: Record<string, string | number | boolean>
-  /** Stable for one click. Without it, the same request within ten minutes counts as one. */
+  /** Stable for one click. A new one asks for the email again, also within ten minutes. */
   idempotencyKey?: string
 }
 
@@ -50,6 +49,8 @@ interface QueueRow {
   error_message: string | null
   skipped_reason: string | null
 }
+
+const QUEUE_COLUMNS = 'id, status, error_message, skipped_reason'
 
 const learnerSiteUrl = () => process.env.LEARNER_SITE_URL?.replace(/\/$/, '') || 'https://prodily.app'
 
@@ -109,11 +110,32 @@ async function createSignInLink(email: string, appUrl: string): Promise<string> 
 async function readQueueRow(column: 'id' | 'idempotency_key', value: string): Promise<QueueRow | null> {
   const { data, error } = await createServiceRoleClient()
     .from('email_queue')
-    .select('id, status, error_message, skipped_reason')
+    .select(QUEUE_COLUMNS)
     .eq(column, value)
     .maybeSingle()
   if (error) throw new Error(`The email queue could not be read: ${error.message}`)
   return data
+}
+
+/** The email this request would repeat, or the key to queue a new one under. */
+async function findRepeat(input: ProductionSendInput): Promise<{ earlier: QueueRow | null; idempotencyKey: string }> {
+  const { targetUserId, templateKey, customVariables = {} } = input
+  const prefix = actionPrefix('admin-prod', [targetUserId, templateKey, Object.entries(customVariables).sort()])
+  if (input.idempotencyKey) {
+    const idempotencyKey = `${prefix}${input.idempotencyKey}`
+    return { earlier: await readQueueRow('idempotency_key', idempotencyKey), idempotencyKey }
+  }
+  const { data, error } = await createServiceRoleClient()
+    .from('email_queue')
+    .select(`${QUEUE_COLUMNS}, created_at`)
+    .like('idempotency_key', `${prefix}%`)
+    .order('created_at', { ascending: false })
+    .order('id')
+    .limit(EARLIER_ROWS)
+  if (error) throw new Error(`The email queue could not be read: ${error.message}`)
+  // One that was refused or failed never reached the person, so it does not count.
+  const earlier = data.find((row) => isRepeat(row.created_at) && !STOPPED[row.status]) ?? null
+  return { earlier, idempotencyKey: nextActionKey(prefix, data[0]) }
 }
 
 /** Everything the email shows. Values set on the server always win over the ones in the request. */
@@ -187,13 +209,8 @@ export async function sendProductionEmail(
   const recipient = await loadRecipient(input.targetUserId)
   await assertEmailSwitchedOn(input.templateKey)
 
-  const { adminId, targetUserId, templateKey, customVariables = {} } = input
-  const idempotencyKey = input.idempotencyKey
-    ? `admin-prod-${adminId}-${input.idempotencyKey}`
-    : actionKey('admin-prod', { adminId, targetUserId, templateKey, customVariables })
-
   // Looked up before anything is prepared: a second sign-in link would break the first one.
-  const earlier = await readQueueRow('idempotency_key', idempotencyKey)
+  const { earlier, idempotencyKey } = await findRepeat(input)
   const { row: queued, alreadyQueued } = earlier
     ? { row: earlier, alreadyQueued: true }
     : await queueEmail(input, recipient, idempotencyKey, recordAudit)

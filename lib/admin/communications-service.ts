@@ -27,7 +27,7 @@ import {
   type NudgeEventRow,
 } from './nudge-readout'
 import type { ProofNudgeKey } from '@/lib/growth/proof-nudges'
-import { canBroadcastTemplate, isSendableTemplate, NOT_SENDABLE_REASON, requirementsOf, type PublishedVersion } from './template-gate'
+import { canBroadcastTemplate, notSendableReason, requirementsOf, type PublishedVersion } from './template-gate'
 import {
   TEMPLATE_SAMPLE_VARIABLES,
   TEMPLATE_VARIABLE_CATALOG,
@@ -98,6 +98,8 @@ export interface AdminTemplateListItem {
   requiredVariables: string[]
   /** Switched off under Automations. Null when the settings could not be read. */
   isPaused: boolean | null
+  /** When the text learners get was last changed. Null while they get the built-in one. */
+  liveUpdatedAt: string | null
 }
 
 export interface AdminTemplateDetail {
@@ -210,8 +212,10 @@ function templateDisplayName(key: string): string {
     .join(' ')
 }
 
-const sendableFlags = (key: string) =>
-  isSendableTemplate(key) ? { sendable: true } : { sendable: false, notSendableReason: NOT_SENDABLE_REASON }
+const sendableFlags = (key: string) => {
+  const reason = notSendableReason(key)
+  return reason ? { sendable: false, notSendableReason: reason } : { sendable: true }
+}
 
 /** Throws on a failed read, so a missing template never hides a database problem. */
 function readOrThrow<T>({ data, error }: { data: T; error: { message: string } | null }, what: string): T {
@@ -384,10 +388,10 @@ export class CommunicationsService {
           .order('id')
           .range(from, to)
       ),
-      fetchAllRows<PublishedVersion & { template_id: string | null }>((from, to) =>
+      fetchAllRows<PublishedVersion & { template_id: string | null; updated_at: string }>((from, to) =>
         supabase
           .from('notification_template_versions')
-          .select('template_id, subject_line, body_html, body_text')
+          .select('template_id, subject_line, body_html, body_text, updated_at')
           .eq('status', 'published')
           .order('version', { ascending: false })
           .order('id')
@@ -409,6 +413,7 @@ export class CommunicationsService {
         canBroadcast: canBroadcastTemplate(key, requirements),
         requiredVariables: requirements.required,
         isPaused: automations ? enabledByKey.get(key) === false : null,
+        liveUpdatedAt: live?.updated_at ?? null,
       }
     }
 

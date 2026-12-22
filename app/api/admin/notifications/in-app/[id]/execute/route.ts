@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { auditFirst, sendLimit } from '@/lib/admin/comms-route'
+import { auditFirst, seenVersions, sendLimit } from '@/lib/admin/comms-route'
 import { InAppManagerService } from '@/lib/admin/in-app-manager-service'
 import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
@@ -12,6 +12,7 @@ export const maxDuration = 60
 const bodySchema = z.object({
   expectedCount: z.number().int().min(0).optional(),
   confirmStale: z.boolean().optional(),
+  expectedUpdatedAt: seenVersions.expectedUpdatedAt,
 })
 
 /** POST /api/admin/notifications/in-app/[id]/execute: send to everyone who does not have it yet */

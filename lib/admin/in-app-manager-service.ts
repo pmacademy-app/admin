@@ -6,7 +6,6 @@
  * cut off after a while, so scheduling is limited to `SCHEDULE_LIMIT` people.
  */
 
-import { randomUUID } from 'node:crypto'
 import { RouteError } from '@/lib/api/with-route'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { globalFeatureFlagService } from '@/lib/notifications/feature-flags/service'
@@ -15,9 +14,10 @@ import { getBatchUserNotificationPreferences } from '@/lib/notifications/prefere
 import type { UserNotificationPreferences } from '@/lib/notifications/preferences/types'
 import type { NotificationPriorityLevel } from '@/lib/notifications/types'
 import { createServiceRoleClient } from '@/lib/supabase'
-import { actionKey } from './action-key'
+import { actionPrefix, EARLIER_ROWS, isRepeat, nextActionKey } from './action-key'
 import type { RecordAudit } from './comms-route'
 import { buildIlikeOrFilter } from './search-filter'
+import { assertUnchanged } from './seen-version'
 import type { AdminUserFilters } from './types'
 import { chunkIds, queryUserIds } from './user-filter-query'
 
@@ -301,13 +301,17 @@ async function requireBroadcast(id: string): Promise<InAppBroadcastItem> {
 async function updateWhile(
   id: string,
   statuses: readonly InAppBroadcastStatus[],
-  patch: Record<string, unknown>
+  patch: Record<string, unknown>,
+  /** Also refuse when anything about it changed since it was read. */
+  readAt?: string
 ): Promise<boolean> {
-  const { count, error } = await createServiceRoleClient()
+  let query = createServiceRoleClient()
     .from('in_app_broadcasts')
     .update({ ...patch, updated_at: now() } as never, { count: 'exact' })
     .eq('id', id)
     .in('status', [...statuses])
+  if (readAt) query = query.eq('updated_at', readAt)
+  const { count, error } = await query
   if (error) throw new Error(`The notification could not be saved: ${error.message}`)
   return Boolean(count)
 }
@@ -322,6 +326,30 @@ async function loadPeopleWithCopy(broadcastId: string): Promise<Set<string>> {
       .range(from, to)
   )
   return new Set(rows.map((row) => row.user_id))
+}
+
+/** A person can have one copy, so a write that lost to another run's write is refused. */
+async function hasCopy(broadcastId: string, userId: string): Promise<boolean> {
+  const { data, error } = await createServiceRoleClient()
+    .from('in_app_notifications')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('idempotency_key', inboxKey(broadcastId, userId))
+    .maybeSingle()
+  return !error && data !== null
+}
+
+/** The newest rows with the same content, whoever made them. */
+async function loadSameContent(prefix: string): Promise<InAppBroadcastItem[]> {
+  const { data, error } = await createServiceRoleClient()
+    .from('in_app_broadcasts')
+    .select('*')
+    .like('idempotency_key', `${prefix}%`)
+    .order('created_at', { ascending: false })
+    .order('id')
+    .limit(EARLIER_ROWS)
+  if (error) throw new Error(`The notification could not be saved: ${error.message}`)
+  return data.map((row) => mapRowToItem(row as unknown as Record<string, unknown>))
 }
 
 interface SendCounts {
@@ -400,7 +428,8 @@ async function writeForPerson(
     preloadedPreferences: preferences,
   })
   if (result.success) return 'delivered'
-  return result.reason?.startsWith('user_disabled_') ? 'skipped' : 'failed'
+  if (result.reason?.startsWith('user_disabled_')) return 'skipped'
+  return (await hasCopy(broadcast.id, userId)) ? 'delivered' : 'failed'
 }
 
 /** Writes for the given people until everyone is done, time is up, or the broadcast is cancelled. */
@@ -496,11 +525,11 @@ export class InAppManagerService {
   }
 
   /**
-   * Saves a draft or a scheduled notification. The same request within ten minutes returns the
-   * row it made the first time, so a double click or a retry cannot send twice.
+   * Saves a draft or a scheduled notification. The same content within ten minutes returns the
+   * first row, whoever made it, so a double click or a retry cannot send twice.
    */
   static async createBroadcast(input: CreateInAppBroadcastInput): Promise<InAppBroadcastItem> {
-    const { expectedCount, idempotencyKey, ...content } = input
+    const { expectedCount, idempotencyKey, createdBy, ...content } = input
     const target: InAppTarget = {
       audience: input.audience || 'all',
       targetUserId: (input.audience === 'individual' && input.targetUserId) || null,
@@ -527,29 +556,31 @@ export class InAppManagerService {
       status: input.scheduledAt ? 'scheduled' : 'draft',
       scheduled_at: input.scheduledAt || null,
       expires_at: input.expiresAt || null,
-      created_by: input.createdBy || null,
+      created_by: createdBy || null,
     }
-    const insert = (key: string) =>
-      createServiceRoleClient()
-        .from('in_app_broadcasts')
-        .insert({ ...row, idempotency_key: key } as never)
-        .select()
-        .single()
+    const prefix = actionPrefix('inapp-bcast', content)
+    const earlier = idempotencyKey ? [] : await loadSameContent(prefix)
+    const repeated = earlier.find((item) => isRepeat(item.createdAt) && item.status !== 'cancelled')
+    if (repeated) return repeated
 
-    const key = idempotencyKey || actionKey('inapp-bcast', content)
-    let { data, error } = await insert(key)
-    if (error?.code === '23505') {
-      const { data: earlier, error: readError } = await createServiceRoleClient()
-        .from('in_app_broadcasts')
-        .select('*')
-        .eq('idempotency_key', key)
-        .single()
-      if (readError) throw new Error(`The notification could not be saved: ${readError.message}`)
-      const existing = mapRowToItem(earlier as unknown as Record<string, unknown>)
-      if (idempotencyKey || existing.status !== 'cancelled') return existing
-      ;({ data, error } = await insert(`${key}-${randomUUID()}`))
-    }
+    const key = idempotencyKey || nextActionKey(prefix, earlier[0])
+    const { data, error } = await createServiceRoleClient()
+      .from('in_app_broadcasts')
+      .insert({ ...row, idempotency_key: key } as never)
+      .select()
+      .single()
+    if (error?.code === '23505') return this.requireByKey(key)
     if (error || !data) throw new Error(`The notification could not be saved: ${error?.message ?? 'no row returned'}`)
+    return mapRowToItem(data as unknown as Record<string, unknown>)
+  }
+
+  private static async requireByKey(key: string): Promise<InAppBroadcastItem> {
+    const { data, error } = await createServiceRoleClient()
+      .from('in_app_broadcasts')
+      .select('*')
+      .eq('idempotency_key', key)
+      .single()
+    if (error) throw new Error(`The notification could not be saved: ${error.message}`)
     return mapRowToItem(data as unknown as Record<string, unknown>)
   }
 
@@ -714,13 +745,25 @@ export class InAppManagerService {
    */
   static async executeBroadcast(
     id: string,
-    options: { expectedCount?: number; confirmStale?: boolean; recordAudit?: RecordAudit } = {}
+    options: {
+      expectedCount?: number
+      confirmStale?: boolean
+      /** `updatedAt` of the notification the admin saw. */
+      expectedUpdatedAt?: string
+      recordAudit?: RecordAudit
+    } = {}
   ): Promise<ExecuteInAppResult> {
     const deadline = Date.now() + RUN_BUDGET_MS
     const broadcast = await requireBroadcast(id)
     if (broadcast.status === 'completed' || broadcast.status === 'cancelled') {
       throw wrongStatus(broadcast.status, 'This notification is already over. Create a new one to send again.')
     }
+    assertUnchanged(
+      'updatedAt',
+      broadcast.updatedAt,
+      options.expectedUpdatedAt,
+      'This notification changed after you opened it. Refresh, check it, then try again.'
+    )
     assertNotStale(broadcast, options.confirmStale)
     if (!(await globalFeatureFlagService.isEnabledAsync('IN_APP_NOTIFICATIONS_ENABLED'))) {
       throw new RouteError(409, 'IN_APP_SWITCHED_OFF', 'In-app notifications are switched off. Turn them on in Settings under Feature flags, then try again.')
@@ -730,12 +773,13 @@ export class InAppManagerService {
     assertConfirmed(broadcast, targeted, options.expectedCount)
     await options.recordAudit?.({ recipientCount: targeted, previousStatus: broadcast.status })
 
-    const isMine = await updateWhile(id, [broadcast.status], { status: 'sending', total_targeted: targeted })
+    const claim = { status: 'sending', total_targeted: targeted }
+    const isMine = await updateWhile(id, [broadcast.status], claim, broadcast.updatedAt)
     if (!isMine) throw wrongStatus(broadcast.status, 'This notification just changed. Refresh to see where it is.')
 
     const alreadyDelivered = await loadPeopleWithCopy(id)
-    const tally = await writeAudience(broadcast, recipientIds.filter((userId) => !alreadyDelivered.has(userId)), deadline)
-    const delivered = alreadyDelivered.size + tally.delivered
+    let tally = await writeAudience(broadcast, recipientIds.filter((userId) => !alreadyDelivered.has(userId)), deadline)
+    let delivered = alreadyDelivered.size + tally.delivered
 
     const isDone = tally.failed === 0 && tally.remaining === 0
     const wasSaved = await updateWhile(id, ['sending'], {
@@ -743,8 +787,14 @@ export class InAppManagerService {
       sent_at: isDone ? now() : null,
       total_delivered: delivered,
     })
-    if (!wasSaved) await updateWhile(id, ['cancelled'], { total_delivered: delivered })
-    const status = wasSaved ? (isDone ? 'completed' : 'sending') : 'cancelled'
+    let status: InAppBroadcastStatus = isDone ? 'completed' : 'sending'
+    if (!wasSaved) {
+      // Cancelled, or finished by someone who sent it at the same time.
+      status = (await loadBroadcast(id))?.status ?? 'cancelled'
+      delivered = (await loadPeopleWithCopy(id)).size
+      if (status === 'cancelled') await updateWhile(id, ['cancelled'], { total_delivered: delivered })
+      if (status === 'completed') tally = { ...tally, failed: 0, remaining: 0 }
+    }
     const notice = describeRun(status, delivered, tally)
 
     if (status !== 'cancelled' && tally.delivered === 0 && tally.failed > 0) {

@@ -121,7 +121,8 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null; count
           saved.push(Object.assign(existing, raw))
           continue
         }
-        const row: Row = { id: uuid(900_000 + ++nextId), ...raw }
+        const now = new Date().toISOString()
+        const row: Row = { id: uuid(900_000 + ++nextId), created_at: now, updated_at: now, ...raw }
         for (const key of db.uniqueKeys[table] ?? []) {
           const clash = key.every((c) => row[c] != null) && rows.some((r) => key.every((c) => r[c] === row[c]))
           if (clash) return fail({ code: '23505', message: 'duplicate key value violates unique constraint' })

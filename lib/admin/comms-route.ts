@@ -1,4 +1,5 @@
 /** Shared pieces of the routes that send something to learners, or can start a send. */
+import { z } from 'zod'
 import { RouteError, type RateLimitRule } from '@/lib/api/with-route'
 import { logAdminActionStrict } from './guard'
 
@@ -15,6 +16,12 @@ export function sendLimit(name: string, limit = 10): RateLimitRule[] {
       failClosed: true,
     },
   ]
+}
+
+/** What the admin had on screen when they confirmed. Left out by a client that does not know. */
+export const seenVersions = {
+  expectedUpdatedAt: z.iso.datetime({ offset: true }).optional(),
+  expectedTemplateUpdatedAt: z.iso.datetime({ offset: true }).nullish(),
 }
 
 /** Called by a service after its last check and before its first write. Throws to stop the action. */

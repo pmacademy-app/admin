@@ -136,6 +136,66 @@ describe('sending now', () => {
     expect(inbox().length).toBeLessThan(120)
   })
 
+  it.each([0, 1, 40])('tells the truth to both of two people who send it at once (%i steps apart)', async (steps) => {
+    const first = InAppManagerService.executeBroadcast(ID, { expectedCount: 25 })
+    for (let i = 0; i < steps; i++) await Promise.resolve()
+    const answers = await Promise.allSettled([first, InAppManagerService.executeBroadcast(ID, { expectedCount: 25 })])
+    expect(inbox()).toHaveLength(25)
+    expect(row()).toMatchObject({ status: 'completed', total_delivered: 25 })
+    for (const answer of answers) {
+      if (answer.status === 'fulfilled') expect(answer.value).toMatchObject({ status: 'completed', delivered: 25, failed: 0, remaining: 0 })
+      else expect(answer.reason).toMatchObject({ status: 409, code: 'INVALID_STATUS' })
+    }
+  })
+
+  it('does not call a second click on a running send cancelled', async () => {
+    db.tables.in_app_broadcasts = [broadcast({ status: 'sending' })]
+    let other: Promise<unknown> | undefined
+    db.beforeQuery = ({ table, op }) => {
+      if (table === 'in_app_notifications' && op === 'insert') other ??= InAppManagerService.executeBroadcast(ID, { expectedCount: 25 })
+    }
+    const mine = await InAppManagerService.executeBroadcast(ID, { expectedCount: 25 })
+    expect([mine, await other]).toEqual([
+      expect.objectContaining({ status: 'completed', isComplete: true, delivered: 25, notice: 'Delivered to 25 people.' }),
+      expect.objectContaining({ status: 'completed', isComplete: true, delivered: 25, notice: 'Delivered to 25 people.' }),
+    ])
+    expect(inbox()).toHaveLength(25)
+    expect(row()).toMatchObject({ status: 'completed', total_delivered: 25 })
+  })
+
+  it('counts a copy that someone else wrote first as delivered', async () => {
+    let raced = false
+    db.beforeQuery = ({ table, op, payload }) => {
+      if (table !== 'in_app_notifications' || op !== 'insert' || raced) return
+      raced = true
+      inbox().push({ id: uuid(60_000), ...(payload as Row) })
+    }
+    expect(await InAppManagerService.executeBroadcast(ID, { expectedCount: 25 })).toMatchObject({
+      status: 'completed',
+      delivered: 25,
+      failed: 0,
+    })
+    expect(inbox()).toHaveLength(25)
+  })
+
+  it('refuses text that changed after the admin saw it', async () => {
+    const seen = String(row().updated_at)
+    Object.assign(row(), { title: 'Something else', updated_at: new Date(Date.parse(seen) + 1000).toISOString() })
+    expect(await refusal(InAppManagerService.executeBroadcast(ID, { expectedCount: 25, expectedUpdatedAt: seen }))).toMatchObject({
+      status: 409,
+      code: 'CONTENT_CHANGED',
+    })
+    expect(inbox()).toHaveLength(0)
+  })
+
+  it('does not send text that was edited while the audience was being counted', async () => {
+    db.beforeQuery = ({ table, op }) => {
+      if (table === 'users' && op === 'select') Object.assign(row(), { title: 'Edited', updated_at: '2099-01-01T00:00:00.000Z' })
+    }
+    expect(await refusal(InAppManagerService.executeBroadcast(ID, { expectedCount: 25 }))).toMatchObject({ code: 'INVALID_STATUS' })
+    expect(inbox()).toHaveLength(0)
+  })
+
   it('asks before continuing something older than 48 hours', async () => {
     db.tables.in_app_broadcasts = [broadcast({ status: 'sending', updated_at: '2026-01-01T00:00:00.000Z' })]
     expect(await refusal(InAppManagerService.executeBroadcast(ID, { expectedCount: 25 }))).toMatchObject({ code: 'STALE_BROADCAST' })
@@ -169,6 +229,25 @@ describe('creating', () => {
   it('returns the first one when the same request is sent twice', async () => {
     const first = await InAppManagerService.createBroadcast({ ...input, expectedCount: 25 })
     const second = await InAppManagerService.createBroadcast({ ...input, expectedCount: 25 })
+    expect(second.id).toBe(first.id)
+    expect(db.tables.in_app_broadcasts).toHaveLength(2)
+  })
+
+  it('finds the one another admin made, whatever the clock says', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-10T10:09:59.500Z') })
+    const first = await InAppManagerService.createBroadcast(input)
+    vi.setSystemTime(new Date('2026-12-10T10:10:01.000Z'))
+    expect((await InAppManagerService.createBroadcast({ ...input, createdBy: uuid(6) })).id).toBe(first.id)
+    vi.setSystemTime(new Date('2026-12-10T10:21:00.000Z'))
+    expect((await InAppManagerService.createBroadcast(input)).id).not.toBe(first.id)
+    vi.useRealTimers()
+  })
+
+  it('makes one of two identical requests at the same moment', async () => {
+    const [first, second] = await Promise.all([
+      InAppManagerService.createBroadcast(input),
+      InAppManagerService.createBroadcast({ ...input, createdBy: uuid(6) }),
+    ])
     expect(second.id).toBe(first.id)
     expect(db.tables.in_app_broadcasts).toHaveLength(2)
   })

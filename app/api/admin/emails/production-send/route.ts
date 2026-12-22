@@ -32,9 +32,8 @@ export const POST = withRoute(
     rateLimit: sendLimit('production_send', 20),
   },
   async ({ actor, body }) => {
-    const admin = requireAdmin(actor)
-    const recordAudit = auditFirst(admin, 'SEND_PRODUCTION_EMAIL', 'user', body.targetUserId)
-    const result = await sendProductionEmail({ ...body, adminId: admin.userId }, recordAudit)
+    const recordAudit = auditFirst(requireAdmin(actor), 'SEND_PRODUCTION_EMAIL', 'user', body.targetUserId)
+    const result = await sendProductionEmail(body, recordAudit)
     return NextResponse.json({ success: true, ...result })
   }
 )

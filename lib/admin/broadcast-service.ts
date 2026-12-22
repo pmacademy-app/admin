@@ -6,7 +6,8 @@
  * confirmed a number, and that is who gets the email. The learner site reads the same shape
  * when it sends a scheduled broadcast.
  *
- * This app puts the emails in the queue. The learner site sends them.
+ * This app puts the emails in the queue. The learner site sends them. `broadcast-state.ts` says
+ * how the two share a row.
  */
 
 import { createServiceRoleClient } from '@/lib/supabase'
@@ -17,9 +18,20 @@ import { getBatchUserNotificationPreferences } from '@/lib/notifications/prefere
 import type { UserNotificationPreferences } from '@/lib/notifications/preferences/types'
 import { enqueueNotificationItem, type EnqueueRefusal } from '@/lib/notifications/queue/processor'
 import type { Json } from '@/types/database'
+import {
+  audienceBeforeCancel,
+  fixedAudience,
+  isSentFromHere,
+  statusOf,
+  storedCancel,
+  storedProgress,
+  type BroadcastStatus,
+  type FixedAudience,
+} from './broadcast-state'
 import type { RecordAudit } from './comms-route'
 import { emailQueueNotice, runEmailQueue } from './cron-trigger'
 import { FAILED_EMAIL_STATUSES } from './ops-signals'
+import { assertUnchanged } from './seen-version'
 import { assertBroadcastTemplate, assertNoSubjectOverride } from './template-gate'
 import type { AdminUserFilters } from './types'
 import {
@@ -33,7 +45,7 @@ import {
 
 /* --- Types -------------------------------------------------------------- */
 
-export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'paused' | 'completed' | 'failed' | 'cancelled'
+export type { BroadcastStatus }
 
 export interface BroadcastRecord {
   id: string
@@ -92,7 +104,20 @@ export interface ExecuteBroadcastOptions {
   expectedCount?: number
   /** Continue a send that started more than 48 hours ago. */
   confirmStale?: boolean
+  /** `updated_at` of the broadcast the admin saw. */
+  expectedUpdatedAt?: string
+  /** `liveUpdatedAt` of the template the admin saw. Null for a built-in text nobody edited. */
+  expectedTemplateUpdatedAt?: string | null
   recordAudit?: RecordAudit
+}
+
+export type ScheduleBroadcastOptions = Omit<ExecuteBroadcastOptions, 'confirmStale'>
+
+export interface CancelBroadcastResult {
+  /** Waiting emails that will not go out. */
+  stoppedEmails: number
+  /** Emails the learner site had already picked up. A few of them may still arrive. */
+  inFlightEmails: number
 }
 
 export interface ExecuteBroadcastResult {
@@ -114,17 +139,16 @@ export interface ExecuteBroadcastResult {
   notice: string
 }
 
-interface FixedAudience {
-  userIds: string[]
-  sourceFilters: AdminUserFilters
-}
-
 type Recipient = { id: string; email: string; name: string | null }
 
 /* --- Rules -------------------------------------------------------------- */
 
+/** The learner site puts every id in one request, which fails from about 400. */
+export const SCHEDULE_LIMIT = 300
 const STALE_AFTER_MS = 48 * 60 * 60 * 1000
-const PARALLEL_ENQUEUES = 10
+/** The learner site returns to a broadcast every 5 minutes. After two missed runs it is stuck. */
+const LEARNER_RUN_MS = 10 * 60 * 1000
+const PARALLEL_WRITES = 10
 /** Leaves room to save progress before the route's 60 second limit. */
 const RUN_BUDGET_MS = 40_000
 
@@ -155,50 +179,71 @@ const notFound = () => new RouteError(404, 'NOT_FOUND', 'This broadcast no longe
 
 const wrongStatus = (status: string, message: string) => new RouteError(409, 'INVALID_STATUS', message, { status })
 
-const fixedAudience = (filters: unknown): FixedAudience | null => {
-  const stored = filters as Partial<FixedAudience> | null
-  return stored?.sourceFilters && Array.isArray(stored.userIds) ? (stored as FixedAudience) : null
-}
-
 /** Marketing mail is opt-in; everything else respects the opt-out switches. */
 const audienceOptions = (templateKey?: string): UserFilterOptions => ({
   respectEmailOptOut: true,
   requireMarketingOptIn: Boolean(templateKey?.startsWith('marketing.')),
 })
 
-/** The stored row as the console shows it: the chosen filters, not the list of ids. */
+/** The stored row as the console shows it: the real status, and the chosen filters, not the ids. */
 const toPublic = (row: BroadcastRecord): BroadcastRecord => ({
   ...row,
+  status: statusOf(row),
   recipient_filters: fixedAudience(row.recipient_filters)?.sourceFilters ?? row.recipient_filters,
 })
 
+/** The stored row, with its real status. */
 async function loadBroadcast(id: string): Promise<BroadcastRecord | null> {
   const { data, error } = await createServiceRoleClient().from('email_broadcasts').select('*').eq('id', id).maybeSingle()
   if (error) throw new Error(`Failed to get broadcast: ${error.message}`)
-  return data as unknown as BroadcastRecord | null
+  return data && ({ ...data, status: statusOf(data) } as unknown as BroadcastRecord)
 }
 
-/** The people to write to. The first time, checks them against the number the admin confirmed. */
-async function resolveAudience(broadcast: BroadcastRecord, expectedCount?: number): Promise<FixedAudience> {
-  const fixed = fixedAudience(broadcast.recipient_filters)
-  const audience = fixed ?? {
+/** The people to write to: the stored list, or everyone who matches the filters now. */
+async function findAudience(broadcast: BroadcastRecord): Promise<FixedAudience> {
+  const audience = fixedAudience(broadcast.recipient_filters) ?? {
     userIds: (await queryUserIds(broadcast.recipient_filters, undefined, audienceOptions(broadcast.template_key))).userIds,
     sourceFilters: broadcast.recipient_filters,
   }
-  const currentCount = audience.userIds.length
-  if (currentCount === 0) {
-    throw new RouteError(409, 'AUDIENCE_EMPTY', 'Nobody matches this audience. Change the filters and try again.', { currentCount })
-  }
-  const isConfirmed = expectedCount === undefined ? fixed !== null : currentCount <= expectedCount
-  if (!isConfirmed) {
-    throw new RouteError(
-      409,
-      'AUDIENCE_CHANGED',
-      `This email would go to ${people(currentCount)}. Check the number and confirm it to continue.`,
-      { currentCount, ...(expectedCount === undefined ? {} : { expectedCount }) }
-    )
-  }
-  return audience
+  if (audience.userIds.length > 0) return audience
+  throw new RouteError(409, 'AUDIENCE_EMPTY', 'Nobody matches this audience. Change the filters and try again.', { currentCount: 0 })
+}
+
+/** The first time, there may not be more people than the admin saw. */
+function assertConfirmed(broadcast: BroadcastRecord, currentCount: number, expectedCount?: number): void {
+  const isFixed = fixedAudience(broadcast.recipient_filters) !== null
+  if (expectedCount === undefined ? isFixed : currentCount <= expectedCount) return
+  throw new RouteError(
+    409,
+    'AUDIENCE_CHANGED',
+    `This email would go to ${people(currentCount)}. Check the number and confirm it to continue.`,
+    { currentCount, ...(expectedCount === undefined ? {} : { expectedCount }) }
+  )
+}
+
+function assertSchedulable(currentCount: number): void {
+  if (currentCount <= SCHEDULE_LIMIT) return
+  throw new RouteError(
+    409,
+    'AUDIENCE_TOO_LARGE',
+    `A scheduled email can go to at most ${SCHEDULE_LIMIT} people, and this one would go to ${currentCount}. Use "Send now" instead, or choose a smaller audience.`,
+    { currentCount, limit: SCHEDULE_LIMIT }
+  )
+}
+
+function assertSameBroadcast(broadcast: BroadcastRecord, seen?: string): void {
+  const message = 'This broadcast changed after you opened it. Refresh, check it, then try again.'
+  assertUnchanged('updatedAt', broadcast.updated_at, seen, message)
+}
+
+/** Two sites working through one broadcast would overwrite each other's status. */
+function assertNotAtLearnerSite(broadcast: BroadcastRecord): void {
+  if (broadcast.status !== 'sending' || isSentFromHere(broadcast.recipient_filters)) return
+  if (Date.now() - Date.parse(broadcast.updated_at) >= LEARNER_RUN_MS) return
+  throw wrongStatus(
+    broadcast.status,
+    'The learner site is sending this broadcast right now and finishes it by itself. Check again in 10 minutes.'
+  )
 }
 
 function assertNotDisabledCampaign(broadcast: BroadcastRecord): void {
@@ -210,37 +255,70 @@ function assertNotDisabledCampaign(broadcast: BroadcastRecord): void {
 }
 
 function assertNotStale(broadcast: BroadcastRecord, isConfirmed?: boolean): void {
-  if (isConfirmed || !broadcast.started_at || !['sending', 'paused'].includes(broadcast.status)) return
-  if (Date.now() - Date.parse(broadcast.started_at) < STALE_AFTER_MS) return
+  if (isConfirmed || !['sending', 'paused', 'failed'].includes(broadcast.status)) return
+  const startedAt = broadcast.started_at ?? broadcast.updated_at
+  if (Date.now() - Date.parse(startedAt) < STALE_AFTER_MS) return
   throw new RouteError(
     409,
     'STALE_BROADCAST',
     'This broadcast started more than 48 hours ago and did not finish. Confirm that you still want to send it.',
-    { startedAt: broadcast.started_at }
+    { startedAt }
   )
 }
 
 /* --- Queue rows --------------------------------------------------------- */
 
-/** Marks a broadcast's waiting emails so the learner site never sends them. */
-async function stopWaitingEmails(broadcastId: string): Promise<number> {
+const WAITING_EMAILS = ['pending', 'retrying']
+/** Each round catches what the learner site put back during the one before. */
+const MAX_STOP_ROUNDS = 5
+
+const cancelIncomplete = () =>
+  new RouteError(
+    503,
+    'CANCEL_INCOMPLETE',
+    'The broadcast is cancelled, but the emails already in the queue could not be stopped. Cancel it again in a minute.'
+  )
+
+async function hasOpenEmails(broadcastId: string): Promise<boolean> {
+  const { count, error } = await createServiceRoleClient()
+    .from('email_queue')
+    .select('id', { count: 'exact', head: true })
+    .eq('broadcast_id', broadcastId)
+    .in('status', [...WAITING_EMAILS, 'processing'])
+  if (error) throw new Error(`The emails of this broadcast could not be read: ${error.message}`)
+  return Boolean(count)
+}
+
+/** Takes emails out of the queue for good: neither site picks up a skipped row again. */
+async function skipEmails(broadcastId: string, statuses: string[], reason: string): Promise<number> {
   const { count, error } = await createServiceRoleClient()
     .from('email_queue')
     .update(
-      { status: 'skipped', skipped_reason: 'broadcast_cancelled', next_retry_at: null, updated_at: now() },
+      { status: 'skipped', skipped_reason: reason, next_retry_at: null, processing_at: null, updated_at: now() },
       { count: 'exact' }
     )
     .eq('broadcast_id', broadcastId)
-    .in('status', ['pending', 'retrying'])
+    .in('status', statuses)
   if (error) {
     console.error('[BroadcastService] Could not stop waiting emails:', { broadcastId, reason: error.message })
-    throw new RouteError(
-      503,
-      'CANCEL_INCOMPLETE',
-      'The broadcast is cancelled, but the emails already in the queue could not be stopped. Cancel it again in a minute.'
-    )
+    throw cancelIncomplete()
   }
   return count ?? 0
+}
+
+/**
+ * Stops every email that is not finished. One the learner site has picked up may already be on
+ * its way, so those are counted apart. As a skipped row it can no longer be put back for later.
+ */
+async function stopOpenEmails(broadcastId: string): Promise<CancelBroadcastResult> {
+  const result: CancelBroadcastResult = { stoppedEmails: 0, inFlightEmails: 0 }
+  for (let round = 0; round < MAX_STOP_ROUNDS; round++) {
+    result.stoppedEmails += await skipEmails(broadcastId, WAITING_EMAILS, 'broadcast_cancelled')
+    result.inFlightEmails += await skipEmails(broadcastId, ['processing'], 'broadcast_cancelled_in_flight')
+    // An email can move from one of these lists to the other in between, so look at both at once.
+    if (!(await hasOpenEmails(broadcastId).catch(() => true))) return result
+  }
+  throw cancelIncomplete()
 }
 
 async function loadQueueRows(broadcastId: string): Promise<Array<{ user_id: string; status: string }>> {
@@ -266,8 +344,18 @@ function countQueueRows(rows: Array<{ status: string }>): QueueTotals {
   return { queued: rows.length - failed - skipped, failed, skipped }
 }
 
-/** Records a person who must not get this email, so no later run picks them again. */
-async function recordLeftOut(broadcast: BroadcastRecord, person: Recipient, reason: EnqueueRefusal): Promise<boolean> {
+async function loadRecipients(ids: string[]): Promise<Recipient[]> {
+  const { data, error } = await createServiceRoleClient().from('users').select('id, email, name').in('id', ids)
+  if (error) throw new Error(`Recipients could not be read: ${error.message}`)
+  return data
+}
+
+/** Records a person who must not get this email. The database then refuses an email for them. */
+async function recordLeftOut(
+  broadcast: BroadcastRecord,
+  person: Recipient,
+  reason: EnqueueRefusal | 'broadcast_cancelled'
+): Promise<boolean> {
   const { error } = await createServiceRoleClient().from('email_queue').insert({
     user_id: person.id,
     to_email: person.email,
@@ -284,6 +372,29 @@ async function recordLeftOut(broadcast: BroadcastRecord, person: Recipient, reas
     broadcast_id: broadcast.id,
   })
   return !error || error.code === '23505'
+}
+
+/**
+ * Keeps a batch that is still running from adding emails to a cancelled broadcast: everyone who
+ * has none yet gets a skipped row. False when that did not work for everyone.
+ */
+async function blockAudience(broadcast: BroadcastRecord): Promise<boolean> {
+  try {
+    const userIds =
+      audienceBeforeCancel(broadcast.recipient_filters) ??
+      (await queryUserIds(toPublic(broadcast).recipient_filters)).userIds
+    const handled = new Set((await loadQueueRows(broadcast.id)).map((row) => row.user_id))
+    for (const ids of chunkIds(userIds.filter((userId) => !handled.has(userId)))) {
+      for (const group of chunkIds(await loadRecipients(ids), PARALLEL_WRITES)) {
+        const results = await Promise.all(group.map((person) => recordLeftOut(broadcast, person, 'broadcast_cancelled')))
+        if (results.includes(false)) return false
+      }
+    }
+    return true
+  } catch (err) {
+    console.error('[BroadcastService] Could not block the audience:', { broadcastId: broadcast.id, err })
+    return false
+  }
 }
 
 type Outcome = 'queued' | 'skipped' | 'not_queued' | 'email_off'
@@ -329,18 +440,16 @@ interface RunTally {
 
 /** Queues the given people until everyone is done, time is up, or the broadcast is stopped. */
 async function queueAudience(broadcast: BroadcastRecord, userIds: string[], deadline: number): Promise<RunTally> {
-  const supabase = createServiceRoleClient()
   const tally: RunTally = { queued: 0, skipped: 0, notQueued: 0, remaining: userIds.length, emailOff: false }
 
   for (const ids of chunkIds(userIds)) {
     if (Date.now() > deadline) return tally
     if ((await loadBroadcast(broadcast.id))?.status !== 'sending') return tally
 
-    const { data, error } = await supabase.from('users').select('id, email, name').in('id', ids)
-    if (error) throw new Error(`Recipients could not be read: ${error.message}`)
-    const preferences = await getBatchUserNotificationPreferences(supabase, ids, { strict: true })
+    const recipients = await loadRecipients(ids)
+    const preferences = await getBatchUserNotificationPreferences(createServiceRoleClient(), ids, { strict: true })
 
-    for (const group of chunkIds((data ?? []) as Recipient[], PARALLEL_ENQUEUES)) {
+    for (const group of chunkIds(recipients, PARALLEL_WRITES)) {
       const outcomes = await Promise.all(
         group.map((person) => queueForPerson(broadcast, person, preferences.get(person.id)))
       )
@@ -378,10 +487,9 @@ async function claim(broadcast: BroadcastRecord, audience: FixedAudience): Promi
     .from('email_broadcasts')
     .update(
       {
-        status: 'sending',
+        ...storedProgress('sending', audience),
         last_batch_index: broadcast.last_batch_index + 1,
         started_at: broadcast.started_at ?? now(),
-        recipient_filters: audience as unknown as Json,
         total_recipients: audience.userIds.length,
         updated_at: now(),
       },
@@ -389,7 +497,7 @@ async function claim(broadcast: BroadcastRecord, audience: FixedAudience): Promi
     )
     .eq('id', broadcast.id)
     .eq('last_batch_index', broadcast.last_batch_index)
-    .eq('status', broadcast.status)
+    .eq('updated_at', broadcast.updated_at)
   if (error) throw new Error(`Failed to start the broadcast: ${error.message}`)
   if (!count) {
     throw wrongStatus(
@@ -400,12 +508,17 @@ async function claim(broadcast: BroadcastRecord, audience: FixedAudience): Promi
 }
 
 /** Never writes over a cancel: when one came in during the run, its new emails are stopped too. */
-async function saveProgress(id: string, next: BroadcastStatus, totals: QueueTotals): Promise<BroadcastStatus> {
+async function saveProgress(
+  id: string,
+  next: BroadcastStatus,
+  audience: FixedAudience,
+  totals: QueueTotals
+): Promise<BroadcastStatus> {
   const { count, error } = await createServiceRoleClient()
     .from('email_broadcasts')
     .update(
       {
-        status: next,
+        ...storedProgress(next, audience),
         sent_count: totals.queued,
         failed_count: totals.failed,
         skipped_count: totals.skipped,
@@ -415,21 +528,31 @@ async function saveProgress(id: string, next: BroadcastStatus, totals: QueueTota
       { count: 'exact' }
     )
     .eq('id', id)
-    .eq('status', 'sending')
+    .eq('status', storedProgress('sending', audience).status)
   if (error) throw new Error(`The emails are queued, but the progress was not saved: ${error.message}`)
   if (count) return next
 
   const current = await loadBroadcast(id)
-  if (current?.status === 'cancelled') await stopWaitingEmails(id)
+  if (current?.status === 'cancelled') await stopOpenEmails(id)
   return current?.status ?? 'cancelled'
 }
 
-async function markCancelled(id: string): Promise<void> {
-  const { error } = await createServiceRoleClient()
+/** Answers whether a run had started by then. */
+async function markCancelled(broadcast: BroadcastRecord): Promise<boolean> {
+  const { data, error } = await createServiceRoleClient()
     .from('email_broadcasts')
-    .update({ status: 'cancelled', scheduled_at: null, updated_at: now() })
-    .eq('id', id)
+    .update({
+      ...storedCancel(broadcast.recipient_filters, now()),
+      scheduled_at: null,
+      // A run that has read the row but not claimed it yet loses its claim.
+      last_batch_index: broadcast.last_batch_index + 1,
+      updated_at: now(),
+    })
+    .eq('id', broadcast.id)
+    .select('started_at')
+    .single()
   if (error) throw new Error(`Failed to cancel broadcast: ${error.message}`)
+  return data.started_at !== null
 }
 
 async function refuseNotDraft(id: string, message: string): Promise<never> {
@@ -524,7 +647,7 @@ export class BroadcastService {
   static async scheduleBroadcast(
     id: string,
     scheduledAt: string,
-    { expectedCount, recordAudit }: Pick<ExecuteBroadcastOptions, 'expectedCount' | 'recordAudit'> = {}
+    { expectedCount, expectedUpdatedAt, expectedTemplateUpdatedAt, recordAudit }: ScheduleBroadcastOptions = {}
   ): Promise<{ recipientCount: number }> {
     const due = Date.parse(scheduledAt)
     if (Number.isNaN(due) || due <= Date.now()) {
@@ -535,10 +658,14 @@ export class BroadcastService {
     if (!['draft', 'scheduled'].includes(broadcast.status)) {
       throw wrongStatus(broadcast.status, 'Only a draft or a scheduled broadcast can be scheduled.')
     }
+    assertSameBroadcast(broadcast, expectedUpdatedAt)
     assertNotDisabledCampaign(broadcast)
-    await assertBroadcastTemplate(broadcast)
-    const audience = await resolveAudience(broadcast, expectedCount)
-    await recordAudit?.({ scheduledAt, recipientCount: audience.userIds.length })
+    await assertBroadcastTemplate(broadcast, expectedTemplateUpdatedAt)
+    const audience = await findAudience(broadcast)
+    const recipientCount = audience.userIds.length
+    assertSchedulable(recipientCount)
+    assertConfirmed(broadcast, recipientCount, expectedCount)
+    await recordAudit?.({ scheduledAt, recipientCount })
 
     const { count, error } = await createServiceRoleClient()
       .from('email_broadcasts')
@@ -547,41 +674,42 @@ export class BroadcastService {
           status: 'scheduled',
           scheduled_at: new Date(due).toISOString(),
           recipient_filters: audience as unknown as Json,
-          total_recipients: audience.userIds.length,
+          total_recipients: recipientCount,
           updated_at: now(),
         },
         { count: 'exact' }
       )
       .eq('id', id)
-      .eq('status', broadcast.status)
       .eq('last_batch_index', broadcast.last_batch_index)
+      .eq('updated_at', broadcast.updated_at)
     if (error) throw new Error(`Failed to schedule broadcast: ${error.message}`)
     if (!count) {
       throw wrongStatus(broadcast.status, 'This broadcast changed while you were scheduling it. Refresh and try again.')
     }
-    return { recipientCount: audience.userIds.length }
+    return { recipientCount }
   }
 
   /**
-   * Cancels a broadcast and stops its waiting emails. Safe to run again: that is how a half
-   * finished cancel is completed. Emails the learner site is sending at this moment still go out.
+   * Cancels a broadcast and stops its open emails. Safe to run again: that is how a half
+   * finished cancel is completed.
    */
-  static async cancelBroadcast(id: string): Promise<{ stoppedEmails: number }> {
+  static async cancelBroadcast(id: string): Promise<CancelBroadcastResult> {
     const broadcast = await loadBroadcast(id)
     if (!broadcast) throw notFound()
-
-    const isOver = broadcast.status === 'completed' || broadcast.status === 'failed'
-    // Status first: a send that is running checks it and stops adding emails.
-    if (!isOver && broadcast.status !== 'cancelled') await markCancelled(id)
-    const stoppedEmails = await stopWaitingEmails(id)
-    if (isOver && stoppedEmails === 0) {
+    if (broadcast.status === 'completed' && !(await hasOpenEmails(id))) {
       throw wrongStatus(
         broadcast.status,
         'This broadcast is already over and no emails are waiting, so there is nothing to cancel.'
       )
     }
-    if (isOver) await markCancelled(id)
-    return { stoppedEmails }
+    // Status first: a send from this app checks it and stops adding emails.
+    const hasStarted = await markCancelled(broadcast)
+    // The learner site does not check it, so a batch of its own has to find everyone taken.
+    const mayBeRunning = hasStarted && ['scheduled', 'sending', 'cancelled'].includes(broadcast.status)
+    const isBlocked = !mayBeRunning || (await blockAudience(broadcast))
+    const result = await stopOpenEmails(id)
+    if (!isBlocked) throw cancelIncomplete()
+    return result
   }
 
   /** How many people would get it, leaving out everyone who unsubscribed or opted out. */
@@ -605,13 +733,16 @@ export class BroadcastService {
     const deadline = Date.now() + RUN_BUDGET_MS
     const broadcast = await loadBroadcast(id)
     if (!broadcast) throw notFound()
-    if (!['draft', 'scheduled', 'sending', 'paused'].includes(broadcast.status)) {
+    if (broadcast.status === 'completed' || broadcast.status === 'cancelled') {
       throw wrongStatus(broadcast.status, 'This broadcast is already over. Create a new one to send again.')
     }
+    assertNotAtLearnerSite(broadcast)
+    assertSameBroadcast(broadcast, options.expectedUpdatedAt)
     assertNotDisabledCampaign(broadcast)
     assertNotStale(broadcast, options.confirmStale)
-    await assertBroadcastTemplate(broadcast)
-    const audience = await resolveAudience(broadcast, options.expectedCount)
+    await assertBroadcastTemplate(broadcast, options.expectedTemplateUpdatedAt)
+    const audience = await findAudience(broadcast)
+    assertConfirmed(broadcast, audience.userIds.length, options.expectedCount)
     await options.recordAudit?.({ recipientCount: audience.userIds.length, previousStatus: broadcast.status })
 
     await claim(broadcast, audience)
@@ -621,7 +752,8 @@ export class BroadcastService {
 
     const isDone = tally.remaining === 0 && tally.notQueued === 0 && !tally.emailOff
     const totals = countQueueRows(await loadQueueRows(id))
-    const status = await saveProgress(id, tally.emailOff ? 'paused' : isDone ? 'completed' : 'sending', totals)
+    const next = tally.emailOff ? 'paused' : isDone ? 'completed' : 'sending'
+    const status = await saveProgress(id, next, audience, totals)
     const queueNotice = status !== 'cancelled' && tally.queued > 0 ? emailQueueNotice(await runEmailQueue()) : ''
 
     return {

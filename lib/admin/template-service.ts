@@ -12,7 +12,7 @@ import type { EmailAutomationKey } from '@/lib/notifications/automations/types'
 import { createServiceRoleClient } from '@/lib/supabase'
 import type { RecordAudit } from './comms-route'
 import { sanitizeEmailHtml } from './sanitize-email-html'
-import { isSendableTemplate, NOT_SENDABLE_REASON } from './template-gate'
+import { isSendableTemplate, notSendableReason } from './template-gate'
 
 const UNIQUE_VIOLATION = '23505'
 const now = () => new Date().toISOString()
@@ -155,14 +155,15 @@ async function retireOlderVersions(templateId: string, version: number): Promise
  * their status, so drafts stay drafts.
  */
 export async function setTemplatePaused(key: string, paused: boolean): Promise<void> {
-  if (!isSendableTemplate(key)) {
+  if (isAlwaysOn(key)) {
+    throw new RouteError(409, 'TEMPLATE_LOCKED', 'Sign-in and verification emails are always on.')
+  }
+  const reason = notSendableReason(key)
+  if (reason) {
     if (!(await findTemplate(key)) && !(key in EMAIL_TEMPLATE_MAP)) {
       throw new RouteError(404, 'NOT_FOUND', 'This template no longer exists. Refresh the list.')
     }
-    throw new RouteError(409, 'TEMPLATE_NOT_SENDABLE', `${NOT_SENDABLE_REASON} There is nothing to pause.`)
-  }
-  if (isAlwaysOn(key)) {
-    throw new RouteError(409, 'TEMPLATE_LOCKED', 'Sign-in and verification emails are always on.')
+    throw new RouteError(409, 'TEMPLATE_NOT_SENDABLE', `${reason} There is nothing to pause.`)
   }
   // Older versions of this screen marked the versions themselves as paused. Undo that first:
   // switched on without it, the learner site would send the built-in text instead.

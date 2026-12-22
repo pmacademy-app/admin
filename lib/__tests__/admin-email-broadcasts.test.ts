@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CommsDb, uuid, type Row } from './helpers/comms-db-fake'
+import { claimQueue, finishQueue, startBroadcastTick } from './helpers/learner-site-fake'
 
 const state = vi.hoisted(() => ({ db: null as unknown }))
 vi.mock('@/lib/supabase', () => ({ createServiceRoleClient: () => state.db }))
@@ -166,12 +167,107 @@ describe('sending now', () => {
   })
 })
 
+describe('sending next to the learner site', () => {
+  it('keeps the learner site away from a large send, so it cannot fail it or change who gets it', async () => {
+    db.tables.users = Array.from({ length: 650 }, (_, i) => person(i + 1))
+    let ticks = 0
+    db.beforeQuery = ({ table, op }) => {
+      // The job runs in the middle of the send.
+      if (table === 'email_queue' && op === 'insert' && ++ticks === 150) void startBroadcastTick(db).finish()
+    }
+    expect(await BroadcastService.executeBroadcast(ID, { expectedCount: 650 })).toMatchObject({ status: 'completed', queued: 650 })
+    expect(row()).toMatchObject({ status: 'completed', last_batch_index: 1 })
+    expect(new Set(queue().map((item) => item.user_id)).size).toBe(650)
+  })
+
+  it('shows a send that was cut off as sending, leaves it to the admin and continues it', async () => {
+    db.tables.user_notification_preferences = []
+    db.fail('user_notification_preferences')
+    db.tables.email_broadcasts = [broadcast({ recipient_filters: { userIds: [uuid(101), uuid(102)], sourceFilters: {} } })]
+    await expect(BroadcastService.executeBroadcast(ID, {})).rejects.toThrow()
+    db.failures.clear()
+
+    expect((await BroadcastService.getBroadcast(ID))?.status).toBe('sending')
+    expect((await BroadcastService.listBroadcasts()).broadcasts[0].status).toBe('sending')
+    await startBroadcastTick(db).finish()
+    expect(queue()).toHaveLength(0)
+    expect(await BroadcastService.executeBroadcast(ID, {})).toMatchObject({ status: 'completed', queued: 2 })
+  })
+
+  it('does not step into a batch the learner site is working on', async () => {
+    const recently = new Date(Date.now() - 60_000).toISOString()
+    db.tables.email_broadcasts = [broadcast({ status: 'sending', started_at: recently, updated_at: recently })]
+    expect(await refusal(BroadcastService.executeBroadcast(ID, { expectedCount: 5 }))).toMatchObject({
+      status: 409,
+      code: 'INVALID_STATUS',
+      extra: { status: 'sending' },
+    })
+    expect(queue()).toHaveLength(0)
+  })
+
+  it('finishes a failed broadcast without a second email for anyone', async () => {
+    const recently = new Date(Date.now() - 60_000).toISOString()
+    const everyone = [1, 2, 3, 4, 5].map((n) => uuid(100 + n))
+    db.tables.email_broadcasts = [
+      broadcast({ status: 'failed', started_at: recently, recipient_filters: { userIds: everyone, sourceFilters: {} } }),
+    ]
+    db.tables.email_queue = [queueRow(1, 'delivered'), queueRow(2, 'pending'), queueRow(3, 'skipped'), queueRow(4, 'dead_letter')]
+    expect(await BroadcastService.executeBroadcast(ID, {})).toMatchObject({ status: 'completed', queued: 1, recipientCount: 5 })
+    expect(queue().map((item) => item.user_id)).toEqual(everyone)
+  })
+
+  it('asks before finishing a broadcast that failed days ago', async () => {
+    db.tables.email_broadcasts = [broadcast({ status: 'failed', updated_at: '2026-01-01T00:00:00.000Z' })]
+    expect(await refusal(BroadcastService.executeBroadcast(ID, { expectedCount: 5 }))).toMatchObject({ code: 'STALE_BROADCAST' })
+    expect(await BroadcastService.executeBroadcast(ID, { expectedCount: 5, confirmStale: true })).toMatchObject({ queued: 5 })
+  })
+})
+
+describe('confirming the content', () => {
+  const run = {
+    'send now': (options: object) => BroadcastService.executeBroadcast(ID, { expectedCount: 5, ...options }),
+    schedule: (options: object) => BroadcastService.scheduleBroadcast(ID, '2099-01-01T09:00:00.000Z', { expectedCount: 5, ...options }),
+  }
+  const EDITED = '2026-12-05T10:00:00.123456+00:00'
+
+  it.each(Object.entries(run))('%s refuses a broadcast that changed after the admin saw it', async (_name, start) => {
+    expect(await refusal(start({ expectedUpdatedAt: '2026-11-30T00:00:00.000Z' }))).toMatchObject({
+      status: 409,
+      code: 'CONTENT_CHANGED',
+      extra: { updatedAt: '2026-12-01T00:00:00.000Z' },
+    })
+    expect(row().status).toBe('draft')
+    await expect(start({ expectedUpdatedAt: '2026-12-01T00:00:00+00:00' })).resolves.toBeTruthy()
+  })
+
+  it.each(Object.entries(run))('%s refuses a template that was edited after the admin saw it', async (_name, start) => {
+    db.tables.notification_templates = [{ id: uuid(70), template_key: 'auth.welcome' }]
+    db.tables.notification_template_versions = [
+      { id: uuid(71), template_id: uuid(70), version: 1, status: 'published', subject_line: 'Hi', body_html: '<p>Hi</p>', updated_at: EDITED },
+    ]
+    for (const seen of [null, '2026-12-01T00:00:00.000Z']) {
+      expect(await refusal(start({ expectedTemplateUpdatedAt: seen }))).toMatchObject({
+        status: 409,
+        code: 'CONTENT_CHANGED',
+        extra: { templateUpdatedAt: EDITED },
+      })
+    }
+    expect(queue()).toHaveLength(0)
+    await expect(start({ expectedTemplateUpdatedAt: EDITED })).resolves.toBeTruthy()
+  })
+
+  it('knows that a built-in template was never edited', async () => {
+    await expect(run['send now']({ expectedTemplateUpdatedAt: null })).resolves.toMatchObject({ queued: 5 })
+  })
+})
+
 describe('refusals before anything is queued', () => {
   it.each([
     ['a template the learner site does not know', { template_key: 'marketing.custom_news' }, 'TEMPLATE_NOT_SENDABLE'],
     ['a custom subject, which no email would show', { subject_override: 'Hello' }, 'SUBJECT_OVERRIDE_UNSUPPORTED'],
     ['a template that needs personal numbers', { template_key: 'learning.weekly_recap' }, 'MISSING_VARIABLES'],
     ['an email that is switched off', { template_key: 'inactive.resume_learning' }, 'EMAIL_SWITCHED_OFF'],
+    ['a password reset, which needs a personal link', { template_key: 'auth.password_reset' }, 'TEMPLATE_NOT_SENDABLE'],
   ])('%s', async (_name, changes, code) => {
     db.tables.email_broadcasts = [broadcast(changes)]
     expect(await refusal(BroadcastService.executeBroadcast(ID, { expectedCount: 5 }))).toMatchObject({ status: 409, code })
@@ -211,6 +307,25 @@ describe('scheduling', () => {
     expect((await BroadcastService.getBroadcast(ID))?.recipient_filters).toEqual({})
   })
 
+  it('refuses more people than the learner site can load, and says what to do', async () => {
+    db.tables.users = Array.from({ length: 301 }, (_, i) => person(i + 1))
+    const err = await refusal(BroadcastService.scheduleBroadcast(ID, '2099-01-01T09:00:00.000Z', { expectedCount: 301 }))
+    expect(err).toMatchObject({ status: 409, code: 'AUDIENCE_TOO_LARGE', extra: { currentCount: 301, limit: 300 } })
+    expect(err.message).toContain('Send now')
+    expect(row().status).toBe('draft')
+  })
+
+  it('does not store a change that nobody checked', async () => {
+    db.beforeQuery = ({ table, op }) => {
+      if (table === 'users' && op === 'select') Object.assign(row(), { template_key: 'marketing.custom_news', updated_at: '2026-12-02T00:00:00.000Z' })
+    }
+    expect(await refusal(BroadcastService.scheduleBroadcast(ID, '2099-01-01T09:00:00.000Z', { expectedCount: 5 }))).toMatchObject({
+      status: 409,
+      code: 'INVALID_STATUS',
+    })
+    expect(row().status).toBe('draft')
+  })
+
   it('refuses a date that is not a date or is in the past', async () => {
     expect(await refusal(BroadcastService.scheduleBroadcast(ID, 'tomorrow'))).toMatchObject({ status: 400 })
     expect(await refusal(BroadcastService.scheduleBroadcast(ID, '2020-01-01T00:00:00.000Z'))).toMatchObject({ status: 400 })
@@ -218,13 +333,67 @@ describe('scheduling', () => {
 })
 
 describe('cancelling', () => {
-  it('stops the emails that are still waiting and leaves the rest alone', async () => {
+  const publicStatus = async () => (await BroadcastService.getBroadcast(ID))?.status
+
+  it('stops every email that is still open and says which ones may still arrive', async () => {
     db.tables.email_broadcasts = [broadcast({ status: 'sending' })]
     db.tables.email_queue = [queueRow(1, 'pending'), queueRow(2, 'retrying'), queueRow(3, 'delivered'), queueRow(4, 'processing')]
-    expect(await BroadcastService.cancelBroadcast(ID)).toEqual({ stoppedEmails: 2 })
+    expect(await BroadcastService.cancelBroadcast(ID)).toEqual({ stoppedEmails: 2, inFlightEmails: 1 })
     expect(row().status).toBe('cancelled')
-    expect(queue().map((item) => item.status)).toEqual(['skipped', 'skipped', 'delivered', 'processing'])
-    expect(queue()[0].skipped_reason).toBe('broadcast_cancelled')
+    expect(queue().map((item) => item.status)).toEqual(['skipped', 'skipped', 'delivered', 'skipped'])
+    expect(queue().map((item) => item.skipped_reason)).toEqual([
+      'broadcast_cancelled',
+      'broadcast_cancelled',
+      undefined,
+      'broadcast_cancelled_in_flight',
+    ])
+  })
+
+  it('keeps emails stopped that the learner site was about to put back for later', async () => {
+    db.tables.email_broadcasts = [broadcast({ status: 'completed' })]
+    db.tables.email_queue = [1, 2, 3, 4, 5].map((n) => queueRow(n, 'pending'))
+    const claimed = claimQueue(db)
+    expect(await BroadcastService.cancelBroadcast(ID)).toEqual({ stoppedEmails: 0, inFlightEmails: 5 })
+    finishQueue(claimed, 1)
+    expect(claimQueue(db)).toHaveLength(0)
+    expect(queue().every((item) => item.status === 'skipped')).toBe(true)
+  })
+
+  it('stops emails that were put back while the cancel ran', async () => {
+    db.tables.email_broadcasts = [broadcast({ status: 'completed' })]
+    db.tables.email_queue = [1, 2, 3].map((n) => queueRow(n, 'pending'))
+    const claimed = claimQueue(db)
+    let updates = 0
+    db.beforeQuery = ({ table, op }) => {
+      if (table === 'email_queue' && op === 'update' && ++updates === 2) finishQueue(claimed, 1)
+    }
+    expect(await BroadcastService.cancelBroadcast(ID)).toEqual({ stoppedEmails: 2, inFlightEmails: 0 })
+    expect(queue().map((item) => item.status)).toEqual(['delivered', 'skipped', 'skipped'])
+  })
+
+  it('stays cancelled when the learner site writes over it, and nobody else gets the email', async () => {
+    db.tables.users = Array.from({ length: 150 }, (_, i) => person(i + 1))
+    await BroadcastService.scheduleBroadcast(ID, '2099-01-01T00:00:00.000Z', { expectedCount: 150 })
+    row().scheduled_at = '2026-01-01T00:00:00.000Z'
+    const tick = startBroadcastTick(db)
+    await BroadcastService.cancelBroadcast(ID)
+    await tick.finish()
+
+    expect(row().status).toBe('sending')
+    expect(await publicStatus()).toBe('cancelled')
+    await startBroadcastTick(db).finish()
+    expect(await publicStatus()).toBe('cancelled')
+    expect(claimQueue(db)).toHaveLength(0)
+    expect(queue().every((item) => item.status === 'skipped')).toBe(true)
+  })
+
+  it('can be repeated, also after the learner site changed the status', async () => {
+    db.tables.email_broadcasts = [broadcast({ status: 'sending', started_at: new Date().toISOString() })]
+    await BroadcastService.cancelBroadcast(ID)
+    row().status = 'completed'
+    expect(await BroadcastService.cancelBroadcast(ID)).toEqual({ stoppedEmails: 0, inFlightEmails: 0 })
+    expect(row().status).toBe('cancelled')
+    expect((await BroadcastService.getBroadcast(ID))?.recipient_filters).toEqual({})
   })
 
   it('says so when the waiting emails could not be stopped, and can be run again', async () => {
@@ -233,31 +402,36 @@ describe('cancelling', () => {
     db.fail('email_queue', 'update')
     expect(await refusal(BroadcastService.cancelBroadcast(ID))).toMatchObject({ status: 503, code: 'CANCEL_INCOMPLETE' })
     db.failures.clear()
-    expect(await BroadcastService.cancelBroadcast(ID)).toEqual({ stoppedEmails: 1 })
+    expect(await BroadcastService.cancelBroadcast(ID)).toEqual({ stoppedEmails: 1, inFlightEmails: 0 })
+  })
+
+  it('says so when it could not keep a running batch from adding more', async () => {
+    db.tables.email_broadcasts = [broadcast({ status: 'sending', started_at: new Date().toISOString() })]
+    db.tables.email_queue = [queueRow(1, 'pending')]
+    db.fail('email_queue', 'insert')
+    expect(await refusal(BroadcastService.cancelBroadcast(ID))).toMatchObject({ status: 503, code: 'CANCEL_INCOMPLETE' })
+    expect(queue()[0].status).toBe('skipped')
+    expect(await publicStatus()).toBe('cancelled')
   })
 
   it('is not overwritten by a send that was running at the time', async () => {
-    let cancelled = false
+    let cancel: Promise<unknown> | undefined
     db.beforeQuery = ({ table, op }) => {
-      if (table === 'email_queue' && op === 'insert' && !cancelled) {
-        cancelled = true
-        row().status = 'cancelled'
-      }
+      if (table === 'email_queue' && op === 'insert') cancel ??= BroadcastService.cancelBroadcast(ID)
     }
     const result = await BroadcastService.executeBroadcast(ID, { expectedCount: 5 })
+    await cancel
     expect(result.status).toBe('cancelled')
     expect(row().status).toBe('cancelled')
     expect(queue().every((item) => item.status === 'skipped')).toBe(true)
     expect(queueRuns).toHaveLength(0)
   })
 
-  it('still stops waiting emails of a broadcast that finished queueing', async () => {
+  it('refuses one that is finished with nothing left to stop', async () => {
     db.tables.email_broadcasts = [broadcast({ status: 'completed' })]
-    db.tables.email_queue = [queueRow(1, 'pending')]
-    expect(await BroadcastService.cancelBroadcast(ID)).toEqual({ stoppedEmails: 1 })
-    expect(row().status).toBe('cancelled')
-    db.tables.email_broadcasts = [broadcast({ status: 'completed' })]
-    expect(await refusal(BroadcastService.cancelBroadcast(ID))).toMatchObject({ status: 409 })
+    db.tables.email_queue = [queueRow(1, 'delivered')]
+    expect(await refusal(BroadcastService.cancelBroadcast(ID))).toMatchObject({ status: 409, code: 'INVALID_STATUS' })
+    expect(row().status).toBe('completed')
   })
 })
 

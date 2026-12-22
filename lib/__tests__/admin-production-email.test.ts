@@ -111,6 +111,45 @@ describe('sending one real email', () => {
     expect(answers.map(({ body }) => body.alreadyQueued).sort()).toEqual([false, true])
   })
 
+  it.each(['2026-12-10T10:00:00.000Z', '2026-12-10T10:09:59.500Z'])(
+    'finds it whatever the clock says (first email at %s)',
+    async (start) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(start) })
+      const first = await send()
+      vi.setSystemTime(Date.parse(start) + 9 * 60_000)
+      expect((await send()).body).toMatchObject({ alreadyQueued: true, queueId: first.body.queueId })
+      vi.setSystemTime(Date.parse(start) + 11 * 60_000)
+      expect((await send()).body).toMatchObject({ alreadyQueued: false })
+      expect(queue()).toHaveLength(2)
+      vi.useRealTimers()
+    }
+  )
+
+  it('finds the email another admin sent', async () => {
+    const first = await send({ idempotencyKey: 'click-0001' })
+    state.admin = `admin-${++adminNumber}`
+    expect((await send()).body).toMatchObject({ alreadyQueued: true, queueId: first.body.queueId })
+    expect(queue()).toHaveLength(1)
+  })
+
+  it('treats the same click of two admins at the same moment as one email', async () => {
+    const mine = send()
+    await Promise.resolve()
+    const answers = await Promise.all([mine, send()])
+    expect(queue()).toHaveLength(1)
+    expect(answers.map(({ body }) => body.queueId)).toEqual([queue()[0].id, queue()[0].id])
+  })
+
+  it('sends again when the values differ, or when the first email never went out', async () => {
+    const certificate = (certificateCode: string) => send({ templateKey: 'achievement.certificate', customVariables: { certificateCode } })
+    await certificate('PMA-1')
+    await certificate('PMA-2')
+    expect(queue()).toHaveLength(2)
+    queue()[1].status = 'failed'
+    expect((await certificate('PMA-2')).body).toMatchObject({ alreadyQueued: false })
+    expect(queue()).toHaveLength(3)
+  })
+
   it('sends again when the caller names a different action', async () => {
     await send({ idempotencyKey: 'click-0001' })
     await send({ idempotencyKey: 'click-0002' })
@@ -171,6 +210,13 @@ describe('what is refused', () => {
       expect(queue()).toHaveLength(0)
     }
   )
+
+  it('refuses a password reset and says who can ask for one', async () => {
+    const answer = await send({ templateKey: 'auth.password_reset' })
+    expect(answer).toMatchObject({ status: 409, body: { code: 'TEMPLATE_NOT_SENDABLE' } })
+    expect(answer.body.error).toContain('Only the learner')
+    expect(queue()).toHaveLength(0)
+  })
 
   it('refuses while all email is paused', async () => {
     db.tables.system_settings.push({ key: 'email_global_pause', value: { enabled: true } })

@@ -62,6 +62,9 @@ export const POST = withRoute(
       const sent = (await InAppManagerService.getBroadcast(item.id)) ?? item
       return NextResponse.json({ success: true, item: sent, run }, { status: 201 })
     } catch (err) {
+      // A repeated click finds the first one, which can finish while this one is being checked.
+      const current = await InAppManagerService.getBroadcast(item.id).catch(() => null)
+      if (current?.status === 'completed') return NextResponse.json({ success: true, item: current }, { status: 201 })
       // The row exists by now, so the answer has to say so and name it.
       const reason = err instanceof RouteError ? err : new RouteError(500, 'SEND_FAILED', 'Sending stopped because of an error.')
       if (reason !== err) {

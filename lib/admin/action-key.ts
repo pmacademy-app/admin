@@ -1,12 +1,20 @@
 import { createHash } from 'node:crypto'
 
-const WINDOW_MS = 10 * 60 * 1000
+const REPEAT_WINDOW_MS = 10 * 60 * 1000
+
+/** How many earlier rows with one prefix are worth looking at. */
+export const EARLIER_ROWS = 20
+
+/** The start of the key of everything with this content, whoever asked for it. */
+export function actionPrefix(name: string, content: unknown): string {
+  return `${name}-${createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 32)}-`
+}
+
+/** True for a row so new that the same request again is a double click or a retry, not a wish for a second one. */
+export const isRepeat = (createdAt: string): boolean => Date.now() - Date.parse(createdAt) < REPEAT_WINDOW_MS
 
 /**
- * The same key for the same action within ten minutes, so a double click or a retry after a
- * timeout is recognised instead of being sent twice. A caller with its own key should use that.
+ * The key for the next row, given the newest one with the same prefix. Two requests at the same
+ * moment see the same newest row, so they get the same key and the unique index stops one.
  */
-export function actionKey(prefix: string, action: unknown, now = Date.now()): string {
-  const hash = createHash('sha256').update(JSON.stringify(action)).digest('hex').slice(0, 32)
-  return `${prefix}-${hash}-${Math.floor(now / WINDOW_MS)}`
-}
+export const nextActionKey = (prefix: string, newest: { id: string } | undefined): string => `${prefix}${newest?.id ?? 'first'}`

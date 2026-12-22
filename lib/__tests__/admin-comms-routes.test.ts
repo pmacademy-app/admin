@@ -126,6 +126,65 @@ describe('stopping always works', () => {
   })
 })
 
+describe('cancelling an email broadcast', () => {
+  const cancel = async (...statuses: string[]) => {
+    db.tables.email_broadcasts[0].status = 'sending'
+    db.tables.email_queue = statuses.map((status, n) => ({ id: uuid(100 + n), broadcast_id: ID, user_id: uuid(200 + n), status }))
+    return (await callRoute(emailCancel.POST, { params })).body
+  }
+
+  it('never says nothing was waiting while emails were being sent', async () => {
+    expect(await cancel('processing', 'processing')).toEqual({
+      success: true,
+      stoppedEmails: 0,
+      inFlightEmails: 2,
+      message: 'Broadcast cancelled. 2 emails were already being sent, so a few of them may still arrive.',
+    })
+    expect((await cancel('processing', 'pending')).message).toBe(
+      'Broadcast cancelled. 1 waiting email will not go out. 1 email was already being sent and may still arrive.'
+    )
+    expect((await cancel('delivered')).message).toBe('Broadcast cancelled. No emails were waiting.')
+  })
+})
+
+describe('sending an in-app notification with a double click', () => {
+  it('reports the first one when it finishes while the second is being checked', async () => {
+    // The writer does nothing without these two. No request is made: the client is the fake.
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://db.test')
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-key')
+    const create = () => callRoute(inAppCreate.POST, { body: { title: 'Hi', body: 'Hello', status: 'sending', expectedCount: 1 } })
+    const first = await create()
+    const saved = db.tables.in_app_broadcasts[1]
+    expect(first).toMatchObject({ status: 201, body: { item: { status: 'completed' } } })
+
+    saved.status = 'sending'
+    let reads = 0
+    db.beforeQuery = ({ table, op }) => {
+      if (table === 'in_app_broadcasts' && op === 'select' && ++reads === 2) saved.status = 'completed'
+    }
+    expect(await create()).toMatchObject({ status: 201, body: { success: true, item: { id: saved.id, status: 'completed' } } })
+    expect(db.tables.in_app_notifications).toHaveLength(1)
+  })
+})
+
+describe('confirming what was on screen', () => {
+  it.each<[string, { POST: Parameters<typeof callRoute>[0] }, Row]>([
+    ['email execute', emailExecute, { expectedCount: 1 }],
+    ['email schedule', emailSchedule, { scheduledAt: later, expectedCount: 1 }],
+    ['in-app execute', inAppExecute, { expectedCount: 1 }],
+  ])('%s answers 409 when it changed since, and 400 for a time that is not one', async (_name, route, body) => {
+    db.tables.email_broadcasts[0].updated_at = '2026-12-02T00:00:00.000Z'
+    db.tables.in_app_broadcasts[0].updated_at = '2026-12-02T00:00:00.000Z'
+    const run = (expectedUpdatedAt: string) => callRoute(route.POST, { params, body: { ...body, expectedUpdatedAt } })
+    expect(await run('2026-12-01T00:00:00.000Z')).toMatchObject({
+      status: 409,
+      body: { code: 'CONTENT_CHANGED', updatedAt: '2026-12-02T00:00:00.000Z' },
+    })
+    expect((await run('yesterday')).status).toBe(400)
+    expect(learnerCalls).toEqual([])
+  })
+})
+
 describe('checked input', () => {
   it.each<[string, Parameters<typeof callRoute>[0], string, Row?]>([
     ['email broadcast', emailItem.GET, 'GET'],
