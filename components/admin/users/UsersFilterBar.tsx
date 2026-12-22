@@ -1,11 +1,14 @@
 'use client'
 
 import React from 'react'
-import { SlidersHorizontal, RotateCcw } from 'lucide-react'
+import { SlidersHorizontal, X } from 'lucide-react'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminSelect } from '@/components/admin/ui/AdminControls'
 import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
-import { describeUserFilter } from '@/lib/admin/users-aggregation'
+import { AdminField } from '@/components/admin/ui/AdminField'
+import { userFilterChips } from '@/components/admin/users/user-filter-chips'
 import type { AdminUserFilters } from '@/lib/admin/types'
-import { cn } from '@/lib/utils'
+import { LEVEL_THRESHOLDS } from '@/lib/xp/xp'
 
 interface UsersFilterBarProps {
   filters: AdminUserFilters
@@ -13,228 +16,185 @@ interface UsersFilterBarProps {
   onClear: () => void
 }
 
-const selectClass =
-  'h-9 rounded-lg border border-admin-border bg-admin-surface px-2.5 text-xs text-admin-fg transition-colors outline-none focus-visible:border-admin-accent/60 focus-visible:ring-2 focus-visible:ring-admin-accent/30'
+const DAY_OPTIONS = [7, 14, 30, 60, 90]
 
-const ACTIVITY_DAYS_OPTIONS = [
-  { value: '7', label: '7 days' },
-  { value: '14', label: '14 days' },
-  { value: '30', label: '30 days' },
-  { value: '60', label: '60 days' },
-  { value: '90', label: '90 days' },
-]
+function SelectFilter({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string
+  value: string | number | undefined
+  onChange: (value: string | undefined) => void
+  options: ReadonlyArray<{ value: string | number; label: string }>
+}) {
+  return (
+    <AdminField label={label}>
+      <AdminSelect controlSize="sm" value={value ?? ''} onChange={(event) => onChange(event.target.value || undefined)}>
+        <option value="">Any</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </AdminSelect>
+    </AdminField>
+  )
+}
 
-/**
- * Users workspace filter bar — verification / role / activity / progress /
- * onboarding / level / joined / last-active filters. All state lives in the URL via
- * `onFiltersChange`; the parent (UsersWorkspace) serializes it into search
- * params so every filter combination is deep-linkable and server-rendered.
- *
- * All filters applied here are server-side and correctly enforced in the
- * shared `user-filter-query.ts` layer.
- */
-export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilterBarProps) {
-  const [expanded, setExpanded] = React.useState(false)
-  const activeChips = describeUserFilter(filters)
-  const hasActiveFilters = activeChips.length > 0
+/** Typing a year passes through 0002, 0020 and 0202. None of those is a date anyone means. */
+const FIRST_DATE = '2000-01-01'
 
-  const set = (patch: Partial<AdminUserFilters>) => onFiltersChange({ ...filters, ...patch })
+/** Keeps what is being typed and passes on only a whole date, or an empty field. */
+function DateFilter({ label, value = '', onChange }: { label: string; value?: string; onChange: (value: string | undefined) => void }) {
+  const [draft, setDraft] = React.useState(value)
+  const [seenValue, setSeenValue] = React.useState(value)
+  if (value !== seenValue) {
+    setSeenValue(value)
+    setDraft(value)
+  }
 
   return (
-    <div className="space-y-2">
+    <AdminDatePicker
+      value={draft}
+      aria-label={label}
+      onValueChange={(next) => {
+        setDraft(next)
+        if (next === '' || next >= FIRST_DATE) onChange(next || undefined)
+      }}
+    />
+  )
+}
+
+function DateSpanFilter({
+  label,
+  from,
+  to,
+  onFromChange,
+  onToChange,
+}: {
+  label: string
+  from?: string
+  to?: string
+  onFromChange: (value: string | undefined) => void
+  onToChange: (value: string | undefined) => void
+}) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-1.5 text-xs font-semibold text-admin-fg">{label}</legend>
+      <div className="flex items-center gap-2">
+        <DateFilter label={`${label} from`} value={from} onChange={onFromChange} />
+        <span className="text-xs text-admin-fg-muted">to</span>
+        <DateFilter label={`${label} until`} value={to} onChange={onToChange} />
+      </div>
+    </fieldset>
+  )
+}
+
+/** The filters of the user list. They live in the address, so a filtered list can be linked to. */
+export function UsersFilterBar({ filters, onFiltersChange, onClear }: UsersFilterBarProps) {
+  const [expanded, setExpanded] = React.useState(false)
+  const panelId = React.useId()
+  const chips = userFilterChips(filters)
+  const set = (patch: Partial<AdminUserFilters>) => onFiltersChange({ ...filters, ...patch })
+  const days = DAY_OPTIONS.map((count) => ({ value: count, label: `${count} days` }))
+
+  return (
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
+        <AdminButton
+          size="sm"
+          icon={SlidersHorizontal}
           aria-expanded={expanded}
-          className={cn(
-            'inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer',
-            expanded || hasActiveFilters
-              ? 'bg-admin-accent-soft text-admin-accent border-admin-accent/25'
-              : 'bg-admin-surface text-admin-fg-muted border-admin-border hover:text-admin-fg'
-          )}
+          aria-controls={expanded ? panelId : undefined}
+          onClick={() => setExpanded((open) => !open)}
         >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
           Filters
-          {hasActiveFilters && (
-            <span className="px-1.5 rounded-full bg-admin-accent text-admin-accent-fg text-xs font-bold">
-              {activeChips.length}
-            </span>
-          )}
-        </button>
-
-        {hasActiveFilters && (
+        </AdminButton>
+        {chips.map((chip) => (
           <button
+            key={chip.label}
             type="button"
-            onClick={onClear}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-admin-border bg-admin-surface text-xs font-semibold text-admin-fg-muted hover:text-admin-danger hover:border-admin-danger/30 transition-colors cursor-pointer"
+            aria-label={`Remove filter: ${chip.label}`}
+            onClick={() => set(Object.fromEntries(chip.keys.map((key) => [key, undefined])))}
+            className="inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-admin-accent-border bg-admin-accent-soft px-2.5 text-xs font-medium text-admin-accent transition-colors hover:border-admin-accent max-sm:h-10"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Clear all
+            <span className="truncate">{chip.label}</span>
+            <X aria-hidden="true" className="size-3.5 shrink-0" />
           </button>
-        )}
-
-        {activeChips.map((chip) => (
-          <span
-            key={chip}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-admin-surface-raised border border-admin-border text-xs font-semibold text-admin-fg-muted"
-          >
-            {chip}
-          </span>
         ))}
+        {chips.length > 0 && (
+          <AdminButton size="sm" variant="ghost" onClick={onClear}>
+            Clear all
+          </AdminButton>
+        )}
       </div>
 
       {expanded && (
-        <div className="space-y-4 p-4 rounded-xl bg-admin-surface border border-admin-border">
-          {/* Row 1 — Basic account filters */}
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Verification</span>
-              <select
-                value={filters.verification || ''}
-                onChange={(e) => set({ verification: (e.target.value || undefined) as AdminUserFilters['verification'] })}
-                className={cn(selectClass, 'w-full')}
-              >
-                <option value="">All</option>
-                <option value="verified">Verified</option>
-                <option value="unverified">Unverified</option>
-              </select>
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Role</span>
-              <select
-                value={filters.role || ''}
-                onChange={(e) => set({ role: (e.target.value || undefined) as AdminUserFilters['role'] })}
-                className={cn(selectClass, 'w-full')}
-              >
-                <option value="">All</option>
-                <option value="admin">Admins</option>
-                <option value="learner">Learners</option>
-              </select>
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Progress</span>
-              <select
-                value={filters.progress || ''}
-                onChange={(e) => set({ progress: (e.target.value || undefined) as AdminUserFilters['progress'] })}
-                className={cn(selectClass, 'w-full')}
-              >
-                <option value="">All</option>
-                <option value="none">No progress</option>
-                <option value="started">In progress</option>
-                <option value="completed">Completed</option>
-              </select>
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Onboarding</span>
-              <select
-                value={filters.onboardingStatus || ''}
-                onChange={(e) => set({ onboardingStatus: (e.target.value || undefined) as AdminUserFilters['onboardingStatus'] })}
-                className={cn(selectClass, 'w-full')}
-              >
-                <option value="">All</option>
-                <option value="completed">Completed</option>
-                <option value="incomplete">Incomplete</option>
-              </select>
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Min level</span>
-              <input
-                type="number"
-                min={1}
-                value={filters.minLevel ?? ''}
-                onChange={(e) => {
-                  const v = e.target.value
-                  if (v === '') { set({ minLevel: undefined }); return }
-                  const n = Number.parseInt(v, 10)
-                  set({ minLevel: Number.isFinite(n) && n >= 1 ? n : undefined })
-                }}
-                placeholder="Any"
-                className={cn(selectClass, 'w-full')}
-              />
-            </label>
+        <div id={panelId} className="grid grid-cols-1 gap-4 rounded-xl border border-admin-border bg-admin-surface p-4 md:grid-cols-2">
+          <div className="grid grid-cols-2 gap-4 md:col-span-2 md:grid-cols-3 lg:grid-cols-6">
+            <SelectFilter
+              label="Role"
+              value={filters.role}
+              onChange={(role) => set({ role: role as AdminUserFilters['role'] })}
+              options={[
+                { value: 'learner', label: 'Learners' },
+                { value: 'admin', label: 'Admins' },
+              ]}
+            />
+            <SelectFilter
+              label="Course progress"
+              value={filters.progress}
+              onChange={(progress) => set({ progress: progress as AdminUserFilters['progress'] })}
+              options={[
+                { value: 'none', label: 'No lessons yet' },
+                { value: 'started', label: 'Partly through' },
+                { value: 'completed', label: 'Finished' },
+              ]}
+            />
+            <SelectFilter
+              label="Onboarding"
+              value={filters.onboardingStatus}
+              onChange={(status) => set({ onboardingStatus: status as AdminUserFilters['onboardingStatus'] })}
+              options={[
+                { value: 'completed', label: 'Finished' },
+                { value: 'incomplete', label: 'Not finished' },
+              ]}
+            />
+            <SelectFilter
+              label="Level at least"
+              value={filters.minLevel}
+              onChange={(level) => set({ minLevel: level ? Number(level) : undefined })}
+              options={LEVEL_THRESHOLDS.map(({ level, title }) => ({ value: level, label: `${level}, ${title}` }))}
+            />
+            <SelectFilter
+              label="Active in the last"
+              value={filters.activeLastDays ?? (filters.activity === 'active' ? 30 : undefined)}
+              onChange={(count) => set({ activity: undefined, inactiveLastDays: undefined, activeLastDays: count ? Number(count) : undefined })}
+              options={days}
+            />
+            <SelectFilter
+              label="Not active for"
+              value={filters.inactiveLastDays ?? (filters.activity === 'inactive' ? 30 : undefined)}
+              onChange={(count) => set({ activity: undefined, activeLastDays: undefined, inactiveLastDays: count ? Number(count) : undefined })}
+              options={days}
+            />
           </div>
-
-          {/* Row 2 — Activity period */}
-          <div className="grid grid-cols-2 md:grid-cols-2 xl:grid-cols-4 gap-3">
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Active in last</span>
-              <select
-                value={filters.activeLastDays !== undefined ? String(filters.activeLastDays) : (filters.activity === 'active' ? '30' : '')}
-                onChange={(e) => {
-                  const v = e.target.value
-                  if (!v) { set({ activity: undefined, activeLastDays: undefined }); return }
-                  set({ activity: undefined, activeLastDays: Number(v) })
-                }}
-                className={cn(selectClass, 'w-full')}
-              >
-                <option value="">Any</option>
-                {ACTIVITY_DAYS_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Inactive for</span>
-              <select
-                value={filters.inactiveLastDays !== undefined ? String(filters.inactiveLastDays) : (filters.activity === 'inactive' ? '30' : '')}
-                onChange={(e) => {
-                  const v = e.target.value
-                  if (!v) { set({ activity: undefined, inactiveLastDays: undefined }); return }
-                  set({ activity: undefined, inactiveLastDays: Number(v) })
-                }}
-                className={cn(selectClass, 'w-full')}
-              >
-                <option value="">Any</option>
-                {ACTIVITY_DAYS_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Joined</span>
-              <div className="flex items-center gap-1.5">
-                <AdminDatePicker
-                  value={filters.joinedFrom || ''}
-                  onValueChange={(v) => set({ joinedFrom: v || undefined })}
-                  aria-label="Joined from"
-                  className="flex-1"
-                />
-                <span className="text-admin-fg-subtle text-xs">→</span>
-                <AdminDatePicker
-                  value={filters.joinedTo || ''}
-                  onValueChange={(v) => set({ joinedTo: v || undefined })}
-                  aria-label="Joined to"
-                  className="flex-1"
-                />
-              </div>
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="text-xs font-medium text-admin-fg-subtle">Last active</span>
-              <div className="flex items-center gap-1.5">
-                <AdminDatePicker
-                  value={filters.activeFrom || ''}
-                  onValueChange={(v) => set({ activeFrom: v || undefined })}
-                  aria-label="Last active from"
-                  className="flex-1"
-                />
-                <span className="text-admin-fg-subtle text-xs">→</span>
-                <AdminDatePicker
-                  value={filters.activeTo || ''}
-                  onValueChange={(v) => set({ activeTo: v || undefined })}
-                  aria-label="Last active to"
-                  className="flex-1"
-                />
-              </div>
-            </label>
-          </div>
+          <DateSpanFilter
+            label="Joined"
+            from={filters.joinedFrom}
+            to={filters.joinedTo}
+            onFromChange={(joinedFrom) => set({ joinedFrom })}
+            onToChange={(joinedTo) => set({ joinedTo })}
+          />
+          <DateSpanFilter
+            label="Last active"
+            from={filters.activeFrom}
+            to={filters.activeTo}
+            onFromChange={(activeFrom) => set({ activeFrom })}
+            onToChange={(activeTo) => set({ activeTo })}
+          />
         </div>
       )}
     </div>

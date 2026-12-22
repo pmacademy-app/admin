@@ -258,7 +258,7 @@ export function AdminDataTable<T>({
                 </dl>
               )}
               {(rowActions || actionCols.length > 0) && (
-                <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-admin-border pt-3 [&_a]:min-h-10 [&_button]:min-h-10 [&_button]:px-3 [&_button]:text-xs">
+                <div className="empty:hidden mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-admin-border pt-3 [&_a]:min-h-10 [&_button]:min-h-10 [&_button]:px-3 [&_button]:text-xs">
                   {actionCols.map((col, idx) => (
                     <React.Fragment key={idx}>{cellValue(col, item)}</React.Fragment>
                   ))}

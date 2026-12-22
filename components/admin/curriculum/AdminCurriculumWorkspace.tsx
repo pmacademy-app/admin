@@ -1,196 +1,112 @@
 'use client'
 
 import React from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import {
-  BookOpen,
-  Layers,
-  HelpCircle,
-  Layers as CardsIcon,
-  Trophy,
-} from 'lucide-react'
-import { AdminPageShell } from '@/components/admin/ui/AdminPageShell'
-import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
-import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
-import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { BookOpen, FolderCheck, HelpCircle, Layers, WalletCards } from 'lucide-react'
 import { AdminModuleCard } from '@/components/admin/curriculum/AdminModuleCard'
+import { PROGRESS_MEANING } from '@/components/admin/curriculum/lesson-text'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminFilterGroup, type AdminFilterOption } from '@/components/admin/ui/AdminFilterGroup'
+import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
-import { cn } from '@/lib/utils'
-import type { AdminCurriculumKpis, AdminModuleOverview } from '@/lib/admin/types'
-import { formatNumber } from '@/lib/admin/format'
+import { AdminPageShell } from '@/components/admin/ui/AdminPageShell'
+import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
+import { useUrlParams } from '@/components/admin/ui/use-url-params'
+import { formatNumber, pluralize } from '@/lib/admin/format'
+import type { AdminCurriculumOverview } from '@/lib/admin/types'
 
 interface AdminCurriculumWorkspaceProps {
-  initialModules: AdminModuleOverview[]
-  initialKpis: AdminCurriculumKpis
-  initialSearch: string
-  /** True when the live completion query failed (renders a warning banner). */
-  initialLoadFailed?: boolean
-  totalLearners: number
-  totalLessonsCompleted: number
+  overview: AdminCurriculumOverview
+  /** The learner numbers could not be read. The modules and lessons themselves are always there. */
+  loadFailed: boolean
 }
 
-/** Module activity filter (spec §4.2 "[Search] [Filters]"). */
-type ActivityFilter = 'all' | 'started' | 'none'
+type Activity = 'all' | 'started' | 'none'
 
-const ACTIVITY_FILTERS: Array<{ key: ActivityFilter; label: string }> = [
-  { key: 'all', label: 'All' },
-  { key: 'started', label: 'Has activity' },
-  { key: 'none', label: 'No activity' },
+const ACTIVITY: AdminFilterOption<Activity>[] = [
+  { value: 'all', label: 'All' },
+  { value: 'started', label: 'Started' },
+  { value: 'none', label: 'Nobody started' },
 ]
 
-function matchesActivityFilter(module: AdminModuleOverview, filter: ActivityFilter): boolean {
-  if (filter === 'started') return module.learnersStarted > 0
-  if (filter === 'none') return module.learnersStarted === 0
-  return true
-}
+export function AdminCurriculumWorkspace({ overview, loadFailed }: AdminCurriculumWorkspaceProps) {
+  const { params, setFilter, setSearch } = useUrlParams()
+  const { kpis, modules } = overview
+  const search = params.get('search') ?? ''
+  const activity = ACTIVITY.find(({ value }) => value === params.get('activity'))?.value ?? 'all'
 
-/**
- * Curriculum overview workspace (spec §4.2).
- *
- * Client wrapper owning the `?search=` / `?activity=` params — the server page
- * renders the initial data, this component handles search/filter round-trips
- * and navigation. Static content always renders; a failed live query shows a
- * warning banner above it instead of hiding the modules.
- */
-export function AdminCurriculumWorkspace({
-  initialModules,
-  initialKpis,
-  initialSearch,
-  initialLoadFailed = false,
-  totalLearners,
-  totalLessonsCompleted,
-}: AdminCurriculumWorkspaceProps) {
-  const router = useRouter()
-  const searchParams = useSearchParams()
-
-  const pushParams = (patch: Record<string, string | undefined>) => {
-    const next = new URLSearchParams(searchParams.toString())
-    for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined || value === '') next.delete(key)
-      else next.set(key, value)
-    }
-    router.push(`/admin/curriculum${next.toString() ? `?${next.toString()}` : ''}`, { scroll: false })
-  }
-
-  const handleSearch = (value: string) => pushParams({ search: value || undefined })
-
-  const activityParam = searchParams.get('activity')
-  const activity: ActivityFilter =
-    activityParam === 'started' || activityParam === 'none' ? activityParam : 'all'
-  const handleActivity = (key: ActivityFilter) =>
-    pushParams({ activity: key === 'all' ? undefined : key })
-
-  const query = initialSearch.trim().toLowerCase()
-  const filtered = initialModules.filter((m) => {
-    const matchesSearch = query ? m.name.toLowerCase().includes(query) : true
-    return matchesSearch && matchesActivityFilter(m, activity)
+  const shown = modules.filter((module) => {
+    if (!module.name.toLowerCase().includes(search.trim().toLowerCase())) return false
+    if (loadFailed || activity === 'all') return true
+    return module.learnersStarted > 0 === (activity === 'started')
   })
 
   return (
     <AdminPageShell
       title="Curriculum"
-      description={`Browse the ${initialModules.length}-module Prodily curriculum, inspect lessons, and preview learner content.`}
+      description="What learners study, and how far they get."
       icon={BookOpen}
       kpiGridClassName="lg:grid-cols-5"
       kpis={
         <>
-          <AdminKpiCard
-            title="Modules"
-            value={initialKpis.modules}
-            subtitle="Curriculum modules"
-            icon={Layers}
-            iconColor="text-admin-accent"
-          />
-          <AdminKpiCard
-            title="Lessons"
-            value={formatNumber(initialKpis.lessons)}
-            subtitle="Total lessons"
-            icon={BookOpen}
-            iconColor="text-admin-info"
-          />
-          <AdminKpiCard
-            title="Quiz Questions"
-            value={formatNumber(initialKpis.quizzes)}
-            subtitle="Across all lessons"
-            icon={HelpCircle}
-            iconColor="text-admin-warning"
-          />
-          <AdminKpiCard
-            title="Flashcards"
-            value={formatNumber(initialKpis.flashcards)}
-            subtitle="Across all lessons"
-            icon={CardsIcon}
-            iconColor="text-admin-success"
-          />
-          <AdminKpiCard
-            title="Capstones"
-            value={initialKpis.capstones}
-            subtitle="Module capstone projects"
-            icon={Trophy}
-            iconColor="text-admin-danger"
-          />
+          <AdminKpiCard title="Modules" value={kpis.modules} icon={Layers} />
+          <AdminKpiCard title="Lessons" value={kpis.lessons} icon={BookOpen} />
+          <AdminKpiCard title="Quiz questions" value={kpis.quizzes} icon={HelpCircle} />
+          <AdminKpiCard title="Flashcards" value={kpis.flashcards} icon={WalletCards} />
+          <AdminKpiCard title="Capstones" value={kpis.capstones} icon={FolderCheck} className="max-lg:col-span-2" />
         </>
       }
       toolbar={
         <>
           <AdminSearchInput
-            value={initialSearch}
-            onValueChange={handleSearch}
-            placeholder="Search modules..."
+            value={search}
+            onValueChange={(value) => setSearch({ search: value.trim() })}
+            placeholder="Module name"
             aria-label="Search modules"
-            className="flex-1 min-w-52"
+            className="w-full sm:max-w-xs sm:flex-1"
           />
-          <div
-            className="flex items-center gap-1 p-1 rounded-lg bg-admin-surface border border-admin-border"
-            role="group"
-            aria-label="Filter modules by activity"
-          >
-            {ACTIVITY_FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => handleActivity(f.key)}
-                aria-pressed={activity === f.key}
-                className={cn(
-                  'px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                  activity === f.key
-                    ? 'bg-admin-accent text-admin-accent-fg'
-                    : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-          <span className="text-xs text-admin-fg-subtle tabular-nums shrink-0">
-            {filtered.length} of {initialModules.length} modules
-          </span>
+          {!loadFailed && (
+            <AdminFilterGroup
+              label="Activity"
+              options={ACTIVITY}
+              value={activity}
+              onChange={(value) => setFilter({ activity: value === 'all' ? null : value })}
+            />
+          )}
+          {shown.length < modules.length && (
+            <p role="status" className="text-xs tabular-nums text-admin-fg-muted">
+              {shown.length} of {pluralize(modules.length, 'module')}
+            </p>
+          )}
         </>
       }
     >
-      {initialLoadFailed && (
-        <AdminLoadWarning message="Live completion stats could not be fetched, showing curriculum content without them. Check that the database is reachable." />
+      {loadFailed ? (
+        <AdminLoadWarning message="How far learners got could not be loaded" />
+      ) : (
+        <p className="max-w-3xl text-xs leading-relaxed text-admin-fg-muted">
+          {pluralize(overview.totalLearners, 'learner')} finished {formatNumber(overview.totalLessonsCompleted)} lessons
+          so far. {PROGRESS_MEANING}
+        </p>
       )}
 
-      {filtered.length === 0 ? (
+      {shown.length === 0 ? (
         <AdminEmptyState
           icon={BookOpen}
-          title="No modules found"
-          description="No modules match your active search or filters."
+          title="No module matches"
+          description="Try a shorter search or show all modules."
+          action={
+            <AdminButton onClick={() => setFilter({ search: null, activity: null })}>Show all modules</AdminButton>
+          }
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map((module) => (
-            <AdminModuleCard key={module.slug} module={module} href={`/admin/curriculum/${module.slug}`} />
+        <ul className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {shown.map((module) => (
+            <li key={module.slug}>
+              <AdminModuleCard module={module} progressUnknown={loadFailed} />
+            </li>
           ))}
-        </div>
-      )}
-
-      {!initialLoadFailed && (
-        <p className="text-xs text-admin-fg-subtle tabular-nums">
-          {formatNumber(totalLearners)} learners have completed at least one lesson ·{' '}
-          {formatNumber(totalLessonsCompleted)} lessons completed in total
-        </p>
+        </ul>
       )}
     </AdminPageShell>
   )

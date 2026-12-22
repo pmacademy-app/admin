@@ -2,7 +2,7 @@
 
 import React, { useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
 import type { FellowHistoryEvent } from '@/lib/admin/fellow-request-service'
 import { formatDate } from '@/lib/admin/format'
 
@@ -30,11 +30,11 @@ function describe(event: FellowHistoryEvent, currentRequestId: string): { label:
       return { label: `Request ${REQUEST_STATUS_LABEL[event.status] ?? event.status}${current}`, detail: parts.length ? parts.join(' · ') : null }
     }
     case 'admin_grant':
-      return { label: 'Fellow status set by admin', detail: event.adminEmail }
+      return { label: 'Title given by an admin', detail: event.adminEmail }
     case 'admin_revoke':
-      return { label: 'Fellow status removed by admin', detail: event.adminEmail }
+      return { label: 'Title removed by an admin', detail: event.adminEmail }
     case 'celebration':
-      return { label: 'Fellow celebration sent', detail: event.seen ? 'seen' : 'not seen yet' }
+      return { label: 'Congratulations sent', detail: event.seen ? 'seen' : 'not seen yet' }
   }
 }
 
@@ -43,8 +43,8 @@ function eventKey(event: FellowHistoryEvent, index: number): string {
 }
 
 /**
- * Compact, collapsible Fellow history for one learner (admin R6 C4): every request, admin
- * grants and removals, and the Fellow celebration. Collapsed by default to keep rows short.
+ * Collapsible Fellow history for one learner: every request, admin grants and removals, and the
+ * Fellow celebration. Closed at first to keep rows short.
  */
 export function FellowRequestHistory({ history, currentRequestId }: FellowRequestHistoryProps) {
   const [open, setOpen] = useState(false)
@@ -55,18 +55,17 @@ export function FellowRequestHistory({ history, currentRequestId }: FellowReques
 
   return (
     <div className="mt-1">
-      <Button
-        type="button"
+      <AdminButton
         variant="ghost"
-        size="xs"
+        size="sm"
+        icon={open ? ChevronDown : ChevronRight}
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        className="h-5 px-1 -ml-1 text-xs font-semibold text-admin-fg-muted hover:text-admin-fg"
+        className="-ml-2 h-7 px-2"
       >
-        {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
         History ({events.length})
-      </Button>
+      </AdminButton>
       {open && (
         <div id={listId} className="mt-1 max-w-[260px]">
           <ol className="space-y-1 border-l border-admin-border pl-2">
@@ -83,7 +82,7 @@ export function FellowRequestHistory({ history, currentRequestId }: FellowReques
               )
             })}
           </ol>
-          <p className="mt-1 text-xs text-admin-fg-muted">Celebrations older than 45 days may not be listed.</p>
+          <p className="mt-1 text-xs text-admin-fg-muted">Congratulations older than 45 days may be missing.</p>
         </div>
       )}
     </div>

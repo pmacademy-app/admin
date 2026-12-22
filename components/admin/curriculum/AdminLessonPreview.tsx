@@ -1,113 +1,62 @@
 'use client'
 
 import React, { useState } from 'react'
-import { BookOpen, CheckSquare, Layers, Edit3 } from 'lucide-react'
-import { BlockTreeRenderer } from '@/renderer/block-tree-renderer'
-import { AdminSection } from '@/components/admin/ui/AdminSection'
+import { BookOpen, CheckSquare, Layers, PenLine } from 'lucide-react'
+import { LESSON_PARTS } from '@/components/admin/curriculum/lesson-text'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
-import { cn } from '@/lib/utils'
+import { AdminSection } from '@/components/admin/ui/AdminSection'
+import { AdminTabPanel, AdminTabs } from '@/components/admin/ui/AdminTabs'
+import type { AdminLessonType } from '@/lib/admin/types'
+import { BlockTreeRenderer } from '@/renderer/block-tree-renderer'
 import type { CompiledBlock } from '@/types'
 
-type TabType = 'theory' | 'quiz' | 'flashcards' | 'reflection'
-
-const TABS: Array<{ key: TabType; label: string; icon: React.ElementType }> = [
-  { key: 'theory', label: 'Theory', icon: BookOpen },
-  { key: 'quiz', label: 'Quiz', icon: CheckSquare },
-  { key: 'flashcards', label: 'Flashcards', icon: Layers },
-  { key: 'reflection', label: 'Reflection', icon: Edit3 },
-]
-
-/**
- * Mirrors the learner tab shell's block filtering (lesson-content.tsx):
- * theory = everything except quiz / flashcardDeck / reflection.
- */
-function getBlocksForTab(blocks: CompiledBlock[], tab: TabType): CompiledBlock[] {
-  if (tab === 'theory') {
-    const EXCLUDED = new Set(['quiz', 'flashcardDeck', 'reflection'])
-    return blocks.filter((b) => !EXCLUDED.has(b.type))
-  }
-  if (tab === 'quiz') return blocks.filter((b) => b.type === 'quiz')
-  if (tab === 'flashcards') return blocks.filter((b) => b.type === 'flashcardDeck')
-  if (tab === 'reflection') return blocks.filter((b) => b.type === 'reflection')
-  return []
+const ICONS: Record<AdminLessonType, React.ReactElement> = {
+  theory: <BookOpen />,
+  quiz: <CheckSquare />,
+  flashcards: <Layers />,
+  reflection: <PenLine />,
 }
 
-/**
- * Learner-facing lesson preview (spec §4.6).
- *
- * Renders the compiled block tree through the same `BlockTreeRenderer` the
- * learner shell uses, inside a framed "read-only" panel. `previewMode` is
- * threaded to the block tree so interactive blocks (quiz / flashcards) are
- * fully browsable but never submit progress or award XP.
- */
-export function AdminLessonPreview({
-  blocks,
-  lessonId,
-}: {
-  blocks: Array<Record<string, unknown>>
-  lessonId: string
-}) {
-  const [activeTab, setActiveTab] = useState<TabType>('theory')
+const PART_OF_BLOCK: Record<string, AdminLessonType> = {
+  quiz: 'quiz',
+  flashcardDeck: 'flashcards',
+  reflection: 'reflection',
+}
+
+/** The tab of the learner's lesson page that shows this block. */
+const partOf = (block: CompiledBlock): AdminLessonType => PART_OF_BLOCK[block.type] ?? 'theory'
+
+/** The lesson as learners see it. `previewMode` keeps answers and progress from being saved. */
+export function AdminLessonPreview({ blocks, lessonId }: { blocks: Array<Record<string, unknown>>; lessonId: string }) {
   const typedBlocks = blocks as CompiledBlock[]
-  const tabBlocks = getBlocksForTab(typedBlocks, activeTab)
+  const parts = (Object.keys(LESSON_PARTS) as AdminLessonType[]).filter((part) =>
+    typedBlocks.some((block) => partOf(block) === part)
+  )
+  const [chosen, setChosen] = useState<AdminLessonType>()
+  const active = chosen && parts.includes(chosen) ? chosen : parts[0]
 
   return (
     <AdminSection
-      title="Learner Preview"
+      title="Preview"
+      description="The lesson as learners see it. Answers given here are not saved."
       icon={BookOpen}
-      meta="Read-only"
-      bodyClassName="space-y-3"
     >
-      <div
-        className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-admin-bg/60 border border-admin-border w-fit"
-        role="tablist"
-        aria-label="Lesson content sections"
-      >
-        {TABS.map((tab) => {
-          const Icon = tab.icon
-          const hasContent = getBlocksForTab(typedBlocks, tab.key).length > 0
-          const isActive = activeTab === tab.key
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              id={`preview-tab-${tab.key}`}
-              aria-selected={isActive}
-              aria-controls={`preview-panel-${tab.key}`}
-              onClick={() => setActiveTab(tab.key)}
-              disabled={!hasContent}
-              className={cn(
-                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
-                isActive
-                  ? 'bg-admin-accent text-admin-accent-fg'
-                  : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
-              )}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {tab.label}
-            </button>
-          )
-        })}
-      </div>
-
-      <div
-        id={`preview-panel-${activeTab}`}
-        role="tabpanel"
-        aria-labelledby={`preview-tab-${activeTab}`}
-        className="rounded-xl border border-admin-border bg-admin-bg/40 p-4 sm:p-6"
-      >
-        {tabBlocks.length === 0 ? (
-          <AdminEmptyState
-            icon={BookOpen}
-            title={`No ${activeTab} content`}
-            description={`This lesson has no ${activeTab} blocks to preview.`}
-            className="py-10"
+      {active ? (
+        <>
+          <AdminTabs
+            label="Parts of the lesson"
+            idBase="lesson-preview"
+            tabs={parts.map((part) => ({ id: part, label: LESSON_PARTS[part], icon: ICONS[part] }))}
+            active={active}
+            onChange={setChosen}
           />
-        ) : (
-          <BlockTreeRenderer blocks={tabBlocks} lessonId={lessonId} previewMode />
-        )}
-      </div>
+          <AdminTabPanel idBase="lesson-preview" id={active} className="pt-2">
+            <BlockTreeRenderer blocks={typedBlocks.filter((block) => partOf(block) === active)} lessonId={lessonId} previewMode />
+          </AdminTabPanel>
+        </>
+      ) : (
+        <AdminEmptyState icon={BookOpen} title="This lesson has no content yet" description="It shows here once it is published." />
+      )}
     </AdminSection>
   )
 }

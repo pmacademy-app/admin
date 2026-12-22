@@ -5,62 +5,66 @@ import Link from 'next/link'
 import { Activity } from 'lucide-react'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
+import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { useIsMounted } from '@/lib/admin/use-is-mounted'
 import type { AdminRecentActivityItem } from '@/lib/admin/types'
-
-interface AdminRecentActivityListProps {
-  items: AdminRecentActivityItem[]
-}
+import { formatDateTime } from '@/lib/admin/format'
 
 function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime()
-  const minutes = Math.floor(diff / 60000)
+  const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
   if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 60) return `${minutes} min ago`
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return `${hours} h ago`
   const days = Math.floor(hours / 24)
-  return `${days}d ago`
+  return `${days} d ago`
 }
 
-export function AdminRecentActivityList({ items }: AdminRecentActivityListProps) {
+function ActivityText({ item }: { item: AdminRecentActivityItem }) {
+  return (
+    <>
+      <span className="font-medium text-admin-fg">{item.userName}</span> {item.activity}
+      {item.activity !== 'registered' && `: ${item.entity}`}
+    </>
+  )
+}
+
+export function AdminRecentActivityList({ items, failed = false }: { items: AdminRecentActivityItem[]; failed?: boolean }) {
+  // The age of an event depends on the reader's clock, so it is filled in after the first paint.
   const mounted = useIsMounted()
 
   return (
-    <AdminSection title="Recent Activity" icon={Activity} meta={`${items.length} events`}>
-      {items.length === 0 ? (
-        <AdminEmptyState
-          icon={Activity}
-          title="No recent activity"
-          description="Recent registrations, lesson completions, capstones and certificates will appear here."
-          className="py-10"
-        />
-      ) : (
-        <ol className="relative space-y-4 before:absolute before:left-[5px] before:top-1 before:bottom-1 before:w-px before:bg-admin-border">
+    <AdminSection title="Recent activity" icon={Activity} bodyClassName="space-y-3">
+      {failed && items.length > 0 && <AdminLoadWarning message="Some activity could not be loaded." />}
+      {items.length > 0 ? (
+        <ol className="divide-y divide-admin-border">
           {items.map((item) => (
-            <li key={item.id} className="relative pl-6">
-              <span className="absolute left-0 top-1.5 w-[11px] h-[11px] rounded-full bg-admin-accent border-2 border-admin-surface" />
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-admin-fg">
-                  <span className="font-semibold">{item.userName}</span>{' '}
-                  <span className="text-admin-fg-muted">{item.activity}</span>{' '}
-                  <span className="tabular-nums text-admin-accent">{item.entity}</span>
-                </p>
-                <span className="text-xs tabular-nums text-admin-fg-muted shrink-0">
-                  {mounted ? timeAgo(item.timestamp) : ''}
-                </span>
-              </div>
-              {item.href && (
-                <Link
-                  href={item.href}
-                  className="inline-block mt-0.5 text-xs font-semibold text-admin-accent hover:underline"
-                >
-                  View →
+            <li key={item.id} className="flex items-baseline justify-between gap-3 py-2 text-xs text-admin-fg-muted first:pt-0 last:pb-0">
+              {item.href ? (
+                <Link href={item.href} className="min-w-0 [overflow-wrap:anywhere] hover:text-admin-accent hover:underline">
+                  <ActivityText item={item} />
                 </Link>
+              ) : (
+                <p className="min-w-0 [overflow-wrap:anywhere]">
+                  <ActivityText item={item} />
+                </p>
               )}
+              <time dateTime={item.timestamp} title={formatDateTime(item.timestamp)} className="shrink-0 tabular-nums">
+                {mounted ? timeAgo(item.timestamp) : ''}
+              </time>
             </li>
           ))}
         </ol>
+      ) : failed ? (
+        <AdminErrorState title="Recent activity could not be loaded" className="py-10" />
+      ) : (
+        <AdminEmptyState
+          icon={Activity}
+          title="No activity yet"
+          description="Sign-ups, finished lessons, capstones and certificates appear here."
+          className="py-10"
+        />
       )}
     </AdminSection>
   )

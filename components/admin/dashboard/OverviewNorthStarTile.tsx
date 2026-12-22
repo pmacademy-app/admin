@@ -1,30 +1,25 @@
 import React from 'react'
-import { Target, TrendingUp, TrendingDown, Minus } from 'lucide-react'
+import { Target } from 'lucide-react'
 import { loadNorthStar, type NorthStarSummary } from '@/lib/admin/north-star-service'
-import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
+import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { cn } from '@/lib/utils'
 import { formatDateKey, formatNumber } from '@/lib/admin/format'
 
-const formatWeek = (isoDate: string) => formatDateKey(isoDate, 'short')
+/** "8 more than the same days last week (+66.7%)" */
+function describeChange({ delta, trendPct }: Pick<NorthStarSummary, 'delta' | 'trendPct'>): string {
+  if (delta === 0) return 'No change from the same days last week'
+  const percent = trendPct === null ? '' : ` (${trendPct > 0 ? '+' : ''}${trendPct}%)`
+  return `${formatNumber(Math.abs(delta))} ${delta > 0 ? 'more' : 'fewer'} than the same days last week${percent}`
+}
 
-function TrendBadge({ delta, trendPct }: Pick<NorthStarSummary, 'delta' | 'trendPct'>) {
-  const direction = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'
-  const Icon = direction === 'up' ? TrendingUp : direction === 'down' ? TrendingDown : Minus
-  const label =
-    trendPct !== null ? `${trendPct > 0 ? '+' : ''}${trendPct}%` : `${delta > 0 ? '+' : ''}${delta}`
-
+function Figure({ value, label, lead = false }: { value: number; label: string; lead?: boolean }) {
   return (
-    <div
-      className={cn(
-        'flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full border',
-        direction === 'up' && 'bg-admin-success-soft text-admin-success border-admin-success/25',
-        direction === 'down' && 'bg-admin-danger-soft text-admin-danger border-admin-danger/25',
-        direction === 'flat' && 'bg-admin-surface-raised text-admin-fg-muted border-admin-border'
-      )}
-    >
-      <Icon className="w-3 h-3" aria-hidden />
-      <span>{label}</span>
-      <span className="sr-only">compared with the same point last week</span>
+    <div className="flex flex-col-reverse">
+      <dt className="text-xs text-admin-fg-muted">{label}</dt>
+      <dd className={cn('font-semibold leading-tight tracking-tight tabular-nums', lead ? 'text-4xl text-admin-fg' : 'text-2xl text-admin-fg-muted')}>
+        {formatNumber(value)}
+      </dd>
     </div>
   )
 }
@@ -32,44 +27,35 @@ function TrendBadge({ delta, trendPct }: Pick<NorthStarSummary, 'delta' | 'trend
 /** Presentational half of the tile, so it can render from any summary. */
 export function NorthStarTileView({ summary, failed }: { summary: NorthStarSummary; failed: boolean }) {
   return (
-    <section
-      aria-labelledby="north-star-title"
-      className="p-5 rounded-xl bg-admin-surface border border-admin-border space-y-3 shadow-xl"
+    <AdminSection
+      title="North star: learners who showed mastery this week"
+      description="They scored 70 or more on a lesson or submitted a capstone. Weeks start on Monday, UTC."
+      icon={Target}
     >
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="north-star-title" className="text-xs font-medium text-admin-fg-muted">
-            North star: weekly mastering learners
-          </h2>
-          <p className="text-xs text-admin-fg-muted mt-1">
-            Learners who completed a lesson with a score of 70 or more, or submitted a capstone (UTC weeks).
+      {failed ? (
+        <AdminErrorState title="This number could not be loaded" className="py-8" />
+      ) : (
+        <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-4">
+          <dl className="flex flex-wrap items-end gap-x-10 gap-y-4">
+            <Figure lead value={summary.thisWeek} label={`This week so far, since ${formatDateKey(summary.thisWeekStart, 'short')}`} />
+            <Figure
+              value={summary.lastWeekToDate}
+              label={`Same days last week, from ${formatDateKey(summary.lastWeekStart, 'short')}`}
+            />
+          </dl>
+          <p
+            className={cn(
+              'text-sm font-medium',
+              summary.delta > 0 && 'text-admin-success',
+              summary.delta < 0 && 'text-admin-danger',
+              summary.delta === 0 && 'text-admin-fg-muted'
+            )}
+          >
+            {describeChange(summary)}
           </p>
         </div>
-        <div className="p-2 rounded-lg bg-admin-accent-soft border border-admin-accent/25 shrink-0">
-          <Target className="w-4 h-4 text-admin-accent" aria-hidden />
-        </div>
-      </div>
-
-      {failed ? (
-        <p className="text-3xl font-bold text-admin-fg tracking-tight">Unavailable</p>
-      ) : (
-        <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
-          <div>
-            <p className="text-3xl font-bold text-admin-fg tracking-tight">{formatNumber(summary.thisWeek)}</p>
-            <p className="text-xs text-admin-fg-muted font-medium">
-              This week so far (from {formatWeek(summary.thisWeekStart)})
-            </p>
-          </div>
-          <div>
-            <p className="text-xl font-bold text-admin-fg">{formatNumber(summary.lastWeekToDate)}</p>
-            <p className="text-xs text-admin-fg-muted font-medium">
-              Same point last week (from {formatWeek(summary.lastWeekStart)})
-            </p>
-          </div>
-          <TrendBadge delta={summary.delta} trendPct={summary.trendPct} />
-        </div>
       )}
-    </section>
+    </AdminSection>
   )
 }
 
@@ -77,12 +63,7 @@ export function NorthStarTileView({ summary, failed }: { summary: NorthStarSumma
 export async function OverviewNorthStarTile() {
   const { failed, ...summary } = await loadNorthStar()
 
-  return (
-    <div className="space-y-3">
-      {failed && <AdminLoadWarning message="The north-star metric could not be loaded." />}
-      <NorthStarTileView summary={summary} failed={failed} />
-    </div>
-  )
+  return <NorthStarTileView summary={summary} failed={failed} />
 }
 
 /** Suspense fallback with the tile's footprint, so the page does not shift when it resolves. */
@@ -91,7 +72,7 @@ export function OverviewNorthStarTileSkeleton() {
     <div
       role="status"
       aria-label="Loading north-star metric"
-      className="w-full h-[9.5rem] rounded-xl border border-admin-border bg-admin-surface/40 motion-safe:animate-pulse"
+      className="h-[10.5rem] w-full rounded-xl border border-admin-border bg-admin-surface motion-safe:animate-pulse"
     />
   )
 }

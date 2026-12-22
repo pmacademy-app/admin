@@ -1,57 +1,52 @@
 import React from 'react'
-import { AchievementsService } from '@/lib/admin/achievements-service'
+import type { OpenCertificate } from '@/components/admin/achievements/CertificateDetailDrawer'
 import { CertificatesWorkspace } from '@/components/admin/achievements/CertificatesWorkspace'
+import { AchievementsService } from '@/lib/admin/achievements-service'
 
 export const revalidate = 0
 
 interface AdminCertificatesPageProps {
-  searchParams: Promise<{
-    search?: string
-    type?: string
-    page?: string
-    sort?: string
-    sortDir?: string
-    cert?: string
-  }>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }
 
 const PAGE_SIZE = 25
 
+async function readCertificate(id: string | null): Promise<OpenCertificate> {
+  if (!id) return { id, certificate: null, failed: false }
+  try {
+    return { id, certificate: await AchievementsService.getCertificateDetail(id), failed: false }
+  } catch (error) {
+    console.error('[admin] certificate details failed', error)
+    return { id, certificate: null, failed: true }
+  }
+}
+
 export default async function AdminCertificatesPage({ searchParams }: AdminCertificatesPageProps) {
   const params = await searchParams
-  const search = params.search || ''
-  const type = params.type || null
-  const page = Math.max(1, parseInt(params.page || '1', 10) || 1)
-  const sortKey = params.sort === 'learnerName' || params.sort === 'type' ? params.sort : 'issuedAt'
-  const sortDir = params.sortDir === 'asc' ? 'asc' : 'desc'
+  const text = (name: string) => (typeof params[name] === 'string' ? params[name] : undefined)
+  const page = Math.max(1, Number.parseInt(text('page') ?? '', 10) || 1)
 
-  let detailFailed = false
-  const [listResult, detail] = await Promise.all([
-    AchievementsService.getCertificates(search, type, page, PAGE_SIZE, sortKey, sortDir),
-    params.cert
-      ? AchievementsService.getCertificateDetail(params.cert).catch((error: unknown) => {
-          console.error('[admin] certificate details failed', error)
-          detailFailed = true
-          return null
-        })
-      : Promise.resolve(null),
+  const [{ certificates, total, kpis, failed }, opened] = await Promise.all([
+    AchievementsService.getCertificates(
+      text('search'),
+      text('type') || null,
+      page,
+      PAGE_SIZE,
+      params.sort === 'learnerName' || params.sort === 'type' ? params.sort : 'issuedAt',
+      params.sortDir === 'asc' ? 'asc' : 'desc'
+    ),
+    readCertificate(text('cert') || null),
   ])
 
   return (
     <CertificatesWorkspace
-      initialCertificates={listResult.certificates}
-      initialTotal={listResult.total}
-      kpis={listResult.kpis}
-      loadFailed={listResult.failed}
-      initialSearch={search}
-      initialType={type}
-      initialPage={page}
-      initialSortKey={sortKey}
-      initialSortDir={sortDir}
+      certificates={certificates}
+      total={total}
+      kpis={kpis}
+      loadFailed={failed}
+      page={page}
       pageSize={PAGE_SIZE}
-      selectedCertificateId={params.cert || null}
-      selectedCertificateDetail={detail}
-      selectedCertificateFailed={detailFailed}
+      opened={opened}
     />
   )
 }

@@ -33,7 +33,7 @@ export default async function AdminLessonDetailPage({ params }: PageProps) {
       prevLessonUrl={prevLessonUrl}
       nextLessonUrl={nextLessonUrl}
       totalLessons={curriculum?.lessons.length || 0}
-      initialLoadFailed={failed}
+      loadFailed={failed}
     />
   )
 }

@@ -14,5 +14,5 @@ export default async function AdminModuleDetailPage({ params }: PageProps) {
   const { module, failed } = await CurriculumService.getModuleDetail(moduleSlug)
   if (!module) notFound()
 
-  return <AdminModuleDetailView module={module} initialLoadFailed={failed} />
+  return <AdminModuleDetailView module={module} loadFailed={failed} />
 }

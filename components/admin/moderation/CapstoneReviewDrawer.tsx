@@ -1,326 +1,235 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { FileCheck2, CheckCircle2, XCircle, AlertTriangle, User } from 'lucide-react'
-import { AdminDrawer } from '@/components/admin/ui/AdminDrawer'
+import { ExternalLink, FileCheck2 } from 'lucide-react'
+import { AdminAlert } from '@/components/admin/ui/AdminAlert'
+import { AdminButton, adminButtonClass } from '@/components/admin/ui/AdminButton'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
+import { AdminTextarea } from '@/components/admin/ui/AdminControls'
+import { AdminDrawer } from '@/components/admin/ui/AdminDrawer'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
+import { AdminField } from '@/components/admin/ui/AdminField'
+import { AdminSkeleton } from '@/components/admin/ui/AdminSkeleton'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
-import { useAdminToast } from '@/components/admin/shell/admin-toast'
-import { apiPost } from '@/lib/api/client'
-import { computeReviewAge } from '@/lib/admin/capstone-review-aging'
-import { getCapstoneDefinition } from '@/config/capstones'
+import { CapstoneRubric } from '@/components/admin/moderation/CapstoneRubric'
+import type { OpenCapstone } from '@/components/admin/moderation/ModerationWorkspace'
+import { capstoneStatus, capstoneWait } from '@/components/admin/moderation/moderation-status'
+import {
+  FEEDBACK_ID,
+  useCapstoneReview,
+  type CapstoneDecision,
+} from '@/components/admin/moderation/use-capstone-review'
 import type { AdminCapstoneRow } from '@/lib/admin/achievements-aggregation'
 import { formatDate, formatNumber } from '@/lib/admin/format'
+import { learnerUrl } from '@/lib/learner-url'
+
+/** The longest feedback the server accepts. */
+const MAX_FEEDBACK = 4000
 
 interface CapstoneReviewDrawerProps {
+  /** The drawer is open while there is one. */
   capstoneId: string | null
-  capstone: AdminCapstoneRow | null
-  isOpen: boolean
+  /** What the server has read, which may still be the capstone before this one. */
+  opened: OpenCapstone
+  /** Another capstone that waits. It opens by itself once this one is decided. */
+  next: { learnerName: string; open: () => void } | null
   onClose: () => void
+  onDecided: () => void
+  refresh: () => void
 }
 
-const SCORE_LABELS: Record<number, string> = {
-  0: '0: Missing',
-  1: '1: Developing',
-  2: '2: Proficient',
-  3: '3: Exemplary',
-}
+export function CapstoneReviewDrawer({
+  capstoneId,
+  opened,
+  next,
+  onClose,
+  onDecided,
+  refresh,
+}: CapstoneReviewDrawerProps) {
+  const isLoaded = opened.id === capstoneId
+  const capstone = isLoaded ? opened.capstone : null
+  const review = useCapstoneReview({ capstoneId, capstone, onDecided, refresh })
+  const [confirming, setConfirming] = useState<Exclude<CapstoneDecision, 'approve'> | null>(null)
+  const canDecide = capstone?.status === 'submitted'
 
-export function CapstoneReviewDrawer({ capstoneId, capstone, isOpen, onClose }: CapstoneReviewDrawerProps) {
-  const router = useRouter()
-  const { toast } = useAdminToast()
-  const [loading, setLoading] = useState(false)
-  const [confirmAction, setConfirmAction] = useState<'reject' | 'request_changes' | null>(null)
-
-  // Rubric scoring and written feedback state
-  const [scores, setScores] = useState<Record<string, number>>({})
-  const [feedback, setFeedback] = useState<string>('')
-
-  const capstoneDef = capstone?.moduleSlug ? getCapstoneDefinition(capstone.moduleSlug) : null
-  const requirements = useMemo(() => capstoneDef?.requirements || [], [capstoneDef])
-
-  // Check if all rubric requirements have been assigned a score (0..3)
-  const allScoresAssigned = useMemo(() => {
-    if (requirements.length === 0) return true
-    return requirements.every((req) => typeof scores[req.id] === 'number')
-  }, [requirements, scores])
-
-  const hasFeedback = feedback.trim().length > 0
-
-  const handleScoreChange = (reqId: string, score: number) => {
-    setScores((prev) => ({ ...prev, [reqId]: score }))
-  }
-
-  const handleReview = async (action: 'approve' | 'reject' | 'request_changes') => {
-    if (!capstone) return
-    setLoading(true)
-    try {
-      const result = await apiPost<{ success: boolean; error?: string }>(
-        `/api/admin/capstones/${capstone.id}/review`,
-        {
-          action,
-          scores,
-          feedback: feedback.trim() || undefined,
-        }
-      )
-
-      if (result.ok && result.data.success) {
-        const msg =
-          action === 'approve'
-            ? `Capstone approved and published to ${capstone.learnerName}'s portfolio.`
-            : action === 'request_changes'
-            ? `Feedback sent to ${capstone.learnerName} requesting revisions.`
-            : `Capstone rejected and kept private.`
-        toast(msg, 'success')
-        setConfirmAction(null)
-        onClose()
-        router.refresh()
-      } else {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Review action failed. Please try again.')
-        toast(errorMsg, 'error')
-      }
-    } catch {
-      toast('Review action failed. Please try again.', 'error')
-    } finally {
-      setLoading(false)
-    }
+  const decide = (decision: CapstoneDecision) => {
+    if (!review.check(decision)) return
+    if (decision === 'approve') void review.save(decision)
+    else setConfirming(decision)
   }
 
   return (
     <>
       <AdminDrawer
-        open={isOpen}
-        onOpenChange={(open) => {
-          if (!open) onClose()
-        }}
-        title={capstone ? capstone.capstoneTitle : 'Capstone Review'}
-        description={capstone ? `${capstone.moduleTitle} · ${capstone.learnerName}` : undefined}
+        open={capstoneId !== null}
+        onOpenChange={(open) => !open && onClose()}
+        title={capstone?.capstoneTitle ?? 'Capstone'}
+        description={capstone && `${capstone.learnerName}, ${capstone.moduleTitle}`}
         size="lg"
+        className="lg:max-w-5xl"
+        busy={review.saving !== null}
+        footer={
+          canDecide ? (
+            <>
+              <AdminButton variant="ghost" disabled={review.saving !== null} onClick={() => decide('reject')}>
+                Reject
+              </AdminButton>
+              <AdminButton disabled={review.saving !== null} onClick={() => decide('request_changes')}>
+                Ask for changes
+              </AdminButton>
+              <AdminButton variant="primary" busy={review.saving === 'approve'} onClick={() => decide('approve')}>
+                Approve and publish
+              </AdminButton>
+            </>
+          ) : capstone && next ? (
+            <>
+              <AdminButton onClick={onClose}>Close</AdminButton>
+              <AdminButton variant="primary" onClick={next.open}>
+                Next: {next.learnerName}
+              </AdminButton>
+            </>
+          ) : undefined
+        }
       >
-        {capstone ? (
-          <div className="space-y-6">
-            {/* Meta */}
-            <div className="flex flex-wrap items-center gap-2">
-              <AdminStatusBadge
-                status={
-                  capstone.status === 'submitted'
-                    ? 'pending'
-                    : capstone.status === 'reviewed'
-                    ? capstone.isPublic
-                      ? 'published'
-                      : 'archived'
-                    : 'draft'
-                }
-                label={capstone.status.toUpperCase()}
-              />
-              {capstone.isPublic ? (
-                <span className="px-2 py-0.5 rounded bg-admin-success-soft text-admin-success text-xs font-bold border border-admin-success/25">
-                  Public on portfolio
-                </span>
-              ) : (
-                capstone.status === 'reviewed' && (
-                  <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted text-xs font-bold border border-admin-border">
-                    Kept private
-                  </span>
-                )
-              )}
-              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border">
-                {formatNumber(capstone.wordCount)} words
-              </span>
-              <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border">
-                Submitted {formatDate(capstone.submittedAt)}
-              </span>
-              {(() => {
-                const age = computeReviewAge(capstone.submittedAt, capstone.reviewedAt)
-                return (
-                  <span
-                    className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted tabular-nums text-xs border border-admin-border"
-                    title={
-                      age.awaitingReview
-                        ? 'Elapsed time since submission (not a review deadline).'
-                        : 'Time from submission to first review.'
-                    }
-                  >
-                    {age.label}
-                  </span>
-                )
-              })()}
-            </div>
-
-            {/* Learner */}
-            <div className="flex items-center justify-between gap-3 rounded-xl bg-admin-surface-raised border border-admin-border p-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-admin-accent-soft border border-admin-accent/25 flex items-center justify-center font-bold text-admin-accent shrink-0">
-                  {capstone.learnerName.charAt(0).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-admin-fg truncate">{capstone.learnerName}</p>
-                  <p className="text-xs font-mono text-admin-fg-muted truncate">{capstone.moduleSlug}</p>
-                </div>
-              </div>
-              <Link
-                href={`/admin/users?userId=${encodeURIComponent(capstone.userId || '')}`}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface hover:bg-admin-surface-raised text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors shrink-0"
-              >
-                <User className="w-3 h-3" /> View learner
-              </Link>
-            </div>
-
-            {/* Content */}
-            <div className="space-y-2">
-              <h3 className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5">
-                <FileCheck2 className="w-3.5 h-3.5" /> Submission Content
-              </h3>
-              <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 max-h-96 overflow-y-auto">
-                <p className="text-sm text-admin-fg leading-relaxed whitespace-pre-wrap">{capstone.content}</p>
-              </div>
-            </div>
-
-            {/* Rubric Assessment */}
-            {requirements.length > 0 && (
-              <div className="space-y-3 pt-2 border-t border-admin-border">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-medium text-admin-fg-muted">
-                    Rubric Scoring (0 to 3)
-                  </h3>
-                  <span className="text-xs text-admin-fg-muted tabular-nums">
-                    {Object.keys(scores).length} of {requirements.length} scored
-                  </span>
-                </div>
-                <div className="space-y-3">
-                  {requirements.map((req) => (
-                    <div
-                      key={req.id}
-                      className="rounded-xl bg-admin-surface-raised border border-admin-border p-3 space-y-2"
-                    >
-                      <div>
-                        <p className="text-xs font-bold text-admin-fg">{req.label}</p>
-                        <p className="text-xs text-admin-fg-muted leading-relaxed">{req.description}</p>
-                      </div>
-                      <div className="flex flex-wrap gap-2 pt-1" role="radiogroup" aria-label={req.label}>
-                        {[0, 1, 2, 3].map((score) => {
-                          const isSelected = scores[req.id] === score
-                          return (
-                            <button
-                              key={score}
-                              type="button"
-                              role="radio"
-                              aria-checked={isSelected}
-                              onClick={() => handleScoreChange(req.id, score)}
-                              className={`px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
-                                isSelected
-                                  ? 'bg-admin-accent text-admin-fg-inverse border-admin-accent font-bold'
-                                  : 'bg-admin-surface border-admin-border text-admin-fg-muted hover:text-admin-fg'
-                              }`}
-                            >
-                              {SCORE_LABELS[score]}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Written Feedback */}
-            <div className="space-y-2 pt-2 border-t border-admin-border">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-medium text-admin-fg-muted">
-                  Written Feedback
-                </h3>
-                <span className="text-xs text-admin-fg-muted tabular-nums">
-                  {feedback.length} / 4000
-                </span>
-              </div>
-              <textarea
-                value={feedback}
-                onChange={(e) => setFeedback(e.target.value.slice(0, 4000))}
-                rows={4}
-                placeholder="Specific guidance, highlights, or required improvements for the learner..."
-                className="w-full rounded-xl bg-admin-surface-raised border border-admin-border p-3 text-xs text-admin-fg placeholder:text-admin-fg-muted/60 focus:outline-none focus:border-admin-accent"
-              />
-            </div>
-
-            {/* Review actions */}
-            {capstone.status === 'submitted' ? (
-              <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-admin-border">
-                <button
-                  type="button"
-                  onClick={() => handleReview('approve')}
-                  disabled={loading || !allScoresAssigned}
-                  title={!allScoresAssigned ? 'Score all rubric items to approve' : undefined}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-admin-success text-admin-fg text-xs font-bold hover:bg-admin-success/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  {loading ? 'Saving...' : 'Approve & Publish'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmAction('request_changes')}
-                  disabled={loading || !allScoresAssigned || !hasFeedback}
-                  title={!allScoresAssigned ? 'Score all rubric items first' : !hasFeedback ? 'Written feedback required to request changes' : undefined}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500/15 text-warning text-xs font-bold border border-amber-500/30 hover:bg-amber-500/25 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <AlertTriangle className="w-4 h-4" />
-                  Request Changes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmAction('reject')}
-                  disabled={loading || !allScoresAssigned || !hasFeedback}
-                  title={!allScoresAssigned ? 'Score all rubric items first' : !hasFeedback ? 'Written feedback required to reject' : undefined}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-admin-danger-soft text-admin-danger text-xs font-bold border border-admin-danger/25 hover:bg-admin-danger/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <XCircle className="w-4 h-4" />
-                  Reject
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 rounded-xl bg-admin-surface-raised border border-admin-border px-4 py-3 text-xs text-admin-fg-muted">
-                <CheckCircle2 className="w-4 h-4 text-admin-success shrink-0" />
-                This capstone has already been reviewed
-                {capstone.isPublic ? ' and is public on the learner portfolio.' : ' and is kept private.'}
-              </div>
-            )}
+        {!isLoaded ? (
+          <div role="status" aria-label="Loading the capstone" className="space-y-3">
+            <AdminSkeleton className="h-5 w-48" />
+            <AdminSkeleton className="h-64 w-full" />
           </div>
-        ) : (
+        ) : opened.failed ? (
+          <AdminErrorState title="This capstone could not be loaded" onRetry={refresh} />
+        ) : !capstone ? (
           <AdminEmptyState
             icon={FileCheck2}
-            title="Capstone not found"
-            description={
-              capstoneId ? `No capstone submission matches id "${capstoneId}".` : 'Select a capstone to review it.'
-            }
+            title="This capstone no longer exists"
+            description="The learner may have deleted their account."
           />
+        ) : (
+          <div className="grid gap-6 lg:h-full lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-0">
+            <LearnerWork key={capstone.id} capstone={capstone} />
+            <div className="min-w-0 space-y-6 max-lg:border-t max-lg:border-admin-border max-lg:pt-5 lg:overflow-y-auto lg:pl-6 lg:pr-1">
+              {review.lastSaved && <AdminAlert announce {...review.lastSaved} />}
+              {review.notice && <AdminAlert announce {...review.notice} />}
+              {canDecide ? (
+                <>
+                  {review.requirements.length > 0 && (
+                    <CapstoneRubric
+                      requirements={review.requirements}
+                      scores={review.scores}
+                      onScore={review.setScore}
+                      showMissing={review.scoresMissing}
+                      disabled={review.saving !== null}
+                    />
+                  )}
+                  <AdminField
+                    id={FEEDBACK_ID}
+                    label="Feedback"
+                    hint="The learner reads this. Needed when you ask for changes or reject."
+                    error={review.feedbackMissing ? 'Say what to change, or why it is rejected.' : undefined}
+                  >
+                    <AdminTextarea
+                      rows={6}
+                      maxLength={MAX_FEEDBACK}
+                      value={review.feedback}
+                      onChange={(event) => review.setFeedback(event.target.value)}
+                    />
+                  </AdminField>
+                </>
+              ) : (
+                <Outcome capstone={capstone} />
+              )}
+            </div>
+          </div>
         )}
       </AdminDrawer>
 
       <AdminConfirmDialog
-        open={confirmAction === 'reject'}
-        onOpenChange={(open) => {
-          if (!open) setConfirmAction(null)
-        }}
-        title="Reject this capstone?"
-        description="The submission will be marked reviewed and kept private; it will not appear on the learner's public portfolio."
-        confirmLabel="Reject"
-        destructive
-        onConfirm={() => handleReview('reject')}
-      />
-
-      <AdminConfirmDialog
-        open={confirmAction === 'request_changes'}
-        onOpenChange={(open) => {
-          if (!open) setConfirmAction(null)
-        }}
-        title="Request changes on this capstone?"
-        description="The feedback and rubric scores will be sent to the learner so they can revise and resubmit their deliverable."
-        confirmLabel="Request Changes"
-        onConfirm={() => handleReview('request_changes')}
+        open={confirming !== null}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={confirming === 'reject' ? 'Reject this capstone?' : 'Ask for changes?'}
+        description={
+          confirming === 'reject'
+            ? 'It stays private. The learner gets your feedback.'
+            : 'It stays private until they send a new version. The learner gets your feedback.'
+        }
+        confirmLabel={confirming === 'reject' ? 'Reject' : 'Ask for changes'}
+        tone={confirming === 'reject' ? 'danger' : 'default'}
+        onConfirm={() => confirming && review.save(confirming)}
       />
     </>
+  )
+}
+
+function LearnerWork({ capstone }: { capstone: AdminCapstoneRow }) {
+  const ref = useRef<HTMLElement>(null)
+  // The buttons of the capstone before this one are gone, and the focus with them.
+  useEffect(() => {
+    if (document.activeElement === document.body) ref.current?.focus()
+  }, [])
+
+  return (
+    <article
+      ref={ref}
+      // It scrolls on its own, so the keyboard has to reach it.
+      tabIndex={0}
+      aria-label={`What ${capstone.learnerName} sent`}
+      className="focus-inset min-w-0 space-y-4 rounded-md lg:overflow-y-auto lg:border-r lg:border-admin-border lg:pr-6"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs tabular-nums text-admin-fg-muted">
+        <AdminStatusBadge status={capstone.status} {...capstoneStatus(capstone)} />
+        {capstone.status !== 'draft' && <span>Sent {formatDate(capstone.submittedAt)}</span>}
+        <span>{capstoneWait(capstone)}</span>
+        <span>{formatNumber(capstone.wordCount)} words</span>
+        {capstone.userId && (
+          <Link
+            href={`/admin/users?userId=${encodeURIComponent(capstone.userId)}`}
+            className="font-semibold text-admin-accent underline-offset-2 hover:underline"
+          >
+            Open their account
+          </Link>
+        )}
+      </div>
+      {capstone.content.trim() ? (
+        <p className="max-w-prose whitespace-pre-wrap text-sm leading-relaxed text-admin-fg [overflow-wrap:anywhere]">
+          {capstone.content}
+        </p>
+      ) : (
+        <p className="text-sm text-admin-fg-muted">The learner sent no text.</p>
+      )}
+    </article>
+  )
+}
+
+/** What was decided, and who can see the capstone now. */
+function Outcome({ capstone }: { capstone: AdminCapstoneRow }) {
+  if (capstone.status === 'draft') {
+    return <p className="text-sm text-admin-fg-muted">The learner is still writing. You can review it once they send it.</p>
+  }
+  return (
+    <section aria-labelledby="capstone-outcome" className="space-y-3">
+      <h3 id="capstone-outcome" className="text-sm font-semibold text-admin-fg">
+        {capstone.reviewedAt ? `Reviewed on ${formatDate(capstone.reviewedAt)}` : 'Reviewed'}
+      </h3>
+      <p className="text-sm leading-relaxed text-admin-fg-muted">
+        {!capstone.isPublic
+          ? 'It is private. Only the learner can see it.'
+          : capstone.publicPath
+            ? 'It is published on their portfolio.'
+            : 'It is approved, but their portfolio is private, so nobody else can open it yet.'}
+      </p>
+      {capstone.publicPath && (
+        <a
+          href={learnerUrl(capstone.publicPath)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={adminButtonClass({ size: 'sm' })}
+        >
+          <ExternalLink aria-hidden="true" className="size-3.5" />
+          Open the public page
+        </a>
+      )}
+    </section>
   )
 }

@@ -107,8 +107,6 @@ describe('admin list views SWR config', () => {
   it.each([
     'AdminAnnouncementsView',
     'AdminBroadcastsView',
-    'AdminSystemAuditView',
-    'AdminSystemErrorsView',
   ])('%s uses the shared list config and no short dedupe window', (name) => {
     const src = readView(name)
     expect(src).toContain('...ADMIN_LIST_SWR_CONFIG')

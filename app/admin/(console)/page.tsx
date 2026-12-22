@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react'
-import { Activity } from 'lucide-react'
+import { LayoutDashboard } from 'lucide-react'
 import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { AdminDashboardRefreshButton } from '@/components/admin/ui/AdminDashboardRefreshButton'
 import { AdminRangeSelector } from '@/components/admin/ui/AdminRangeSelector'
@@ -33,29 +33,26 @@ interface AdminDashboardPageProps {
  */
 export default async function AdminDashboardPage({ searchParams }: AdminDashboardPageProps) {
   const params = await searchParams
-  const rangeKey = (params.range as AdminDateRangeKey) || '30d'
+  const rangeKey = ((typeof params.range === 'string' && params.range) || '30d') as AdminDateRangeKey
   const from = typeof params.from === 'string' ? params.from : null
   const to = typeof params.to === 'string' ? params.to : null
   const range = { rangeKey, from, to }
   // Range-scoped blocks remount on a range change, so their skeleton shows while the new range loads.
   const rangeKeyId = `${rangeKey}|${from ?? ''}|${to ?? ''}`
 
-  const hour = new Date().getHours()
-  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
-
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title={`${greeting}, Admin`}
-        description="Here's what needs your attention today."
-        icon={Activity}
+        title="Dashboard"
+        description="What is waiting for you, then how learning is going."
+        icon={LayoutDashboard}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Suspense fallback={<div className="h-9 w-56 rounded-lg bg-admin-surface border border-admin-border" />}>
+          <>
+            <Suspense fallback={<div className="h-9 w-72 rounded-lg border border-admin-border bg-admin-surface" />}>
               <AdminRangeSelector />
             </Suspense>
             <AdminDashboardRefreshButton />
-          </div>
+          </>
         }
       />
 
@@ -76,19 +73,21 @@ export default async function AdminDashboardPage({ searchParams }: AdminDashboar
         <OverviewCharts {...range} />
       </Suspense>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* The activity list is the tall one: the funnel and the status sit beside it. */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:grid-rows-[auto_1fr]">
         <Suspense fallback={<OverviewFunnelSkeleton />}>
           <OverviewFunnel />
         </Suspense>
-        <Suspense fallback={<OverviewRecentActivitySkeleton />}>
-          <OverviewRecentActivity />
+        <div className="min-w-0 lg:row-span-2">
+          <Suspense fallback={<OverviewRecentActivitySkeleton />}>
+            <OverviewRecentActivity />
+          </Suspense>
+        </div>
+        {/* Last on the page: it is the slowest loader (it asks the sign-in service). */}
+        <Suspense fallback={<OverviewSystemSnapshotSkeleton />}>
+          <OverviewSystemSnapshot />
         </Suspense>
       </div>
-
-      {/* Last on the page: it is the slowest loader (Auth admin probe). */}
-      <Suspense fallback={<OverviewSystemSnapshotSkeleton />}>
-        <OverviewSystemSnapshot />
-      </Suspense>
     </div>
   )
 }

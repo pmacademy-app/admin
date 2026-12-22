@@ -18,6 +18,15 @@ const describedBy = (el: HTMLElement) =>
     .map((id) => document.getElementById(id)?.textContent)
 
 describe('AdminField', () => {
+  it('ends at its control while there is no error, so a button next to it lines up', async () => {
+    const region = () => one('[aria-live]')
+    await render(<AdminField label="Day"><AdminInput /></AdminField>)
+    expect(region().className).toContain('empty:-mt-1.5')
+    expect(region().childNodes).toHaveLength(0)
+    await render(<AdminField label="Day" error="Pick a day."><AdminInput /></AdminField>)
+    expect(region().textContent).toBe('Pick a day.')
+  })
+
   it('ties the label, hint, error and required mark to the control', async () => {
     await render(
       <AdminField label="Name" hint="Shown to learners." error="Enter a name." required>

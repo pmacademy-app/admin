@@ -107,7 +107,7 @@ describe('AdminNudgeReadoutCard', () => {
       ),
     )
 
-    expect(cells('Portfolio ready').slice(-2)).toEqual(['Nobody yet', 'Nothing to compare yet'])
+    expect(cells('Portfolio ready').slice(-2)).toEqual(['No group yet', 'Nothing to compare yet'])
     // A measured difference of zero is still a number.
     expect(cells('Fellow eligible').slice(-1)).toEqual(['0.0 points'])
   })

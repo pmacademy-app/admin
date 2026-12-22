@@ -1,7 +1,5 @@
 import React from 'react'
-import { Activity } from 'lucide-react'
 import { AnalyticsService } from '@/lib/admin/analytics-service'
-import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { AnalyticsWorkspace } from '@/components/admin/analytics/AnalyticsWorkspace'
 import type { AdminAnalyticsTab, AdminDateRangeKey } from '@/lib/admin/types'
 
@@ -44,15 +42,5 @@ export default async function AdminAnalyticsPage({ searchParams }: AdminAnalytic
     tab,
   })
 
-  return (
-    <div className="space-y-6">
-      <AdminPageHeader
-        title="Analytics & Insights"
-        description="Real-time growth, curriculum progression, learner engagement, and platform performance metrics."
-        icon={Activity}
-      />
-
-      <AnalyticsWorkspace data={data} />
-    </div>
-  )
+  return <AnalyticsWorkspace data={data} />
 }

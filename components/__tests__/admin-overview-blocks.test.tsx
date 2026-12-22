@@ -34,7 +34,7 @@ vi.mock('next/navigation', () => ({
 function stub(name: string) {
   return function Stub(props: Record<string, unknown>) {
     const items = (props.items ?? props.stages ?? props.data) as unknown[] | undefined
-    return <div data-testid={name} data-count={items?.length ?? 0} />
+    return <div data-testid={name} data-count={items?.length ?? 0} data-failed={String(props.failed ?? props.partial ?? false)} />
   }
 }
 
@@ -59,6 +59,13 @@ import { OverviewSystemSnapshot } from '@/components/admin/dashboard/OverviewSys
 import { AdminDashboardRefreshButton } from '@/components/admin/ui/AdminDashboardRefreshButton'
 
 const RANGE = { rangeKey: '7d' as const, from: null, to: null }
+/** 7 days up to 6:30 PM on 20 December in India. */
+const RESOLVED_RANGE = {
+  key: '7d',
+  start: new Date('2026-12-13T18:30:00.000Z'),
+  end: new Date('2026-12-20T13:00:00.000Z'),
+  timeZone: 'Asia/Kolkata',
+}
 const KPIS = {
   totalUsers: 1234,
   activeLearners: 5,
@@ -106,16 +113,16 @@ async function renderBlock(element: Promise<React.ReactElement>) {
 
 describe('overview blocks', () => {
   it('KPI block passes the range to its loader and renders the other 7 cards without waiting for the started learners', async () => {
-    loaders.loadDashboardKpis.mockResolvedValue({ range: {}, kpis: KPIS, failed: false })
+    loaders.loadDashboardKpis.mockResolvedValue({ range: RESOLVED_RANGE, kpis: KPIS, failed: false })
     // The started-learners loader never settles: the rest of the grid must still paint.
     loaders.loadDashboardStartedLearners.mockReturnValue(new Promise(() => {}))
     await renderBlock(OverviewKpis(RANGE))
 
     expect(loaders.loadDashboardKpis).toHaveBeenCalledWith('7d', null, null)
-    expect(container.textContent).toContain('Total Users')
+    expect(container.textContent).toContain('All users')
     expect(container.textContent).toContain((1234).toLocaleString())
     expect(container.textContent).toContain('+10%')
-    expect(container.textContent).toContain('Certificates Issued')
+    expect(container.textContent).toContain('Certificates issued')
     expect(container.querySelector('[role="alert"]')).toBeNull()
     // The card's slot holds a card-sized skeleton until its own loader resolves.
     expect(container.querySelector('[aria-label="Loading started learners"]')).not.toBeNull()
@@ -131,7 +138,7 @@ describe('overview blocks', () => {
     // Still waiting on the KPIs: this load is already running alongside them.
     expect(loaders.loadDashboardStartedLearners).toHaveBeenCalledWith('7d', null, null)
 
-    resolveKpis({ range: {}, kpis: KPIS, failed: false })
+    resolveKpis({ range: RESOLVED_RANGE, kpis: KPIS, failed: false })
     await renderBlock(block)
     // The card awaits the promise it was handed instead of loading again.
     expect(loaders.loadDashboardStartedLearners).toHaveBeenCalledTimes(1)
@@ -172,13 +179,26 @@ describe('overview blocks', () => {
     expect(container.textContent).not.toMatch(/Started learning\s*0/)
   })
 
-  it('a failed block shows its own warning and still renders its content', async () => {
-    loaders.loadDashboardKpis.mockResolvedValue({ range: {}, kpis: KPIS, failed: true })
+  it('says which days the numbers cover and which days they are compared with', async () => {
+    loaders.loadDashboardKpis.mockResolvedValue({ range: RESOLVED_RANGE, kpis: KPIS, failed: false })
+    loaders.loadDashboardStartedLearners.mockReturnValue(new Promise(() => {}))
+    await renderBlock(OverviewKpis(RANGE))
+
+    expect(container.textContent).toContain(
+      '14 Dec to 20 Dec so far, compared with 7 Dec to 13 Dec up to the same time of day.'
+    )
+    expect(container.textContent).toContain('Earned XP, last 7 days')
+  })
+
+  it('shows no number at all when the KPIs failed, because the loader falls back to zeros', async () => {
+    const zeros = { ...KPIS, totalUsers: 0, activeLearners: 0, newUsers: 0, lessonsCompleted: 0, courseCompletionPct: 0, xpEarned: 0, certificatesIssued: 0 }
+    loaders.loadDashboardKpis.mockResolvedValue({ range: RESOLVED_RANGE, kpis: zeros, failed: true })
     loaders.loadDashboardStartedLearners.mockReturnValue(new Promise(() => {}))
     await renderBlock(OverviewKpis(RANGE))
 
     expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/Key metrics could not be loaded/)
-    expect(container.textContent).toContain('Total Users')
+    expect(container.textContent?.match(/Unavailable/g)).toHaveLength(7)
+    expect(container.textContent).not.toContain('0%')
   })
 
   it.each([
@@ -186,16 +206,17 @@ describe('overview blocks', () => {
     ['funnel', () => OverviewFunnel(), 'loadDashboardFunnel', { funnel: [{}, {}] }],
     ['recent', () => OverviewRecentActivity(), 'loadDashboardRecentActivity', { recentActivity: [{}, {}] }],
     ['snapshot', () => OverviewSystemSnapshot(), 'loadDashboardSystemSnapshot', { systemSnapshot: [{}, {}] }],
-  ] as const)('%s block renders its slice and warns only when failed', async (testId, block, loader, slice) => {
+  ] as const)('%s block renders its slice and passes a failure on', async (testId, block, loader, slice) => {
+    const stubEl = () => container.querySelector(`[data-testid="${testId}"]`)
     loaders[loader].mockResolvedValue({ ...slice, failed: false })
     await renderBlock(block())
-    expect(container.querySelector(`[data-testid="${testId}"]`)?.getAttribute('data-count')).toBe('2')
+    expect(stubEl()?.getAttribute('data-count')).toBe('2')
+    expect(stubEl()?.getAttribute('data-failed')).toBe('false')
     expect(container.querySelector('[role="alert"]')).toBeNull()
 
     loaders[loader].mockResolvedValue({ ...slice, failed: true })
     await renderBlock(block())
-    expect(container.querySelector('[role="alert"]')).not.toBeNull()
-    expect(container.querySelector(`[data-testid="${testId}"]`)).not.toBeNull()
+    expect(stubEl()?.getAttribute('data-failed')).toBe('true')
   })
 
   it('charts block uses the lazy chart wrappers with the loaded series', async () => {
@@ -205,6 +226,14 @@ describe('overview blocks', () => {
     expect(loaders.loadDashboardSeries).toHaveBeenCalledWith('7d', null, null)
     expect(container.querySelector('[data-testid="learner-chart"]')?.getAttribute('data-count')).toBe('3')
     expect(container.querySelector('[data-testid="learning-chart"]')?.getAttribute('data-count')).toBe('3')
+  })
+
+  it('charts block says the charts failed instead of drawing empty ones', async () => {
+    loaders.loadDashboardSeries.mockResolvedValue({ series: [], failed: true })
+    await renderBlock(OverviewCharts(RANGE))
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('could not be loaded')
+    expect(container.querySelector('[data-testid="learner-chart"]')).toBeNull()
   })
 })
 
@@ -235,7 +264,7 @@ describe('overview page wiring', () => {
 })
 
 describe('AdminDashboardRefreshButton', () => {
-  it('revalidates the admin-dashboard tag, then refreshes the router', async () => {
+  it('clears every cache the dashboard reads, then refreshes the router', async () => {
     apiPost.mockResolvedValue({ ok: true, data: { revalidated: true }, status: 200 })
     await act(async () => {
       root.render(<AdminDashboardRefreshButton />)
@@ -246,7 +275,11 @@ describe('AdminDashboardRefreshButton', () => {
       button.click()
     })
 
-    expect(apiPost).toHaveBeenCalledWith('/api/admin/cache/revalidate', { tag: 'admin-dashboard' })
+    // "Needs attention" and the system status come from the shell's cache, not the dashboard's.
+    expect(apiPost.mock.calls).toEqual([
+      ['/api/admin/cache/revalidate', { tag: 'admin-dashboard' }],
+      ['/api/admin/cache/revalidate', { tag: 'admin-shell' }],
+    ])
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(apiPost.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0])
     // Not `disabled`: that would drop keyboard focus from the button that was just pressed.
@@ -254,7 +287,7 @@ describe('AdminDashboardRefreshButton', () => {
     await act(async () => {
       button.click()
     })
-    expect(apiPost).toHaveBeenCalledTimes(1)
+    expect(apiPost).toHaveBeenCalledTimes(2) // the first press only
     expect(container.querySelector('svg')?.getAttribute('class')).toContain('animate-spin')
     expect(container.querySelector('[role="status"]')?.textContent).toBe('Refreshing')
     expect(toast).not.toHaveBeenCalled()

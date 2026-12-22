@@ -1,126 +1,121 @@
 'use client'
 
 import React from 'react'
-import { Users, Activity, Flame, Shield } from 'lucide-react'
+import { Activity, Flame, Shield, Users } from 'lucide-react'
+import { AnalyticsLead } from '@/components/admin/analytics/AnalyticsLead'
+import type { TabContext } from '@/components/admin/analytics/tab-data'
+import { BarList, toLargest } from '@/components/admin/dashboard/BarList'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminLearnerActivityChartLazy as AdminLearnerActivityChart } from '@/components/admin/ui/charts-lazy'
-import type { AdminLearnerDemographics, AdminStreakBucket, AdminLevelDistribution } from '@/lib/admin/types'
-import { formatNumber } from '@/lib/admin/format'
+import { formatNumber, pluralize } from '@/lib/admin/format'
+import type { AdminLearnerDemographics, AdminLevelDistribution, AdminStreakBucket } from '@/lib/admin/types'
 
-interface AnalyticsLearnersTabProps {
-  data: AdminLearnerDemographics
-}
+const people = (count: number) => pluralize(count, 'person', 'people')
 
-/** Streak histogram bars */
-function StreakBars({ buckets }: { buckets: AdminStreakBucket[] }) {
-  const max = Math.max(1, ...buckets.map((b) => b.count))
+function Streaks({ buckets }: { buckets: AdminStreakBucket[] }) {
+  if (buckets.length === 0) return <AdminErrorState title="The streaks could not be loaded" className="py-10" />
+  const length = toLargest(buckets.map((bucket) => bucket.count))
   return (
-    <div className="space-y-2.5">
-      {buckets.map((b) => (
-        <div key={b.bucket} className="flex items-center gap-3">
-          <span className="w-24 shrink-0 text-xs font-semibold text-admin-fg-muted">{b.bucket}</span>
-          <div className="flex-1 h-2.5 rounded-full bg-admin-surface-raised border border-admin-border overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-admin-accent to-admin-info transition-[width] duration-500 motion-reduce:transition-none"
-              style={{ width: `${(b.count / max) * 100}%` }}
-            />
-          </div>
-          <span className="w-12 shrink-0 text-right text-xs tabular-nums font-bold text-admin-fg">
-            {formatNumber(b.count)}
-          </span>
-        </div>
-      ))}
-    </div>
+    <BarList
+      label="People by streak"
+      rows={buckets.map(({ bucket, count }) => ({
+        key: bucket,
+        label: bucket === '0 days' ? 'No streak' : bucket,
+        value: people(count),
+        length: length(count),
+      }))}
+    />
   )
 }
 
-/** Level distribution progress bars */
-function LevelBars({ levels }: { levels: AdminLevelDistribution[] }) {
+function Levels({ levels }: { levels: AdminLevelDistribution[] }) {
+  if (levels.length === 0) return <AdminErrorState title="The levels could not be loaded" className="py-10" />
   return (
-    <div className="space-y-3">
-      {levels.map((lvl) => (
-        <div key={lvl.level} className="space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-admin-fg">{lvl.label}</span>
-            <div className="flex items-center gap-2 tabular-nums">
-              <span className="font-bold text-admin-fg">{formatNumber(lvl.count)}</span>
-              <span className="text-xs text-admin-fg-muted font-semibold">({lvl.percentage}%)</span>
-            </div>
-          </div>
-          <div className="h-2 rounded-full bg-admin-surface-raised border border-admin-border overflow-hidden">
-            <div
-              className="h-full rounded-full bg-admin-accent transition-[width] duration-500 motion-reduce:transition-none"
-              style={{ width: `${lvl.percentage}%` }}
-            />
-          </div>
-        </div>
-      ))}
-    </div>
+    <BarList
+      label="People by level"
+      rows={levels.map((level) => ({
+        key: String(level.level),
+        label: level.label,
+        value: people(level.count),
+        note: `${level.percentage}%`,
+        length: level.percentage,
+      }))}
+    />
   )
 }
 
-export function AnalyticsLearnersTab({ data }: AnalyticsLearnersTabProps) {
+function NewAndReturning({ data }: { data: AdminLearnerDemographics }) {
+  const all = data.newLearners + data.returningLearners
+  const row = (key: string, label: string, count: number, hint: string) => {
+    const share = all > 0 ? Math.round((count / all) * 100) : 0
+    return { key, label, value: people(count), note: `${share}%`, length: share, hint }
+  }
+  return (
+    <BarList
+      label="New and returning learners"
+      rows={[
+        row('new', 'New', data.newLearners, 'Earned their first XP in this period.'),
+        row('returning', 'Returning', data.returningLearners, 'Had earned XP before this period too.'),
+      ]}
+    />
+  )
+}
+
+export function AnalyticsLearnersTab({ data, range, read }: { data: AdminLearnerDemographics } & TabContext) {
+  const active = `${pluralize(data.activeLearners, 'learner')} earned XP ${range.during}`
+  const splitIsKnown = read(data.newLearners + data.returningLearners) !== null
+
   return (
     <div className="space-y-6">
-      {/* Trailing window snapshots */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <AdminKpiCard
-          title="DAU"
-          value={formatNumber(data.dau)}
-          subtitle="Active in last 24 hours"
-          icon={Users}
-          iconColor="text-admin-accent"
-        />
-        <AdminKpiCard
-          title="WAU"
-          value={formatNumber(data.wau)}
-          subtitle="Active in last 7 days"
-          icon={Users}
-          iconColor="text-admin-info"
-        />
-        <AdminKpiCard
-          title="MAU"
-          value={formatNumber(data.mau)}
-          subtitle="Active in last 30 days"
-          icon={Users}
-          iconColor="text-admin-success"
-        />
-        <AdminKpiCard
-          title="Active Learners"
-          value={formatNumber(data.activeLearners)}
-          subtitle="Active in selected range"
-          icon={Activity}
-          iconColor="text-admin-warning"
-        />
-      </div>
+      <AnalyticsLead
+        question="Who is learning?"
+        answer={
+          read(data.activeLearners) === null
+            ? null
+            : data.activeLearners === 0
+              ? `Nobody earned XP ${range.during}.`
+              : splitIsKnown
+                ? `${active}: ${formatNumber(data.newLearners)} for the first time, ${formatNumber(data.returningLearners)} who had learned before.`
+                : `${active}.`
+        }
+        note={`Counted: ${range.dates}.`}
+      />
 
-      {/* New vs Returning Learners */}
-      <AdminSection title="Learner Acquisition & Retention" icon={Users} meta="Selected range">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-            <p className="text-xs font-medium text-admin-fg-subtle">New Learners</p>
-            <p className="text-2xl font-bold text-admin-fg">{formatNumber(data.newLearners)}</p>
-            <p className="text-xs text-admin-fg-muted tabular-nums">First XP transaction within selected range</p>
-          </div>
-          <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-            <p className="text-xs font-medium text-admin-fg-subtle">Returning Learners</p>
-            <p className="text-2xl font-bold text-admin-fg">{formatNumber(data.returningLearners)}</p>
-            <p className="text-xs text-admin-fg-muted tabular-nums">Active in range with prior historical XP</p>
-          </div>
-        </div>
-      </AdminSection>
-
-      {/* Learner Activity Daily Chart */}
       <AdminLearnerActivityChart data={data.growthSeries} />
 
-      {/* Distributions Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <AdminSection title="Streak Distribution" icon={Flame} meta="Current user streaks">
-          <StreakBars buckets={data.streakDistribution} />
-        </AdminSection>
-        <AdminSection title="Level Progression" icon={Shield} meta="Platform level tiers">
-          <LevelBars levels={data.levelDistribution} />
+      <section aria-labelledby="active-now" className="space-y-3">
+        <div>
+          <h2 id="active-now" className="text-sm font-semibold text-admin-fg">
+            Active up to this minute
+          </h2>
+          <p className="mt-0.5 text-xs text-admin-fg-muted">
+            Learners who earned XP, counted back from now. The period above does not change these.
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+          <AdminKpiCard title="Last 24 hours" value={read(data.dau)} icon={Activity} className="max-sm:col-span-2" />
+          <AdminKpiCard title="Last 7 days" value={read(data.wau)} icon={Activity} />
+          <AdminKpiCard title="Last 30 days" value={read(data.mau)} icon={Activity} />
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
+          <AdminSection title="New and returning learners" description={`Everyone who earned XP, ${range.dates}.`} icon={Users}>
+            {splitIsKnown ? (
+              <NewAndReturning data={data} />
+            ) : (
+              <AdminErrorState title="New and returning learners could not be loaded" className="py-10" />
+            )}
+          </AdminSection>
+          <AdminSection title="Streaks" description="Days in a row a person has learned, as of now." icon={Flame}>
+            <Streaks buckets={data.streakDistribution} />
+          </AdminSection>
+        </div>
+        <AdminSection title="Levels" description="Everyone who signed up, by the level they are on now." icon={Shield}>
+          <Levels levels={data.levelDistribution} />
         </AdminSection>
       </div>
     </div>

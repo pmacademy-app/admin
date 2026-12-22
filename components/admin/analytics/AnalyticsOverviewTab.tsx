@@ -1,123 +1,49 @@
 'use client'
 
 import React from 'react'
-import {
-  Users,
-  Activity,
-  BookOpen,
-  GraduationCap,
-  Zap,
-  Award,
-  TrendingUp,
-  UserCheck,
-} from 'lucide-react'
-import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
+import { AnalyticsLead } from '@/components/admin/analytics/AnalyticsLead'
+import { comparedWithBefore, type TabContext } from '@/components/admin/analytics/tab-data'
+import { AdminFunnelChart } from '@/components/admin/dashboard/AdminFunnelChart'
+import { KeyNumberTiles, StartedLearnersTile } from '@/components/admin/dashboard/KeyNumberTiles'
 import {
   AdminLearnerActivityChartLazy as AdminLearnerActivityChart,
   AdminLearningActivityChartLazy as AdminLearningActivityChart,
 } from '@/components/admin/ui/charts-lazy'
-import { AdminFunnelChart } from '@/components/admin/dashboard/AdminFunnelChart'
+import { pluralize } from '@/lib/admin/format'
 import type { AdminExecutiveOverview } from '@/lib/admin/types'
-import { formatNumber } from '@/lib/admin/format'
 
-interface AnalyticsOverviewTabProps {
-  data: AdminExecutiveOverview
-}
+const counted = (count: number, one: string, many?: string) => (count === 0 ? 'Nobody' : pluralize(count, one, many))
+/** "Nobody" says it all: "100% fewer" adds nothing. */
+const growth = (count: number, change: number | null) => (count === 0 ? '' : comparedWithBefore(change))
 
-function formatTrend(val: number | null | undefined) {
-  if (val === null || val === undefined) return undefined
-  const positive = val >= 0
-  const prefix = positive ? '+' : ''
-  return {
-    value: `${prefix}${val.toFixed(1)}%`,
-    positive,
-  }
-}
-
-export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
+export function AnalyticsOverviewTab({ data, range, read }: { data: AdminExecutiveOverview } & TabContext) {
   const { kpis, funnel, consolidatedSeries } = data
+  const { trends } = kpis
 
   return (
     <div className="space-y-6">
-      {/* Primary KPI Grid with period trends */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <AdminKpiCard
-          title="Total Users"
-          value={formatNumber(kpis.totalUsers)}
-          subtitle="All registered learners"
-          trend={formatTrend(kpis.trends.totalUsers)}
-          icon={Users}
-          iconColor="text-admin-accent"
-        />
-        <AdminKpiCard
-          title="Active Learners"
-          value={formatNumber(kpis.activeLearners)}
-          subtitle="Active in selected range"
-          trend={formatTrend(kpis.trends.activeLearners)}
-          icon={Activity}
-          iconColor="text-admin-info"
-        />
-        <AdminKpiCard
-          title="New Users"
-          value={formatNumber(kpis.newUsers)}
-          subtitle="Joined in selected range"
-          trend={formatTrend(kpis.trends.newUsers)}
-          icon={UserCheck}
-          iconColor="text-admin-success"
-        />
-        <AdminKpiCard
-          title="Lessons Completed"
-          value={formatNumber(kpis.lessonsCompleted)}
-          subtitle="Completed in selected range"
-          trend={formatTrend(kpis.trends.lessonsCompleted)}
-          icon={BookOpen}
-          iconColor="text-admin-warning"
-        />
-      </div>
-
-      {/* Secondary KPI Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <AdminKpiCard
-          title="Course Completion"
-          value={`${kpis.courseCompletionPct.toFixed(1)}%`}
-          subtitle="All registered learners"
-          icon={GraduationCap}
-          iconColor="text-admin-accent"
-        />
-        <AdminKpiCard
-          title="XP Earned"
-          value={formatNumber(kpis.xpEarned)}
-          subtitle="Awarded in selected range"
-          trend={formatTrend(kpis.trends.xpEarned)}
-          icon={Zap}
-          iconColor="text-admin-warning"
-        />
-        <AdminKpiCard
-          title="Certificates Issued"
-          value={formatNumber(kpis.certificatesIssued)}
-          subtitle="Issued in selected range"
-          trend={formatTrend(kpis.trends.certificatesIssued)}
-          icon={Award}
-          iconColor="text-admin-success"
-        />
-        <AdminKpiCard
-          title="Started learning"
-          value={formatNumber(kpis.startedLearners)}
-          subtitle="Completed at least one lesson"
-          trend={formatTrend(kpis.trends.startedLearners)}
-          icon={TrendingUp}
-          iconColor="text-admin-info"
-        />
-      </div>
-
-      {/* Funnel & Conversion Journey */}
-      <AdminFunnelChart stages={funnel} />
-
-      {/* Time-Series Visualizations */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <AnalyticsLead
+        question="Is Prodily growing?"
+        answer={
+          read(kpis.newUsers) === null || read(kpis.activeLearners) === null
+            ? null
+            : `${counted(kpis.newUsers, 'person', 'people')} signed up ${range.during}${growth(kpis.newUsers, trends.newUsers)}. ` +
+              `${counted(kpis.activeLearners, 'learner')} earned XP${growth(kpis.activeLearners, trends.activeLearners)}.`
+        }
+        note={range.comparison}
+      />
+      <KeyNumberTiles
+        kpis={kpis}
+        window={range.window}
+        read={read}
+        started={<StartedLearnersTile value={read(kpis.startedLearners)} change={trends.startedLearners} />}
+      />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <AdminLearnerActivityChart data={consolidatedSeries} />
         <AdminLearningActivityChart data={consolidatedSeries} />
       </div>
+      {/* The service leaves the steps out only when they could not be read. */}
+      <AdminFunnelChart stages={funnel} failed={funnel.length === 0} />
     </div>
   )
 }

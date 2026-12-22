@@ -1,54 +1,50 @@
 import React from 'react'
 import { Funnel } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { BarList } from '@/components/admin/dashboard/BarList'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import type { AdminFunnelStage } from '@/lib/admin/types'
-import { formatNumber } from '@/lib/admin/format'
+import { pluralize } from '@/lib/admin/format'
 
-interface AdminFunnelChartProps {
+/** How many people reached each step since launch. Every bar is a share of the first step. */
+export function AdminFunnelChart({
+  stages,
+  failed = false,
+  explain = {},
+}: {
   stages: AdminFunnelStage[]
-}
-
-export function AdminFunnelChart({ stages }: AdminFunnelChartProps) {
-  const maxCount = stages.length > 0 && stages[0]?.count > 0 ? stages[0].count : (stages.find((s) => s.count > 0)?.count || 1)
-  const hasData = stages.some((s) => s.count > 0)
-
+  failed?: boolean
+  /** One sentence per step, by its key. */
+  explain?: Record<string, string>
+}) {
   return (
-    <AdminSection title="Learning Funnel" icon={Funnel} meta="All-time journey">
-      {!hasData ? (
-        <AdminEmptyState
-          icon={Funnel}
-          title="No funnel data yet"
-          description="Lessons, modules, capstones and certificates will appear here as people learn."
-          className="py-10"
+    <AdminSection
+      title="How far learners get"
+      description="People at each step since launch, as a share of everyone who signed up."
+      icon={Funnel}
+    >
+      {failed ? (
+        <AdminErrorState title="The steps could not be loaded" className="py-10" />
+      ) : stages.some((stage) => stage.count > 0) ? (
+        <BarList
+          label="Steps"
+          rows={stages.map((stage) => ({
+            key: stage.key,
+            label: stage.label,
+            value: pluralize(stage.count, 'person', 'people'),
+            note: `${stage.pctOverall}%`,
+            length: stage.pctOverall,
+            hint: explain[stage.key],
+          }))}
         />
       ) : (
-        <div className="space-y-3">
-          {stages.map((stage, idx) => {
-            const width = maxCount === 0 ? 0 : Math.max((stage.count / maxCount) * 100, stage.count > 0 ? 4 : 0)
-            return (
-              <div key={stage.key} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-admin-fg">{stage.label}</span>
-                  <span className="tabular-nums font-bold text-admin-fg">{formatNumber(stage.count)}</span>
-                </div>
-                <div className="h-2.5 rounded-full bg-admin-bg border border-admin-border overflow-hidden">
-                  <div
-                    className={cn(
-                      'h-full rounded-full transition-[width]',
-                      idx === 0 ? 'bg-admin-accent' : 'bg-admin-accent/60'
-                    )}
-                    style={{ width: `${width}%` }}
-                  />
-                </div>
-                <div className="text-xs tabular-nums text-admin-fg-muted">
-                  {stage.pctOverall}% of sign-ups
-                </div>
-              </div>
-            )
-          })}
-        </div>
+        <AdminEmptyState
+          icon={Funnel}
+          title="Nobody has signed up yet"
+          description="The steps appear here once people start learning."
+          className="py-10"
+        />
       )}
     </AdminSection>
   )

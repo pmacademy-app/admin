@@ -1,353 +1,219 @@
 'use client'
 
 import React from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { Users, Flame, Zap, ExternalLink, UserPlus, Activity, TrendingUp, AlertTriangle } from 'lucide-react'
-import { AdminPageShell } from '@/components/admin/ui/AdminPageShell'
-import { AdminDataTable, Column, TableSort } from '@/components/admin/ui/AdminDataTable'
-import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
-import { AdminPagination } from '@/components/admin/ui/AdminPagination'
+import { Activity, ExternalLink, Flame, TrendingUp, UserPlus, Users } from 'lucide-react'
+import { AdminAvatar } from '@/components/admin/ui/AdminAvatar'
+import { adminButtonClass, AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
-import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import { AdminPageShell } from '@/components/admin/ui/AdminPageShell'
+import { AdminPagination } from '@/components/admin/ui/AdminPagination'
 import { AdminProgressBar } from '@/components/admin/ui/AdminProgressBar'
-import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
+import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import { useUrlParams } from '@/components/admin/ui/use-url-params'
+import { UserDetailDrawer, type SelectedUser } from '@/components/admin/users/UserDetailDrawer'
 import { UsersFilterBar } from '@/components/admin/users/UsersFilterBar'
-import { UserDetailDrawer } from '@/components/admin/users/UserDetailDrawer'
-import { serializeUserFilters } from '@/lib/admin/users-aggregation'
-import type { AdminUserListRow, AdminUserDetail, AdminUserFilters, AdminUsersKpis } from '@/lib/admin/types'
-import type { AdminUserProofSummary } from '@/lib/admin/user-proof-service'
+import { formatDate, formatNumber, pluralize } from '@/lib/admin/format'
+import type { AdminUserFilters, AdminUserListRow, AdminUsersKpis } from '@/lib/admin/types'
+import { parseUserFilters, serializeUserFilters } from '@/lib/admin/users-aggregation'
 import { learnerUrl } from '@/lib/learner-url'
-import { formatDate, formatNumber } from '@/lib/admin/format'
+import { getLevelTitle } from '@/lib/xp/xp'
 
 interface UsersWorkspaceProps {
-  initialUsers: AdminUserListRow[]
-  initialTotal: number
-  /** True when the server-side list query failed (renders an error state). */
-  initialLoadFailed?: boolean
-  initialSelectedUser: AdminUserDetail | null
-  /** True when the selected user could not be loaded, as opposed to not existing. */
-  initialSelectedUserFailed?: boolean
-  /** Proof state for the selected user; null when none is selected or the load failed. */
-  initialProof?: AdminUserProofSummary | null
-  initialSearch: string
-  initialPage: number
-  initialFilters: AdminUserFilters
+  users: AdminUserListRow[]
+  /** People who match the search and filters, on every page together. */
+  total: number
+  loadFailed: boolean
+  page: number
+  pageSize: number
   kpis: AdminUsersKpis
+  selected: SelectedUser
 }
 
-const PAGE_SIZE = 25
+/** Every parameter a filter can use, so a filter that was switched off leaves the address. */
+const FILTER_PARAMS = Object.keys(parseUserFilters({})).filter((key) => key !== 'sort' && key !== 'sortDir')
+const NO_FILTERS = Object.fromEntries(FILTER_PARAMS.map((key) => [key, null]))
 
-export function UsersWorkspace({
-  initialUsers,
-  initialTotal,
-  initialLoadFailed = false,
-  initialSelectedUser,
-  initialSelectedUserFailed = false,
-  initialProof,
-  initialSearch,
-  initialPage,
-  initialFilters,
-  kpis,
-}: UsersWorkspaceProps) {
-  const router = useRouter()
-  const searchParams = useSearchParams()
-
-  const activeUserId = searchParams.get('userId')
-  const isDrawerOpen = Boolean(activeUserId)
-
-  const pushParams = (patch: Record<string, string | undefined>) => {
-    const next = new URLSearchParams(searchParams.toString())
-    for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined || value === '') next.delete(key)
-      else next.set(key, value)
-    }
-    router.push(`/admin/users${next.toString() ? `?${next.toString()}` : ''}`, { scroll: false })
-  }
-
-  const handleSearch = (value: string) => pushParams({ search: value || undefined, page: undefined })
-
-  const handleFiltersChange = (filters: AdminUserFilters) => {
-    pushParams({ ...serializeUserFilters(filters), page: undefined })
-  }
-
-  const handleClearFilters = () => {
-    const next = new URLSearchParams(searchParams.toString())
-    for (const key of [
-      'verification',
-      'role',
-      'activity',
-      'progress',
-      'minLevel',
-      'joinedFrom',
-      'joinedTo',
-      'activeFrom',
-      'activeTo',
-      'sort',
-      'sortDir',
-      // Extended filter keys
-      'onboardingStatus',
-      'experienceLevels',
-      'goals',
-      'topics',
-      'learningPreference',
-      'activeLastDays',
-      'inactiveLastDays',
-      'marketingEmailOptIn',
-      'excludeIfReceivedTemplate',
-      'onlyIfReceivedTemplate',
-      'excludeBroadcastId',
-    ]) {
-      next.delete(key)
-    }
-    next.delete('page')
-    router.push(`/admin/users${next.toString() ? `?${next.toString()}` : ''}`, { scroll: false })
-  }
-
-  const handleSortChange = (sort: TableSort) => {
-    pushParams({ sort: sort.key, sortDir: sort.dir, page: undefined })
-  }
-
-  const handlePageChange = (page: number) => pushParams({ page: String(page) })
-
-  const handleInspectUser = (userId: string) => {
-    // Preserve search/filters/sort/page so closing the drawer returns the
-    // admin to the exact list context they were in (spec §58 — "The admin
-    // should not lose their place in the underlying table").
-    const next = new URLSearchParams(searchParams.toString())
-    next.set('userId', userId)
-    router.push(`/admin/users?${next.toString()}`, { scroll: false })
-  }
-
-  const handleCloseDrawer = () => {
-    const next = new URLSearchParams(searchParams.toString())
-    next.delete('userId')
-    router.push(`/admin/users${next.toString() ? `?${next.toString()}` : ''}`, { scroll: false })
-  }
-
-  const sort: TableSort | null =
-    initialFilters.sort && initialFilters.sortDir
-      ? { key: initialFilters.sort, dir: initialFilters.sortDir }
-      : null
-
-  const columns: Column<AdminUserListRow>[] = [
-    {
-      header: 'User',
-      cell: (user) => (
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-admin-surface-raised border border-admin-border flex items-center justify-center font-bold text-admin-accent shrink-0">
-            {user.fullName.charAt(0).toUpperCase()}
-          </div>
-          <div className="min-w-0">
-            <p className="font-semibold text-admin-fg truncate">{user.fullName}</p>
-            <p className="text-xs text-admin-fg-muted tabular-nums truncate">{user.email}</p>
-          </div>
+const COLUMNS: Column<AdminUserListRow>[] = [
+  {
+    header: 'Person',
+    cell: (user) => (
+      <div className="flex min-w-0 items-center gap-3">
+        <AdminAvatar name={user.fullName} size="sm" />
+        <div className="min-w-0">
+          <p className="truncate font-semibold text-admin-fg">{user.fullName}</p>
+          <p className="truncate text-xs text-admin-fg-muted">{user.email}</p>
         </div>
-      ),
-    },
-    {
-      header: 'Status',
-      cell: (user) => (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <AdminStatusBadge status={user.isAdmin ? 'admin' : 'learner'} />
-          {user.isEmailSuppressed && <AdminStatusBadge status="archived" label="No email" />}
-        </div>
-      ),
-    },
-    {
-      header: 'Progress',
-      cell: (user) => (
-        <div className="w-28">
-          <AdminProgressBar value={user.progressPct} showValue={false} />
-        </div>
-      ),
-    },
-    {
-      header: 'Level',
-      sortable: true,
-      sortKey: 'level',
-      cell: (user) => (
-        <span className="px-2 py-0.5 rounded bg-admin-info-soft text-admin-info font-bold text-xs border border-admin-info/25">
-          Lvl {user.level}
+      </div>
+    ),
+  },
+  {
+    header: 'Status',
+    cell: (user) => (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <AdminStatusBadge status={user.isAdmin ? 'admin' : 'learner'} />
+        {user.isEmailSuppressed && <AdminStatusBadge status="suppressed" label="Email blocked" tone="warning" />}
+      </div>
+    ),
+  },
+  {
+    header: 'Course progress',
+    cell: (user) => (
+      <div className="flex w-32 items-center gap-2">
+        <AdminProgressBar value={user.progressPct} showValue={false} className="flex-1" />
+        <span className="w-9 text-right text-xs tabular-nums text-admin-fg-muted">{Math.round(user.progressPct)}%</span>
+      </div>
+    ),
+  },
+  {
+    header: 'Level',
+    sortable: true,
+    sortKey: 'level',
+    cell: (user) => (
+      <span className="text-xs">
+        <span className="tabular-nums text-admin-fg">{user.level}</span>{' '}
+        <span className="text-admin-fg-muted">{getLevelTitle(user.level)}</span>
+      </span>
+    ),
+  },
+  {
+    header: 'XP',
+    sortable: true,
+    sortKey: 'totalXp',
+    className: 'tabular-nums',
+    cell: (user) => formatNumber(user.totalXp),
+  },
+  {
+    header: 'Streak',
+    sortable: true,
+    sortKey: 'streakDays',
+    cell: (user) =>
+      user.streakDays > 0 ? (
+        <span className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums">
+          <Flame aria-hidden="true" className="size-3.5 text-admin-accent" />
+          {pluralize(user.streakDays, 'day')}
         </span>
+      ) : (
+        <span className="text-admin-fg-muted">None</span>
       ),
-    },
-    {
-      header: 'XP',
-      sortable: true,
-      sortKey: 'totalXp',
-      cell: (user) => (
-        <span className="text-admin-fg-muted tabular-nums flex items-center gap-1">
-          <Zap className="w-3 h-3 text-admin-info" />
-          {formatNumber(user.totalXp)}
-        </span>
-      ),
-    },
-    {
-      header: 'Streak',
-      sortable: true,
-      sortKey: 'streakDays',
-      cell: (user) => (
-        <div className="flex items-center gap-1.5 text-admin-accent font-bold">
-          <Flame className="w-3.5 h-3.5 fill-admin-accent/20" />
-          <span>{user.streakDays}d</span>
-        </div>
-      ),
-    },
-    {
-      header: 'Last Active',
-      sortable: true,
-      sortKey: 'lastActiveAt',
-      cell: (user) => (
-        <span className="text-admin-fg-muted tabular-nums text-xs">
-          {user.lastActiveAt ? formatDate(user.lastActiveAt) : '-'}
-        </span>
-      ),
-    },
-    {
-      header: 'Joined',
-      sortable: true,
-      sortKey: 'createdAt',
-      cell: (user) => (
-        <span className="text-admin-fg-muted tabular-nums text-xs">
-          {formatDate(user.createdAt)}
-        </span>
-      ),
-    },
-  ]
+  },
+  {
+    header: 'Last active',
+    className: 'tabular-nums whitespace-nowrap',
+    cell: (user) => (user.lastActiveAt ? formatDate(user.lastActiveAt) : <span className="text-admin-fg-muted">Never</span>),
+  },
+  {
+    header: 'Joined',
+    sortable: true,
+    sortKey: 'createdAt',
+    className: 'tabular-nums whitespace-nowrap',
+    cell: (user) => formatDate(user.createdAt),
+  },
+]
 
-  const totalPages = Math.max(1, Math.ceil(initialTotal / PAGE_SIZE))
+function PortfolioLink({ user }: { user: AdminUserListRow }) {
+  if (!user.hasPublicPortfolio || !user.username) return null
+  return (
+    <a
+      href={learnerUrl(`/p/${user.username}`)}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Portfolio of ${user.fullName}, opens in a new tab`}
+      className={adminButtonClass({ size: 'sm' })}
+    >
+      <ExternalLink aria-hidden="true" className="size-3.5" />
+      Portfolio
+    </a>
+  )
+}
+
+export function UsersWorkspace({ users, total, loadFailed, page, pageSize, kpis, selected }: UsersWorkspaceProps) {
+  const { params, isPending, setParams, setFilter, setSearch, setPage } = useUrlParams()
+  const filters = parseUserFilters(Object.fromEntries(params))
+  const search = params.get('search') ?? ''
+  const openUserId = params.get('userId')
+  const isFiltered = search !== '' || FILTER_PARAMS.some((key) => params.has(key))
+  // Opening a person does not change the list, so its rows stay as they are.
+  const listIsLoading = isPending && openUserId === selected.userId
+
+  const changeFilters = (next: AdminUserFilters) => setFilter({ ...NO_FILTERS, ...serializeUserFilters(next) })
+  const clearAll = () => setFilter({ ...NO_FILTERS, search: null })
 
   return (
     <AdminPageShell
       title="Users"
-      description="Search, inspect and manage learners."
+      description="Find a person, see how they are doing and manage their account."
       icon={Users}
       kpis={
         <>
+          <AdminKpiCard title="All users" value={kpis.totalUsers} subtitle="Signed up since launch" icon={Users} />
           <AdminKpiCard
-            title="Total Users"
-            value={kpis.totalUsers === null ? null : formatNumber(kpis.totalUsers)}
-            subtitle="Registered accounts"
-            icon={Users}
-            iconColor="text-admin-accent"
-          />
-          <AdminKpiCard
-            title="Active Learners"
-            value={kpis.activeLearners30d === null ? null : formatNumber(kpis.activeLearners30d)}
-            subtitle="Earned XP in last 30 days"
+            title="Active learners"
+            value={kpis.activeLearners30d}
+            subtitle="Earned XP in the last 30 days"
             icon={Activity}
-            iconColor="text-admin-success"
           />
+          <AdminKpiCard title="New sign-ups" value={kpis.newSignups24h} subtitle="Last 24 hours" icon={UserPlus} />
           <AdminKpiCard
-            title="New Signups"
-            value={kpis.newSignups24h === null ? null : formatNumber(kpis.newSignups24h)}
-            subtitle="Last 24 hours"
-            icon={UserPlus}
-            iconColor="text-admin-info"
-          />
-          <AdminKpiCard
-            title="Avg Course Progress"
+            title="Average course progress"
             value={kpis.avgCourseProgressPct === null ? null : `${kpis.avgCourseProgressPct.toFixed(1)}%`}
-            subtitle="Across everyone signed up"
+            subtitle="Across everyone who signed up"
             icon={TrendingUp}
-            iconColor="text-admin-warning"
           />
         </>
       }
       toolbar={
         <>
           <AdminSearchInput
-            value={initialSearch}
-            onValueChange={handleSearch}
-            placeholder="Search users by name or email..."
+            value={search}
+            onValueChange={(value) => setSearch({ search: value.trim() })}
+            placeholder="Name or email"
             aria-label="Search users"
-            className="flex-1 min-w-52"
+            className="w-full sm:max-w-md sm:flex-1"
           />
-          <span className="text-xs text-admin-fg-subtle tabular-nums shrink-0">
-            {formatNumber(initialTotal)} users
-          </span>
+          {!loadFailed && (
+            <p role="status" className="text-xs tabular-nums text-admin-fg-muted">
+              {isFiltered && kpis.totalUsers !== null
+                ? `${formatNumber(total)} of ${pluralize(kpis.totalUsers, 'user')}`
+                : pluralize(total, 'user')}
+            </p>
+          )}
         </>
       }
     >
-      {initialLoadFailed ? (
-        <AdminEmptyState
-          icon={AlertTriangle}
-          title="Unable to load this information"
-          description="Something went wrong while loading the user list. Try again, or check that the database is reachable."
-          action={
-            <button
-              type="button"
-              onClick={() => router.refresh()}
-              className="px-3 py-1.5 rounded-lg bg-admin-accent text-admin-accent-fg text-xs font-bold hover:bg-admin-accent/90 transition-colors cursor-pointer"
-            >
-              Try Again
-            </button>
-          }
+      <UsersFilterBar filters={filters} onFiltersChange={changeFilters} onClear={() => setFilter(NO_FILTERS)} />
+
+      <AdminDataTable
+        label="Users"
+        columns={COLUMNS}
+        data={users}
+        keyExtractor={(user) => user.id}
+        loading={listIsLoading}
+        error={loadFailed ? 'The user list could not be loaded' : null}
+        // The list starts with the newest people when nothing else is chosen.
+        sort={{ key: filters.sort ?? 'createdAt', dir: filters.sortDir ?? 'desc' }}
+        onSortChange={({ key, dir }) => setFilter({ sort: key, sortDir: dir })}
+        onRowClick={(user) => setParams({ userId: user.id })}
+        rowAriaLabel={(user) => `Open ${user.fullName}`}
+        rowActions={(user) => <PortfolioLink user={user} />}
+        emptyTitle={isFiltered ? 'Nobody matches' : 'Nobody has signed up yet'}
+        emptyDescription={isFiltered ? 'Try a shorter search or fewer filters.' : 'New users appear here.'}
+        emptyAction={isFiltered ? <AdminButton onClick={clearAll}>Clear search and filters</AdminButton> : undefined}
+      />
+
+      {total > pageSize && (
+        <AdminPagination
+          currentPage={page}
+          totalPages={Math.ceil(total / pageSize)}
+          onPageChange={setPage}
+          pageSize={pageSize}
+          totalItems={total}
+          busy={listIsLoading}
         />
-      ) : (
-        <>
-          <UsersFilterBar
-            filters={initialFilters}
-            onFiltersChange={handleFiltersChange}
-            onClear={handleClearFilters}
-          />
-
-          <AdminDataTable
-            columns={columns}
-            data={initialUsers}
-            keyExtractor={(u) => u.id}
-            sort={sort}
-            onSortChange={handleSortChange}
-            onRowClick={(u) => handleInspectUser(u.id)}
-            rowAriaLabel={(u) => `Open details for ${u.fullName}`}
-            rowActions={(user) => (
-              <div className="flex items-center justify-end gap-2">
-                {user.hasPublicPortfolio ? (
-                  <a
-                    href={learnerUrl(`/p/${user.username || user.id}`)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-success-soft hover:bg-admin-success/20 text-admin-success text-xs font-semibold border border-admin-success/25 transition-colors"
-                    title={`View ${user.fullName}'s public portfolio in a new tab`}
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>Portfolio</span>
-                  </a>
-                ) : null}
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleInspectUser(user.id)
-                  }}
-                  className="px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors cursor-pointer"
-                >
-                  Inspect
-                </button>
-              </div>
-            )}
-            emptyTitle="No users found"
-            emptyDescription="No user accounts match your active search or filters."
-          />
-
-          <AdminPagination
-            currentPage={initialPage}
-            totalPages={totalPages}
-            onPageChange={handlePageChange}
-            pageSize={PAGE_SIZE}
-            totalItems={initialTotal}
-          />
-        </>
       )}
 
-      <UserDetailDrawer
-        userId={activeUserId}
-        user={initialSelectedUser}
-        loadFailed={initialSelectedUserFailed}
-        proof={initialProof}
-        isOpen={isDrawerOpen}
-        onClose={handleCloseDrawer}
-      />
+      <UserDetailDrawer userId={openUserId} selected={selected} onClose={() => setParams({ userId: null })} />
     </AdminPageShell>
   )
 }

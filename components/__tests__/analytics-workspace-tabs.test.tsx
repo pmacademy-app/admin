@@ -6,7 +6,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { AdminAnalyticsWorkspaceData } from '@/lib/admin/types'
+import type { AdminAnalyticsTab } from '@/lib/admin/types'
+import { workspace } from './helpers/analytics-fixtures'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -66,12 +67,7 @@ vi.mock('@/components/admin/ui/charts-lazy', () => ({
 
 import { AnalyticsWorkspace } from '@/components/admin/analytics/AnalyticsWorkspace'
 
-const data = (tab: string) =>
-  ({
-    tab,
-    failed: false,
-    range: { key: '30d', start: new Date('2026-09-01T00:00:00Z'), end: new Date('2026-10-01T00:00:00Z') },
-  }) as unknown as AdminAnalyticsWorkspaceData
+const data = (tab: AdminAnalyticsTab) => workspace({ tab })
 
 let container: HTMLDivElement
 let root: Root
@@ -116,7 +112,7 @@ describe('AnalyticsWorkspace tabs', () => {
       link('Growth').click()
       // One push, to the link's own href: one history entry, the range kept.
       expect(nav.push).toHaveBeenCalledTimes(1)
-      expect(nav.push).toHaveBeenCalledWith('/admin/analytics?tab=growth&range=30d')
+      expect(nav.push).toHaveBeenCalledWith('/admin/analytics?tab=growth&range=30d', { scroll: false })
       await Promise.resolve()
       expect(link('Growth').getAttribute('aria-current')).toBe('page')
       expect(link('Overview').hasAttribute('aria-current')).toBe(false)
@@ -158,5 +154,15 @@ describe('AnalyticsWorkspace tabs', () => {
     document.removeEventListener('click', stopNavigation)
     expect(nav.push).not.toHaveBeenCalled()
     expect(panel().getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('shows one error, and no empty charts or zeros, when nothing could be read', () => {
+    const { overview } = workspace()
+    act(() =>
+      root.render(<AnalyticsWorkspace data={{ ...workspace(), overview: { ...overview, consolidatedSeries: [] }, failed: true }} />)
+    )
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('could not be loaded')
+    expect(container.querySelector('[data-testid="overview"]')).toBeNull()
+    expect(container.textContent).not.toContain('Export')
   })
 })

@@ -1,66 +1,49 @@
-'use client'
-
 import React from 'react'
 import Link from 'next/link'
 import { Server } from 'lucide-react'
-import { cn } from '@/lib/utils'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
-import { useIsMounted } from '@/lib/admin/use-is-mounted'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
+import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import type { AdminTone } from '@/components/admin/ui/tones'
 import type { AdminSystemSnapshotItem } from '@/lib/admin/types'
 import { formatTime } from '@/lib/admin/format'
 
-interface AdminSystemSnapshotProps {
-  items: AdminSystemSnapshotItem[]
+const STATUS: Record<AdminSystemSnapshotItem['status'], { tone: AdminTone; label: string }> = {
+  healthy: { tone: 'success', label: 'Working' },
+  degraded: { tone: 'warning', label: 'Needs a look' },
+  down: { tone: 'danger', label: 'Down' },
+  // Nothing reports on it, which is not the same as working.
+  unknown: { tone: 'neutral', label: 'Not known' },
 }
 
-const STATUS_STYLES: Record<AdminSystemSnapshotItem['status'], { dot: string; label: string }> = {
-  healthy: { dot: 'bg-admin-success', label: 'Healthy' },
-  degraded: { dot: 'bg-admin-warning', label: 'Degraded' },
-  down: { dot: 'bg-admin-danger', label: 'Down' },
-  // No telemetry source wired up — neutral, not a false "healthy".
-  unknown: { dot: 'bg-admin-neutral', label: 'No telemetry' },
-}
-
-export function AdminSystemSnapshot({ items }: AdminSystemSnapshotProps) {
-  const mounted = useIsMounted()
-
-  const metaText = mounted && items[0]?.lastChecked
-    ? `Checked ${formatTime(items[0].lastChecked)}`
-    : 'Live telemetry'
+/** One line per service: what it is, what was found, and the page with the details. */
+export function AdminSystemSnapshot({ items, failed = false }: { items: AdminSystemSnapshotItem[]; failed?: boolean }) {
+  const checkedAt = items[0]?.lastChecked
 
   return (
-    <AdminSection
-      title="System Snapshot"
-      icon={Server}
-      meta={metaText}
-    >
-      <div className="space-y-2">
-        {items.map((item) => {
-          const styles = STATUS_STYLES[item.status]
-          return (
-            <div
-              key={item.id}
-              className="p-3 rounded-lg bg-admin-bg/60 border border-admin-border flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className={cn('w-2 h-2 rounded-full shrink-0', styles.dot)} />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-admin-fg">{item.label}</p>
-                  <p className="text-xs text-admin-fg-muted truncate">{item.summary}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs font-medium text-admin-fg-muted">
-                  {styles.label}
-                </span>
-                <Link href={item.href} className="text-xs font-semibold text-admin-accent hover:underline">
-                  View
+    <AdminSection title="System status" icon={Server} meta={checkedAt ? `Checked at ${formatTime(checkedAt)}` : undefined}>
+      {failed ? (
+        <AdminErrorState title="System status could not be loaded" className="py-10" />
+      ) : (
+        <ul className="divide-y divide-admin-border">
+          {items.map((item) => (
+            <li key={item.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+              <div className="min-w-0 text-xs">
+                <Link href={item.href} className="font-medium text-admin-fg hover:text-admin-accent hover:underline">
+                  {item.label}
                 </Link>
+                <p className="text-admin-fg-muted [overflow-wrap:anywhere]">{item.summary}</p>
               </div>
-            </div>
-          )
-        })}
-      </div>
+              <AdminStatusBadge
+                status={item.status}
+                label={STATUS[item.status].label}
+                tone={STATUS[item.status].tone}
+                className="shrink-0"
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </AdminSection>
   )
 }

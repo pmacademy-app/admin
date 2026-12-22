@@ -9,7 +9,7 @@ import {
 export default function AnalyticsLoading() {
   return (
     <AdminPageSkeleton label="analytics">
-      <AdminPageHeaderSkeleton />
+      <AdminPageHeaderSkeleton actions />
       <AdminTabsSkeleton tabs={6} />
       <AdminKpiRowSkeleton />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

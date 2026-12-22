@@ -1,156 +1,88 @@
 'use client'
 
 import React from 'react'
-import { Award, FolderOpen, Medal, Globe, CheckCircle2, Clock } from 'lucide-react'
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-} from 'recharts'
+import Link from 'next/link'
+import { Award, FolderOpen, Globe, Medal } from 'lucide-react'
+import { AnalyticsLead } from '@/components/admin/analytics/AnalyticsLead'
+import { EmptyPeriod } from '@/components/admin/analytics/EmptyPeriod'
+import type { TabContext } from '@/components/admin/analytics/tab-data'
+import { BarList } from '@/components/admin/dashboard/BarList'
+import { CHART_ACCENT, TimeSeriesChart } from '@/components/admin/dashboard/TimeSeriesChart'
+import { adminButtonClass } from '@/components/admin/ui/AdminButton'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
-import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { pluralize } from '@/lib/admin/format'
 import type { AdminOutcomesAnalytics } from '@/lib/admin/types'
-import { formatNumber } from '@/lib/admin/format'
 
-interface AnalyticsOutcomesTabProps {
-  data: AdminOutcomesAnalytics
-}
-
-export function AnalyticsOutcomesTab({ data }: AnalyticsOutcomesTabProps) {
-  const { certificatesIssued, capstonesSubmitted, capstonesReviewed, badgesAwarded, publicPortfolios, certificateSeries } =
-    data
-  const hasCertData = certificateSeries.some((d) => d.count > 0)
-  const pendingCapstones = Math.max(0, capstonesSubmitted - capstonesReviewed)
+export function AnalyticsOutcomesTab({ data, range, read }: { data: AdminOutcomesAnalytics } & TabContext) {
+  const { certificatesIssued, capstonesSubmitted, capstonesReviewed, certificateSeries } = data
+  const waiting = capstonesSubmitted - capstonesReviewed
+  const share = (count: number) => Math.round((count / capstonesSubmitted) * 100)
 
   return (
     <div className="space-y-6">
-      {/* Outcomes KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <AdminKpiCard
-          title="Certificates Issued"
-          value={formatNumber(certificatesIssued)}
-          subtitle="In selected range"
-          icon={Award}
-          iconColor="text-admin-success"
-        />
-        <AdminKpiCard
-          title="Capstones Submitted"
-          value={formatNumber(capstonesSubmitted)}
-          subtitle="In selected range"
-          icon={FolderOpen}
-          iconColor="text-admin-warning"
-        />
-        <AdminKpiCard
-          title="Badges Earned"
-          value={formatNumber(badgesAwarded)}
-          subtitle="In selected range"
-          icon={Medal}
-          iconColor="text-admin-accent"
-        />
-        <AdminKpiCard
-          title="Public Portfolios"
-          value={formatNumber(publicPortfolios)}
-          subtitle="Learners with public showcase active"
-          icon={Globe}
-          iconColor="text-admin-info"
-        />
+      <AnalyticsLead
+        question="What do learners achieve?"
+        answer={
+          read(certificatesIssued) === null || read(capstonesSubmitted) === null
+            ? null
+            : `Learners earned ${pluralize(certificatesIssued, 'certificate')} and sent in ${pluralize(capstonesSubmitted, 'capstone')} ${range.during}.`
+        }
+        note={`Counted: ${range.dates}. Test certificates are left out.`}
+      />
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <AdminKpiCard title="Certificates issued" value={read(certificatesIssued)} subtitle={`Test certificates left out, ${range.window}`} icon={Award} />
+        <AdminKpiCard title="Capstones sent in" value={read(capstonesSubmitted)} subtitle={`Drafts left out, ${range.window}`} icon={FolderOpen} />
+        <AdminKpiCard title="Badges earned" value={read(data.badgesAwarded)} subtitle={`By all learners, ${range.window}`} icon={Medal} />
+        <AdminKpiCard title="Public portfolios" value={read(data.publicPortfolios)} subtitle="Learners who share theirs now" icon={Globe} />
       </div>
 
-      {/* Visualizations Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Certificate Issuance Velocity Chart */}
-        <AdminSection title="Certificate Issuance" icon={Award} meta="Issued per day">
-          {!hasCertData ? (
-            <AdminEmptyState
-              icon={Award}
-              title="No certificates issued in this range"
-              description="Certificates awarded upon course completion will appear here."
-              className="py-10"
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+        <AdminSection title="Certificates per day" description="Test certificates are left out." icon={Award}>
+          {certificateSeries.some((day) => day.count > 0) ? (
+            <TimeSeriesChart
+              points={certificateSeries}
+              series={[{ key: 'count', label: 'Certificates', color: CHART_ACCENT }]}
+              kind="bar"
+              unit="Certificates per day"
             />
           ) : (
-            <div
-              className="w-full h-64"
-              role="img"
-              aria-label="Daily certificate issuance chart over the selected range"
-            >
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={certificateSeries} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--admin-border)" vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fill: 'var(--admin-fg-muted)', fontSize: 11 }}
-                    tickLine={false}
-                    axisLine={{ stroke: 'var(--admin-border)' }}
-                    minTickGap={24}
-                  />
-                  <YAxis
-                    tick={{ fill: 'var(--admin-fg-muted)', fontSize: 11 }}
-                    tickLine={false}
-                    axisLine={false}
-                    allowDecimals={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      background: 'var(--admin-surface-raised)',
-                      border: '1px solid var(--admin-border)',
-                      borderRadius: 8,
-                      fontSize: 12,
-                      color: 'var(--admin-fg)',
-                    }}
-                    labelStyle={{ color: 'var(--admin-fg-muted)', fontWeight: 600 }}
-                  />
-                  <Bar dataKey="count" name="Certificates" fill="var(--admin-success)" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <EmptyPeriod
+              icon={Award}
+              none="No certificates were issued in this period"
+              unread="The certificates could not be loaded"
+              read={read}
+            />
           )}
         </AdminSection>
 
-        {/* Capstone Moderation & Quality Summary */}
-        <AdminSection title="Capstone Project Moderation" icon={FolderOpen} meta="Review status">
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-                <div className="flex items-center gap-2 text-admin-success">
-                  <CheckCircle2 className="w-4 h-4" />
-                  <p className="text-xs font-semibold">Reviewed / Approved</p>
-                </div>
-                <p className="text-2xl font-bold text-admin-fg">{formatNumber(capstonesReviewed)}</p>
-                <p className="text-xs text-admin-fg-muted">Evaluated and published capstones</p>
-              </div>
-
-              <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-                <div className="flex items-center gap-2 text-admin-warning">
-                  <Clock className="w-4 h-4" />
-                  <p className="text-xs font-semibold">Pending Review</p>
-                </div>
-                <p className="text-2xl font-bold text-admin-fg">{formatNumber(pendingCapstones)}</p>
-                <p className="text-xs text-admin-fg-muted">Awaiting administrative evaluation</p>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-admin-surface-raised border border-admin-border space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-admin-fg">Capstone Moderation Progress</span>
-                <span className="tabular-nums font-bold text-admin-fg">
-                  {capstonesSubmitted > 0 ? Math.round((capstonesReviewed / capstonesSubmitted) * 100) : 100}%
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-admin-surface border border-admin-border overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-admin-accent transition-[width] duration-500 motion-reduce:transition-none"
-                  style={{
-                    width: `${capstonesSubmitted > 0 ? (capstonesReviewed / capstonesSubmitted) * 100 : 100}%`,
-                  }}
-                />
-              </div>
-            </div>
-          </div>
+        <AdminSection
+          title="Capstone reviews"
+          description={`Capstones sent in, ${range.dates}. Older ones can be waiting too.`}
+          icon={FolderOpen}
+          actions={
+            <Link href="/admin/moderation?tab=capstones" className={adminButtonClass({ size: 'sm' })}>
+              Open the queue
+            </Link>
+          }
+        >
+          {capstonesSubmitted === 0 ? (
+            <EmptyPeriod
+              icon={FolderOpen}
+              none="No capstones were sent in during this period"
+              unread="The capstones could not be loaded"
+              read={read}
+            />
+          ) : (
+            <BarList
+              label="Capstone reviews"
+              rows={[
+                { key: 'reviewed', label: 'Reviewed', value: pluralize(capstonesReviewed, 'capstone'), note: `${share(capstonesReviewed)}%`, length: share(capstonesReviewed) },
+                { key: 'waiting', label: 'Waiting for a review', value: pluralize(waiting, 'capstone'), note: `${share(waiting)}%`, length: share(waiting) },
+              ]}
+            />
+          )}
         </AdminSection>
       </div>
     </div>
