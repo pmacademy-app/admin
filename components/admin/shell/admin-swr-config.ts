@@ -7,7 +7,7 @@ import type { SWRConfiguration } from 'swr'
  * background tab, so these settings keep request volume low.
  */
 
-/** Minimum dedupe window for admin list views. */
+/** A list that was just read is not read again within this window. */
 export const ADMIN_DEDUPE_INTERVAL_MS = 10_000
 
 /** Normal polling interval for the system alerts view. */
@@ -56,10 +56,4 @@ export const ADMIN_ALERTS_SWR_CONFIG = {
   revalidateOnFocus: true,
   dedupingInterval: ADMIN_DEDUPE_INTERVAL_MS,
   onErrorRetry: alertsOnErrorRetry,
-} satisfies SWRConfiguration
-
-/** Config for admin list views seeded with server data (no polling). */
-export const ADMIN_LIST_SWR_CONFIG = {
-  revalidateOnMount: false,
-  dedupingInterval: ADMIN_DEDUPE_INTERVAL_MS,
 } satisfies SWRConfiguration
