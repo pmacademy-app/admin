@@ -96,9 +96,13 @@ describe('M16: email automation changes are audited', () => {
   })
 })
 
-describe('L14: test certificates are refused in production', () => {
-  it('returns 404 on the production deployment and issues nothing', async () => {
-    vi.stubEnv('VERCEL_ENV', 'production')
+describe('L14: test certificates are refused on every deployment', () => {
+  it.each([
+    { VERCEL_ENV: 'production' },
+    { VERCEL_ENV: 'preview' },
+    { NODE_ENV: 'production' },
+  ])('returns 404 with %j and issues nothing', async (env) => {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
 
     const res = await testCertificatePost(
       post('https://admin.prodily.app/api/admin/dev/generate-test-certificate', { targetUserId: 'u1' }),

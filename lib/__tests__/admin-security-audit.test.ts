@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { User, SupabaseClient } from '@supabase/supabase-js'
 import { requireAdminUser, logAdminAction } from '../admin/guard'
-import { isAdminUser } from '../admin/authorization'
+import { lookupAdminStatus } from '../admin/authorization'
 import * as authModule from '../auth'
 import * as supabaseModule from '../supabase'
 import { GET as searchGet } from '@/app/api/admin/search/route'
@@ -99,7 +99,7 @@ describe('Phase 7 — Admin Security, Authorization & Audit Logging Unit Tests',
     expect(result.email).toBe('superadmin@prodily.app')
   })
 
-  it('isAdminUser evaluates only the database is_admin flag', async () => {
+  it('lookupAdminStatus evaluates only the database is_admin flag', async () => {
     const mockAdminClient = {
       from: () => ({
         select: () => ({
@@ -120,11 +120,11 @@ describe('Phase 7 — Admin Security, Authorization & Audit Logging Unit Tests',
       }),
     } as unknown as SupabaseClient<Database>
 
-    expect(await isAdminUser(mockAdminClient, 'usr-admin')).toBe(true)
-    expect(await isAdminUser(mockLearnerClient, 'usr-learner')).toBe(false)
+    expect(await lookupAdminStatus(mockAdminClient, 'usr-admin')).toBe('admin')
+    expect(await lookupAdminStatus(mockLearnerClient, 'usr-learner')).toBe('not_admin')
   })
 
-  it('isAdminUser denies a listed legacy env email when users.is_admin is false', async () => {
+  it('lookupAdminStatus denies a listed legacy env email when users.is_admin is false', async () => {
     const originalEnv = process.env.ADMIN_EMAILS
     process.env.ADMIN_EMAILS = 'admin@prodily.app'
     try {
@@ -138,7 +138,7 @@ describe('Phase 7 — Admin Security, Authorization & Audit Logging Unit Tests',
         }),
       } as unknown as SupabaseClient<Database>
 
-      expect(await isAdminUser(client, 'usr-former-env-admin')).toBe(false)
+      expect(await lookupAdminStatus(client, 'usr-former-env-admin')).toBe('not_admin')
     } finally {
       if (originalEnv === undefined) delete process.env.ADMIN_EMAILS
       else process.env.ADMIN_EMAILS = originalEnv
@@ -174,7 +174,7 @@ describe('Phase 7 — Admin Security, Authorization & Audit Logging Unit Tests',
 
     vi.spyOn(supabaseModule, 'createServiceRoleClient').mockReturnValue(mockClient)
 
-    await logAdminAction(
+    const stored = await logAdminAction(
       'admin-123',
       'superadmin@prodily.app',
       'admin_user_deleted',
@@ -183,6 +183,7 @@ describe('Phase 7 — Admin Security, Authorization & Audit Logging Unit Tests',
       { reason: 'Requested GDPR deletion' }
     )
 
+    expect(stored).toBe(true)
     expect(capturedRow).not.toBeNull()
     const row = capturedRow as unknown as AdminAuditLogRow
     expect(row.admin_user_id).toBe('admin-123')

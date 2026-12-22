@@ -449,14 +449,15 @@ describe('settings when the database fails', () => {
     })
 
     it('still gives runtime readers the defaults', async () => {
-      mockStorage.product_settings = { requireEmailVerification: false }
+      mockStorage.product_settings = { requireEmailVerification: true }
       mockStorage.learning_settings = { xpReferralReward: 120 }
       faults.reads = 'all'
 
       const product = await SettingsService.getProductSettings()
       expect(product.siteName).toBe('Prodily')
       expect(product.maintenanceMode).toBe(false)
-      await expect(SettingsService.isEmailVerificationRequired()).resolves.toBe(true)
+      // Owner decision: verification stays off, so an outage must not switch it on.
+      await expect(SettingsService.isEmailVerificationRequired()).resolves.toBe(false)
       await expect(resolveReferralRewardXp()).resolves.toBe(REFERRAL_REWARD_XP)
       await expect(SettingsService.getEmailSettings()).resolves.toMatchObject({ fromName: 'Prodily' })
       await expect(SettingsService.getOnboardingSettings()).resolves.toMatchObject({ enabled: true })

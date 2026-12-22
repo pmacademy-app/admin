@@ -20,7 +20,7 @@ export function AdminFunnelChart({ stages }: AdminFunnelChartProps) {
         <AdminEmptyState
           icon={Funnel}
           title="No funnel data yet"
-          description="Conversion across registration, onboarding, lessons, quizzes and certificates will appear here as learners progress."
+          description="Lessons, modules, capstones and certificates will appear here as people learn."
           className="py-10"
         />
       ) : (
@@ -31,14 +31,7 @@ export function AdminFunnelChart({ stages }: AdminFunnelChartProps) {
               <div key={stage.key} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-admin-fg">{stage.label}</span>
-                  <span className="flex items-center gap-2">
-                    {stage.pctOfPrevious !== null && (
-                      <span className="text-xs tabular-nums text-admin-fg-muted">
-                        {stage.pctOfPrevious}% of prev
-                      </span>
-                    )}
-                    <span className="tabular-nums font-bold text-admin-fg">{formatNumber(stage.count)}</span>
-                  </span>
+                  <span className="tabular-nums font-bold text-admin-fg">{formatNumber(stage.count)}</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-admin-bg border border-admin-border overflow-hidden">
                   <div
@@ -50,7 +43,7 @@ export function AdminFunnelChart({ stages }: AdminFunnelChartProps) {
                   />
                 </div>
                 <div className="text-xs tabular-nums text-admin-fg-muted">
-                  {stage.pctOverall}% of registered
+                  {stage.pctOverall}% of sign-ups
                 </div>
               </div>
             )

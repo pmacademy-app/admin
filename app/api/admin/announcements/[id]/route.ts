@@ -1,8 +1,11 @@
-import { adminErrorMessage } from '@/lib/errors/api-response'
 import { NextResponse } from 'next/server'
+import { updateAnnouncementSchema } from '@/lib/admin/announcement-schemas'
+import { AnnouncementsService, SCHEDULED_NOTICE } from '@/lib/admin/announcements-service'
+import { auditFirst } from '@/lib/admin/comms-route'
+import { logAdminAction } from '@/lib/admin/guard'
+import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
 import { withRoute } from '@/lib/api/with-route'
-import { AnnouncementsService } from '@/lib/admin/announcements-service'
 
 export const GET = withRoute(
   {
@@ -12,17 +15,8 @@ export const GET = withRoute(
     summary: 'Unexpected failure in GET /api/admin/announcements/[id]',
   },
   async ({ params }) => {
-    try {
-      const { id } = params
-      const item = await AnnouncementsService.getAnnouncementById(id)
-      if (!item) {
-        return NextResponse.json({ success: false, error: 'Announcement not found' }, { status: 404 })
-      }
-      return NextResponse.json({ success: true, announcement: item })
-    } catch (err) {
-      const message = adminErrorMessage(err, 'Failed to fetch announcement')
-      return NextResponse.json({ success: false, error: message }, { status: 500 })
-    }
+    const announcement = await AnnouncementsService.getAnnouncement(requireUuidParam(params.id))
+    return NextResponse.json({ success: true, announcement })
   }
 )
 
@@ -32,23 +26,21 @@ export const PATCH = withRoute(
     operation: 'admin.announcements.id.patch',
     domain: 'admin',
     summary: 'Unexpected failure in PATCH /api/admin/announcements/[id]',
+    body: updateAnnouncementSchema,
   },
-  async ({ request, actor, params }) => {
+  async ({ actor, params, body }) => {
+    const id = requireUuidParam(params.id)
     const admin = requireAdmin(actor)
-    try {
-      const { id } = params
-      const body = await request.json()
-      const updated = await AnnouncementsService.updateAnnouncement(
-        id,
-        body,
-        admin.userId || null,
-        admin.email || 'admin@prodily.app'
-      )
-      return NextResponse.json({ success: true, announcement: updated })
-    } catch (err) {
-      const message = adminErrorMessage(err, 'Failed to update announcement')
-      return NextResponse.json({ success: false, error: message }, { status: 500 })
-    }
+    const announcement = await AnnouncementsService.updateAnnouncement(id, body)
+    await logAdminAction(admin.userId, admin.email, 'announcement_updated', 'system_announcements', id, {
+      title: announcement.title,
+      status: announcement.status,
+    })
+    return NextResponse.json({
+      success: true,
+      announcement,
+      ...(announcement.status === 'scheduled' ? { notice: SCHEDULED_NOTICE } : {}),
+    })
   }
 )
 
@@ -60,18 +52,9 @@ export const DELETE = withRoute(
     summary: 'Unexpected failure in DELETE /api/admin/announcements/[id]',
   },
   async ({ actor, params }) => {
-    const admin = requireAdmin(actor)
-    try {
-      const { id } = params
-      await AnnouncementsService.deleteAnnouncement(
-        id,
-        admin.userId || null,
-        admin.email || 'admin@prodily.app'
-      )
-      return NextResponse.json({ success: true, message: 'Announcement deleted successfully' })
-    } catch (err) {
-      const message = adminErrorMessage(err, 'Failed to delete announcement')
-      return NextResponse.json({ success: false, error: message }, { status: 500 })
-    }
+    const id = requireUuidParam(params.id)
+    const recordAudit = auditFirst(requireAdmin(actor), 'announcement_deleted', 'system_announcements', id)
+    await AnnouncementsService.deleteAnnouncement(id, recordAudit)
+    return NextResponse.json({ success: true, message: 'Announcement deleted.' })
   }
 )

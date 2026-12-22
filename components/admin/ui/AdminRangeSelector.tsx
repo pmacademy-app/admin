@@ -1,100 +1,129 @@
 'use client'
 
-import React, { useCallback, useMemo } from 'react'
+import React, { useOptimistic, useState, useTransition } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { CalendarRange } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
 import type { AdminDateRangeKey } from '@/lib/admin/types'
+import { cn } from '@/lib/utils'
 
 const PRESETS: Array<{ key: AdminDateRangeKey; label: string }> = [
   { key: 'today', label: 'Today' },
-  { key: '7d', label: '7D' },
-  { key: '30d', label: '30D' },
-  { key: '90d', label: '90D' },
-  { key: 'custom', label: 'Custom' },
+  { key: '7d', label: '7 days' },
+  { key: '30d', label: '30 days' },
+  { key: '90d', label: '90 days' },
 ]
 
+const segmentClass = (selected: boolean) =>
+  cn(
+    'h-7 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors max-sm:h-9 max-sm:flex-1 max-sm:px-1',
+    selected
+      ? 'bg-admin-accent text-admin-accent-fg'
+      : 'text-admin-fg-muted hover:bg-admin-surface-raised hover:text-admin-fg'
+  )
+
+/** Two dates and Apply. Nothing loads until both are set, so a half-typed date asks for nothing. */
+function CustomRange({
+  initialFrom,
+  initialTo,
+  onApply,
+}: {
+  initialFrom: string
+  initialTo: string
+  onApply: (from: string, to: string) => void
+}) {
+  const [from, setFrom] = useState(initialFrom)
+  const [to, setTo] = useState(initialTo)
+  const reversed = Boolean(from && to && from > to)
+  const ready = Boolean(from && to) && !reversed
+
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (ready) onApply(from, to)
+      }}
+    >
+      <AdminDatePicker value={from} onValueChange={setFrom} aria-label="Start date" className="w-36" />
+      <span className="text-xs text-admin-fg-muted">to</span>
+      <AdminDatePicker value={to} onValueChange={setTo} aria-label="End date" className="w-36" />
+      <AdminButton type="submit" disabled={!ready}>
+        Apply
+      </AdminButton>
+      <p role="alert" className="w-full text-xs font-medium text-admin-danger empty:hidden">
+        {reversed && 'The start date is after the end date.'}
+      </p>
+    </form>
+  )
+}
+
+/** The period a page's numbers cover, kept in the URL as `range`, `from` and `to`. */
 export function AdminRangeSelector() {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  const [isPending, startTransition] = useTransition()
 
-  const active = (searchParams.get('range') as AdminDateRangeKey) || '30d'
-  const from = searchParams.get('from')
-  const to = searchParams.get('to')
+  const committed = (searchParams.get('range') as AdminDateRangeKey) || '30d'
+  // The page answers a new range slowly; the choice shows at once and settles when it loads.
+  const [selected, setSelected] = useOptimistic(committed)
+  const [choosingDates, setChoosingDates] = useState(false)
+  const showDates = choosingDates || selected === 'custom'
 
-  const createQueryString = useCallback(
-    (updates: Record<string, string | null>) => {
-      const params = new URLSearchParams(searchParams.toString())
-      for (const [key, value] of Object.entries(updates)) {
-        if (value === null) params.delete(key)
-        else params.set(key, value)
-      }
-      return params.toString()
-    },
-    [searchParams]
-  )
-
-  const applyRange = useCallback(
-    (key: AdminDateRangeKey, nextFrom?: string | null, nextTo?: string | null) => {
-      const updates: Record<string, string | null> = { range: key }
-      if (key === 'custom') {
-        updates.from = nextFrom ?? from ?? ''
-        updates.to = nextTo ?? to ?? ''
-      } else {
-        updates.from = null
-        updates.to = null
-      }
-      router.push(`${pathname}?${createQueryString(updates)}`)
-    },
-    [router, pathname, createQueryString, from, to]
-  )
-
-  const isCustom = active === 'custom'
-
-  const customFrom = useMemo(() => from || '', [from])
-  const customTo = useMemo(() => to || '', [to])
+  const applyRange = (range: AdminDateRangeKey, dates?: { from: string; to: string }) => {
+    const params = new URLSearchParams(searchParams.toString())
+    params.set('range', range)
+    params.delete('from')
+    params.delete('to')
+    if (dates) {
+      params.set('from', dates.from)
+      params.set('to', dates.to)
+    }
+    setChoosingDates(false)
+    startTransition(() => {
+      setSelected(range)
+      router.push(`${pathname}?${params.toString()}`, { scroll: false })
+    })
+  }
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex items-center gap-1 p-1 rounded-lg bg-admin-surface border border-admin-border">
-        <CalendarRange className="w-3.5 h-3.5 text-admin-fg-muted ml-1.5" />
-        {PRESETS.map((preset) => (
-          <button
-            key={preset.key}
-            type="button"
-            onClick={() => applyRange(preset.key)}
-            aria-pressed={active === preset.key}
-            className={cn(
-              'px-2.5 py-1 min-h-9 sm:min-h-0 rounded-md text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50',
-              active === preset.key
-                ? 'bg-admin-accent text-admin-accent-fg'
-                : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
-            )}
-          >
-            {preset.label}
-          </button>
-        ))}
+    <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:flex-1" aria-busy={isPending}>
+      <div
+        role="group"
+        aria-label="Date range"
+        className="flex items-center gap-0.5 rounded-lg border border-admin-border-strong bg-admin-surface p-0.5 max-sm:w-full"
+      >
+        {PRESETS.map(({ key, label }) => {
+          const isSelected = !choosingDates && selected === key
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={isSelected}
+              onClick={() => applyRange(key)}
+              className={segmentClass(isSelected)}
+            >
+              {label}
+            </button>
+          )
+        })}
+        <button
+          type="button"
+          aria-pressed={showDates}
+          onClick={() => setChoosingDates(true)}
+          className={segmentClass(showDates)}
+        >
+          Custom
+        </button>
       </div>
 
-      {isCustom && (
-        <div className="flex items-center gap-2 p-1 px-2 rounded-lg bg-admin-surface border border-admin-border">
-          <input
-            type="date"
-            value={customFrom}
-            onChange={(e) => applyRange('custom', e.target.value, customTo)}
-            aria-label="Custom range start"
-            className="bg-transparent text-base sm:text-xs text-admin-fg font-medium outline-none [color-scheme:dark] rounded focus-visible:ring-1 focus-visible:ring-admin-accent/50"
-          />
-          <span className="text-admin-fg-muted text-xs">→</span>
-          <input
-            type="date"
-            value={customTo}
-            onChange={(e) => applyRange('custom', customFrom, e.target.value)}
-            aria-label="Custom range end"
-            className="bg-transparent text-base sm:text-xs text-admin-fg font-medium outline-none [color-scheme:dark] rounded focus-visible:ring-1 focus-visible:ring-admin-accent/50"
-          />
-        </div>
+      {showDates && (
+        <CustomRange
+          initialFrom={searchParams.get('from') ?? ''}
+          initialTo={searchParams.get('to') ?? ''}
+          onApply={(from, to) => applyRange('custom', { from, to })}
+        />
       )}
     </div>
   )

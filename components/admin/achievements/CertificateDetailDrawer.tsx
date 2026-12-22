@@ -14,6 +14,7 @@ import { formatDate, formatNumber } from '@/lib/admin/format'
 interface CertificateDetailDrawerProps {
   certificateId: string | null
   certificate: AdminCertificateDetail | null
+  loadFailed: boolean
   isOpen: boolean
   onClose: () => void
 }
@@ -56,6 +57,7 @@ function toVerifiedPayload(cert: AdminCertificateDetail): VerifiedCertificatePay
 export function CertificateDetailDrawer({
   certificateId,
   certificate,
+  loadFailed,
   isOpen,
   onClose,
 }: CertificateDetailDrawerProps) {
@@ -134,6 +136,12 @@ export function CertificateDetailDrawer({
             </a>
           </div>
         </div>
+      ) : loadFailed ? (
+        <AdminEmptyState
+          icon={FileBadge}
+          title="Could not load this certificate"
+          description="Close this panel and open it again."
+        />
       ) : (
         <AdminEmptyState
           icon={FileBadge}

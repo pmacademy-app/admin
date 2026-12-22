@@ -1,23 +1,30 @@
 'use client'
 
-import React from 'react'
+import React, { useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
 
 /**
- * "Try Again" button that re-runs the current server component (spec §63).
- *
- * Client component so it can call `router.refresh()` from server-rendered
- * pages and workspaces that render error / warning states.
+ * Loads the failed data again. By default it re-runs the current server page, so pages
+ * and server-rendered error states can use it without a handler of their own.
  */
-export function AdminRetryButton({ label = 'Try Again' }: { label?: string }) {
+export function AdminRetryButton({
+  label = 'Try again',
+  onRetry,
+}: {
+  label?: string
+  onRetry?: () => void
+}) {
   const router = useRouter()
+  const [pending, startTransition] = useTransition()
+
   return (
-    <button
-      type="button"
-      onClick={() => router.refresh()}
-      className="px-3 py-1.5 rounded-lg bg-admin-accent text-admin-accent-fg text-xs font-bold hover:bg-admin-accent/90 transition-colors cursor-pointer"
+    <AdminButton
+      size="sm"
+      busy={pending}
+      onClick={onRetry ?? (() => startTransition(() => router.refresh()))}
     >
       {label}
-    </button>
+    </AdminButton>
   )
 }

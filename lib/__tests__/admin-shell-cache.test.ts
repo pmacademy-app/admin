@@ -41,7 +41,13 @@ const COUNTS: Record<string, number> = {
 
 /** Four distinct fingerprints over five rows: alerts are groups, not rows. */
 const ROWS: Record<string, unknown[]> = {
-  system_errors: ['a', 'a', 'b', 'c', 'd'].map((fingerprint, i) => ({ id: String(i), fingerprint })),
+  system_errors: ['a', 'a', 'b', 'c', 'd'].map((fingerprint, i) => ({
+    id: String(i),
+    fingerprint,
+    status: 'new',
+    severity: 'error',
+    updated_at: new Date().toISOString(),
+  })),
 }
 
 vi.mock('@/lib/supabase', () => ({
@@ -90,8 +96,8 @@ describe('console shell context', () => {
     await AdminConsoleService.getConsoleShellContext()
 
     expect(unstableCacheCalls).toHaveLength(1)
-    // 'v2' is the payload version cacheWithMaxAge puts in front of every key.
-    expect(unstableCacheCalls[0].keyParts).toEqual(['v2', 'admin-ops-signals'])
+    // 'v3' is the payload version cacheWithMaxAge puts in front of every key.
+    expect(unstableCacheCalls[0].keyParts).toEqual(['v3', 'admin-ops-signals'])
     expect(unstableCacheCalls[0].options).toEqual({ revalidate: 30, tags: ['admin-shell'] })
   })
 
@@ -218,7 +224,8 @@ describe('B4 — POST /api/admin/cache/revalidate', () => {
     const res = await revalidatePost(revalidateReq({ tag: 'system_settings' }), noParams())
 
     expect(JSON.stringify(await res.json())).toContain(
-      'tag must be one of: admin-dashboard, admin-analytics, admin-shell, admin-automations.'
+      'tag must be one of: admin-dashboard, admin-analytics, admin-shell, admin-automations, ' +
+        'admin-curriculum, admin-activation-funnel, admin-experiment-readout.'
     )
   })
 

@@ -7,13 +7,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const rpc = vi.fn()
 const signInWithPassword = vi.fn()
 const signOut = vi.fn()
-const isAdminUser = vi.fn()
+const lookupAdminStatus = vi.fn()
 const evaluatePersistentRateLimit = vi.fn()
 
 vi.mock('@/lib/supabase', () => ({
   createServiceRoleClient: () => ({ rpc, auth: { signInWithPassword, signOut } }),
 }))
-vi.mock('@/lib/admin/authorization', () => ({ isAdminUser: (...args: unknown[]) => isAdminUser(...args) }))
+vi.mock('@/lib/admin/authorization', () => ({ lookupAdminStatus: (...args: unknown[]) => lookupAdminStatus(...args) }))
 vi.mock('@/lib/rate-limit', () => ({
   evaluatePersistentRateLimit: (...args: unknown[]) => evaluatePersistentRateLimit(...args),
 }))
@@ -128,7 +128,7 @@ describe('admin login instrumentation', () => {
     rpc.mockReset().mockResolvedValue({ error: null })
     signInWithPassword.mockReset()
     signOut.mockReset().mockResolvedValue({ error: null })
-    isAdminUser.mockReset()
+    lookupAdminStatus.mockReset()
     evaluatePersistentRateLimit.mockReset().mockResolvedValue({ success: true, resetInMs: 0 })
     const mod = await import('@/lib/security/security-events')
     mod.resetSecurityEventsStateForTests()
@@ -152,15 +152,23 @@ describe('admin login instrumentation', () => {
 
   it('records admin_login_non_admin for a valid password on a non-admin account', async () => {
     signInWithPassword.mockResolvedValue({ data: { session, user }, error: null })
-    isAdminUser.mockResolvedValue(false)
+    lookupAdminStatus.mockResolvedValue('not_admin')
     const res = await login({ email: 'person@example.com', password: 'correct' })
     expect(res.status).toBe(403)
     expect(recorded()).toEqual(['admin_login_non_admin'])
   })
 
+  it('records nothing against the account when its admin flag could not be read', async () => {
+    signInWithPassword.mockResolvedValue({ data: { session, user }, error: null })
+    lookupAdminStatus.mockResolvedValue('unknown')
+    const res = await login({ email: 'admin@example.com', password: 'correct' })
+    expect(res.status).toBe(503)
+    expect(recorded()).toEqual([])
+  })
+
   it('records nothing for a successful admin login', async () => {
     signInWithPassword.mockResolvedValue({ data: { session, user }, error: null })
-    isAdminUser.mockResolvedValue(true)
+    lookupAdminStatus.mockResolvedValue('admin')
     const res = await login({ email: 'admin@example.com', password: 'correct' })
     expect(res.status).toBe(200)
     expect(recorded()).toEqual([])

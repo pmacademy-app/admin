@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from 'next'
 import { Inter, Plus_Jakarta_Sans } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/react'
 import { BRAND } from '@/lib/brand'
 import { ApiClientProvider } from '@/lib/api/hooks'
 import '@/app/globals.css'
@@ -35,7 +34,7 @@ export const metadata: Metadata = {
     default: `${BRAND.fullName} Admin`,
     template: `%s | ${BRAND.fullName} Admin`,
   },
-  description: 'Operational control center for Prodily administrators.',
+  description: 'The Prodily admin console.',
   icons: {
     icon: [
       { url: '/favicon.svg', type: 'image/svg+xml' },
@@ -68,11 +67,15 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${wordmark.variable}`} suppressHydrationWarning>
+    <html
+      lang="en"
+      // Smooth scrolling is for links within a page: this makes Next.js jump on a page change.
+      data-scroll-behavior="smooth"
+      className={`${inter.variable} ${wordmark.variable}`}
+      suppressHydrationWarning
+    >
       <body>
         <ApiClientProvider>{children}</ApiClientProvider>
-        {/* Vercel Web Analytics: cookieless, no identifiers. Collects nothing until enabled in Vercel. */}
-        <Analytics />
       </body>
     </html>
   )

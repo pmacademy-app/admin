@@ -43,9 +43,9 @@ export function AnalyticsLearningTab({ data }: AnalyticsLearningTabProps) {
           iconColor="text-admin-warning"
         />
         <AdminKpiCard
-          title="Quiz Pass Rate"
-          value={`${quizStats.passRatePct.toFixed(1)}%`}
-          subtitle={`${formatNumber(quizStats.passedAttempts)} of ${formatNumber(quizStats.totalAttempts)} attempts passed`}
+          title="Correct answers"
+          value={quizStats.correctPct !== null ? `${quizStats.correctPct.toFixed(1)}%` : '-'}
+          subtitle={`${formatNumber(quizStats.correctAnswers)} of ${formatNumber(quizStats.questionsAnswered)} questions answered`}
           icon={HelpCircle}
           iconColor="text-admin-info"
         />
@@ -114,20 +114,20 @@ export function AnalyticsLearningTab({ data }: AnalyticsLearningTabProps) {
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-3">
-                <p className="text-xs font-medium text-admin-fg-subtle">Average Score</p>
+                <p className="text-xs font-medium text-admin-fg-subtle">Average score per quiz</p>
                 <p className="mt-1 text-xl font-bold text-admin-fg">
                   {quizStats.avgScorePct !== null ? `${quizStats.avgScorePct.toFixed(1)}%` : '-'}
                 </p>
               </div>
               <div className="rounded-lg bg-admin-surface-raised border border-admin-border p-3">
-                <p className="text-xs font-medium text-admin-fg-subtle">Total Attempts</p>
-                <p className="mt-1 text-xl font-bold text-admin-fg">{formatNumber(quizStats.totalAttempts)}</p>
+                <p className="text-xs font-medium text-admin-fg-subtle">Quizzes taken</p>
+                <p className="mt-1 text-xl font-bold text-admin-fg">{formatNumber(quizStats.quizzesTaken)}</p>
               </div>
             </div>
 
             {/* Score Buckets */}
             <div className="space-y-2 pt-2">
-              <p className="text-xs font-semibold text-admin-fg-muted">Score Distribution</p>
+              <p className="text-xs font-semibold text-admin-fg-muted">Quizzes by score</p>
               {quizStats.scoreDistribution.map((bucket) => {
                 const max = Math.max(1, ...quizStats.scoreDistribution.map((b) => b.count))
                 return (

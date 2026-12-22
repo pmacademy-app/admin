@@ -1,6 +1,7 @@
 import { requireAdminUser } from '@/lib/admin/guard'
 import { getAuthenticatedUserFromRequest } from '@/lib/auth'
 import { secretsMatch } from '@/lib/security/constant-time'
+import { PublicError } from '@/lib/errors/public-error'
 
 /**
  * Canonical actor resolution (B7-A).
@@ -125,6 +126,10 @@ async function resolve(request: Request, allow: ReadonlySet<ActorKind>): Promise
     // `['admin', 'learner']` must still resolve an authenticated non-admin as a
     // learner rather than rejecting them.
     if (!allow.has('learner') && !allow.has('anonymous')) {
+      // The admin flag could not be read. Not a denial, so not a 401 or 403.
+      if (admin.statusCode === 503) {
+        throw new PublicError(admin.error ?? 'Try again in a minute.', { status: 503, code: 'SERVICE_UNAVAILABLE' })
+      }
       return deny(admin.statusCode === 403 ? 403 : 401, admin.error ?? 'admin check failed')
     }
   }

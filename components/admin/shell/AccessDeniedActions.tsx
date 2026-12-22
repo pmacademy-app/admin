@@ -1,10 +1,9 @@
 'use client'
 
-import React, { useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { Loader2, LogOut } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { signOutAdmin } from '@/lib/admin/session'
+import React from 'react'
+import { LogOut } from 'lucide-react'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { useSignOut } from '@/components/admin/shell/use-sign-out'
 
 /**
  * Signs out the current (non-admin) account and lands on the admin login page.
@@ -13,22 +12,17 @@ import { signOutAdmin } from '@/lib/admin/session'
  * straight back here. Signing out first breaks that loop.
  */
 export function AccessDeniedActions() {
-  const router = useRouter()
-  const [pending, setPending] = useState(false)
+  const { signOut, signingOut } = useSignOut()
 
   return (
-    <Button
-      type="button"
-      size="lg"
-      disabled={pending}
-      onClick={async () => {
-        setPending(true)
-        await signOutAdmin(router)
-      }}
-      className="h-12 w-full gap-2 rounded-xl bg-admin-accent text-base font-semibold text-admin-accent-fg hover:bg-admin-accent/90 sm:text-sm"
+    <AdminButton
+      variant="primary"
+      icon={LogOut}
+      busy={signingOut}
+      onClick={signOut}
+      className="h-12 w-full rounded-xl text-base max-sm:h-12 sm:text-sm"
     >
-      {pending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <LogOut aria-hidden="true" />}
-      {pending ? 'Signing out...' : 'Sign out and use an admin account'}
-    </Button>
+      {signingOut ? 'Signing out…' : 'Sign in with another account'}
+    </AdminButton>
   )
 }

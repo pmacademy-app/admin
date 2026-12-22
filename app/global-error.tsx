@@ -18,6 +18,7 @@ const COLORS = {
   border: '#E2E8F0',
   fg: '#0F172A',
   muted: '#475569',
+  accent: '#017857',
 }
 
 export default function GlobalError({
@@ -55,7 +56,7 @@ export default function GlobalError({
           fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
         }}
       >
-        <title>Something went wrong | Prodily Admin</title>
+        <title>Could not load | Prodily Admin</title>
         <main
           style={{
             maxWidth: 420,
@@ -67,15 +68,18 @@ export default function GlobalError({
             textAlign: 'center',
           }}
         >
-          <h1 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 8px' }}>Something went wrong</h1>
-          <p style={{ fontSize: 14, color: COLORS.muted, margin: '0 0 16px' }}>
-            The admin console could not be loaded. The error has been reported.
-          </p>
+          <div role="alert">
+            <h1 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 8px' }}>
+              The admin console could not be loaded
+            </h1>
+            <p style={{ fontSize: 14, lineHeight: 1.6, color: COLORS.muted, margin: '0 0 16px' }}>
+              Try again. If it keeps happening, check that you are online or come back in a few minutes.
+            </p>
+          </div>
           {digest && (
             <p
               style={{
-                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                fontSize: 11,
+                fontSize: 12,
                 color: COLORS.muted,
                 background: COLORS.raised,
                 borderRadius: 8,
@@ -91,13 +95,14 @@ export default function GlobalError({
             type="button"
             onClick={() => (retry ?? reset)?.()}
             style={{
-              fontSize: 12,
+              fontSize: 14,
               fontWeight: 600,
-              padding: '6px 16px',
-              borderRadius: 8,
-              border: `1px solid ${COLORS.border}`,
-              background: COLORS.surface,
-              color: COLORS.fg,
+              padding: '0 16px',
+              minHeight: 40,
+              borderRadius: 10,
+              border: 0,
+              background: COLORS.accent,
+              color: COLORS.surface,
               cursor: 'pointer',
             }}
           >

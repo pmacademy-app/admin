@@ -2,10 +2,7 @@ import React from 'react'
 import { Avatar as AvatarPrimitive } from '@base-ui/react/avatar'
 import { cn } from '@/lib/utils'
 
-/**
- * Admin avatar — user/entity avatar with fallback initials.
- * Use in tables, detail views and the header.
- */
+/** Picture of a person, or their initials. The name is always written next to it, so it is decorative. */
 export function AdminAvatar({
   name,
   src,
@@ -34,13 +31,14 @@ export function AdminAvatar({
 
   return (
     <AvatarPrimitive.Root
+      aria-hidden="true"
       className={cn(
         'inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full bg-admin-surface-raised border border-admin-border text-admin-fg-muted font-semibold',
         sizeClass,
         className
       )}
     >
-      {src && <AvatarPrimitive.Image src={src} alt={name} className="h-full w-full object-cover" />}
+      {src && <AvatarPrimitive.Image src={src} alt="" className="h-full w-full object-cover" />}
       <AvatarPrimitive.Fallback>{initials || '?'}</AvatarPrimitive.Fallback>
     </AvatarPrimitive.Root>
   )

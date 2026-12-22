@@ -73,18 +73,38 @@ describe('B10-D — Admin Contracts & SWR Fetching', () => {
   it('unpacks admin system alerts via apiFetcher', async () => {
     const mockPayload: AdminSystemAlertsResponse = {
       success: true,
-      alerts: [
+      groups: [
         {
-          id: 'alert-1',
+          fingerprint: 'fp-1',
           category: 'cron',
           operation: 'system.cron',
           severity: 'critical',
           message: 'Cron job failed',
-          timestamp: new Date().toISOString(),
+          nextAction: null,
           status: 'new',
+          occurrences: 3,
+          rows: 1,
+          firstSeen: new Date().toISOString(),
+          lastSeen: new Date().toISOString(),
+          latestId: 'alert-1',
+          needsAttention: true,
+          app: 'web',
+          release: null,
+          regression: false,
+          ignored: false,
         },
       ],
-      unacknowledgedCriticalCount: 1,
+      total: 1,
+      page: 1,
+      pageSize: 25,
+      totalPages: 1,
+      summary: {
+        needsAttention: 1,
+        attentionWindowDays: 7,
+        open: { total: 1, critical: 1, error: 0, warning: 0 },
+        new: 1,
+        acknowledged: 0,
+      },
     }
 
     fetchMock.mockResolvedValue(
@@ -93,10 +113,10 @@ describe('B10-D — Admin Contracts & SWR Fetching', () => {
       })
     )
 
-    const data = await apiFetcher<AdminSystemAlertsResponse>('/api/admin/system/alerts?limit=50')
+    const data = await apiFetcher<AdminSystemAlertsResponse>('/api/admin/system/alerts?pageSize=50')
     expect(data.success).toBe(true)
-    expect(data.alerts).toHaveLength(1)
-    expect(data.alerts[0].id).toBe('alert-1')
+    expect(data.groups).toHaveLength(1)
+    expect(data.groups[0].latestId).toBe('alert-1')
   })
 
   it('unpacks admin announcements and broadcasts correctly', async () => {

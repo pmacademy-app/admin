@@ -100,8 +100,8 @@ export function AdminLessonDetailView({
       value: (
         <span className="inline-flex items-center gap-1">
           <HelpCircle className="w-3.5 h-3.5 text-admin-fg-subtle" />
-          {formatNumber(lesson.quizAttempts)} attempts · avg{' '}
-          {lesson.quizAvgScore === null ? '-' : `${lesson.quizAvgScore.toFixed(1)}%`}
+          {formatNumber(lesson.questionsAnswered)} questions answered
+          {lesson.quizAvgScore !== null && `, ${lesson.quizAvgScore.toFixed(1)}% correct`}
         </span>
       ),
     },

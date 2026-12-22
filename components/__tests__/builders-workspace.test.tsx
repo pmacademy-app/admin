@@ -77,11 +77,13 @@ function props(overrides: Partial<BuildersWorkspaceProps> = {}): BuildersWorkspa
       page: 1,
       pageSize: 25,
       filters: { status: 'all', type: null, from: null, to: null, q: '', sort: 'newest', page: 1 },
+      available: true,
       failed: false,
     },
     kpis: {
       total: 2,
       byStatus: { new: 1, under_review: 0, needs_info: 0, accepted: 1, shipped: 0, closed: 0 },
+      available: true,
       failed: false,
     },
     detail: null,
@@ -134,6 +136,22 @@ afterEach(() => {
 })
 
 describe('BuildersWorkspace', () => {
+  it('says Builders is not set up, without zeros or filters, when the tables are missing', () => {
+    const { list, kpis } = props()
+    render(
+      <BuildersWorkspace
+        {...props({
+          list: { ...list, items: [], total: 0, available: false },
+          kpis: { ...kpis, total: 0, available: false },
+        })}
+      />
+    )
+    expect(container.textContent).toContain('Builders is not set up yet')
+    expect(container.textContent).toContain('Unavailable')
+    expect(container.textContent).not.toMatch(/\b0\b/)
+    expect(container.querySelector('input, select')).toBeNull()
+  })
+
   it('renders table rows and phone cards for every contribution', () => {
     render(<BuildersWorkspace {...props()} />)
     const rows = container.querySelectorAll('tbody tr')
@@ -142,7 +160,7 @@ describe('BuildersWorkspace', () => {
     expect(rows[0].textContent).toContain('Asha Rao')
     expect(rows[0].textContent).toContain('Ideas & Features')
     expect(rows[0].textContent).toContain('New')
-    const cards = container.querySelectorAll('.md\\:hidden li[role="button"]')
+    const cards = container.querySelectorAll('.md\\:hidden li')
     expect(cards).toHaveLength(2)
     expect(cards[1].textContent).toContain('Glossary page')
     expect(cards[1].textContent).toContain('Accepted')

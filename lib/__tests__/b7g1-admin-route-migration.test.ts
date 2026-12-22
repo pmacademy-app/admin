@@ -21,20 +21,21 @@ const { POST: cancelPost } = await import(
 )
 
 const ADMIN = { authorized: true, userId: 'admin-1', email: 'admin@prodily.app' }
-const URL_ = 'https://prodily.app/api/admin/emails/broadcasts/bc-1/cancel'
+const BROADCAST_ID = '00000000-0000-4000-8000-000000000001'
+const URL_ = `https://prodily.app/api/admin/emails/broadcasts/${BROADCAST_ID}/cancel`
 
 function req() {
   return new NextRequest(URL_, { method: 'POST' })
 }
 
 function ctx() {
-  return { params: Promise.resolve({ id: 'bc-1' }) }
+  return { params: Promise.resolve({ id: BROADCAST_ID }) }
 }
 
 beforeEach(() => {
   requireAdminUser.mockReset().mockResolvedValue(ADMIN)
   logAdminAction.mockReset().mockResolvedValue(undefined)
-  cancelBroadcast.mockReset().mockResolvedValue({ success: true })
+  cancelBroadcast.mockReset().mockResolvedValue({ stoppedEmails: 0 })
 })
 
 describe('B7-G1 — the admin actor policy', () => {
@@ -42,7 +43,11 @@ describe('B7-G1 — the admin actor policy', () => {
     const res = await cancelPost(req(), ctx())
 
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ success: true, message: 'Broadcast cancelled.' })
+    expect(await res.json()).toEqual({
+      success: true,
+      stoppedEmails: 0,
+      message: 'Broadcast cancelled. No emails were waiting.',
+    })
   })
 
   it('refuses an authenticated non-admin with 403 and the canonical code', async () => {
@@ -103,8 +108,8 @@ describe('B7-G1 — audit logging is intact', () => {
       'admin@prodily.app',
       'CANCEL_BROADCAST',
       'email_broadcasts',
-      'bc-1',
-      {}
+      BROADCAST_ID,
+      { stoppedEmails: 0 }
     )
   })
 
@@ -121,7 +126,7 @@ describe('B7-G1 — audit logging is intact', () => {
   it('resolves the dynamic route param through the wrapper', async () => {
     await cancelPost(req(), ctx())
 
-    expect(cancelBroadcast).toHaveBeenCalledWith('bc-1')
+    expect(cancelBroadcast).toHaveBeenCalledWith(BROADCAST_ID)
   })
 })
 
@@ -148,29 +153,21 @@ describe('B7-G1 — admin error detail is still surfaced (D-02)', () => {
     expect(body.error).not.toContain('hunter2')
   })
 
-  it('keeps every G1 route on adminErrorMessage rather than the generic envelope', () => {
-    const G1 = ['emails', 'notifications', 'announcements']
+  it('keeps every G1 route on admin error detail rather than the generic envelope', () => {
     const API_DIR = path.resolve(import.meta.dirname, '../../app/api/admin')
+    const routes = ['emails', 'notifications', 'announcements'].flatMap((group) =>
+      readdirSync(path.join(API_DIR, group), { recursive: true, encoding: 'utf8' })
+        .filter((file) => path.basename(file) === 'route.ts')
+        .map((file) => readFileSync(path.join(API_DIR, group, file), 'utf8'))
+    )
 
-    let checked = 0
-    for (const group of G1) {
-      const walk = (dir: string) => {
-        for (const entry of readdirSync(dir)) {
-          const full = path.join(dir, entry)
-          if (statSync(full).isDirectory()) walk(full)
-          else if (entry === 'route.ts') {
-            const source = readFileSync(full, 'utf8')
-            if (source.includes('adminErrorMessage')) checked += 1
-            expect(source).not.toContain('requireAdminUser')
-          }
-        }
-      }
-      walk(path.join(API_DIR, group))
+    expect(routes.length).toBeGreaterThan(0)
+    for (const source of routes) {
+      expect(source).not.toContain('requireAdminUser')
+      // The admin domain makes withRoute answer with adminErrorMessage, one entry per handler.
+      const handlers = source.split('= withRoute(').length - 1
+      expect(source.split("domain: 'admin'").length - 1).toBe(handlers)
     }
-
-    // Most G1 routes carry an adminErrorMessage catch or rely on withRoute admin domain;
-    // the migration must not have replaced any of them with the wrapper's generic copy.
-    expect(checked).toBeGreaterThanOrEqual(15)
   })
 })
 
@@ -194,15 +191,15 @@ describe('B7-G1 — migration scope', () => {
 
   const migrated = routeFilesImporting('@/lib/api/with-route')
 
-  it('migrates exactly the 37 G1 admin routes', () => {
+  it('migrates exactly the 36 G1 admin routes', () => {
     const g1 = migrated.filter((f) => /^admin\/(emails|notifications|announcements)\//.test(f))
 
-    expect(g1).toHaveLength(37)
+    expect(g1).toHaveLength(36)
   })
 
   /**
    * B7-G2 has since migrated the remaining admin groups, so "G2 is untouched" is
-   * obsolete by design. What still has to hold is that G1's own 37 stayed migrated
+   * obsolete by design. What still has to hold is that G1's own 36 stayed migrated
    * and that G2 did not shrink G1 — asserted above and below.
    */
   it('leaves every earlier wave intact', () => {

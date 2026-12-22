@@ -11,8 +11,8 @@ import { getAdminTimezone } from './security-digest/time'
  *
  * These functions contain NO database access — they transform raw row arrays
  * into dashboard-ready shapes so the math can be unit-tested in isolation.
- * The service layer (`AdminConsoleService`) is responsible for fetching the
- * raw rows; every date bucketing, funnel conversion, and trend delta lives here.
+ * The service layer is responsible for fetching the raw rows; every date bucketing,
+ * funnel conversion, and trend delta lives here.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -173,6 +173,21 @@ export function eachDay(range: AdminDateRange): Date[] {
   return days
 }
 
+/**
+ * The window a range is compared with: the same number of calendar days, moved back by that
+ * many whole days. When the last day is still running it is compared with the same hours of the
+ * earlier day, not with a full day.
+ */
+export function previousRange(range: AdminDateRange): { start: Date; end: Date } {
+  const days = eachDay(range).length
+  return { start: addDays(range.start, -days), end: addDays(range.end, -days) }
+}
+
+/** Marks the chart point of the day that is still running, so it is not read as a drop. */
+export function inProgressFlag(dayKey: string, range: AdminDateRange): { inProgress?: true } {
+  return dayKey === toDateKey(new Date(), range.timeZone) ? { inProgress: true } : {}
+}
+
 /** Counts rows per day key. `getDate` extracts the timestamp from a row. */
 export function countByDay<T>(
   rows: T[],
@@ -235,22 +250,24 @@ export function buildLearnerSeries(params: {
       activeLearners: activeSet.size,
       returningLearners: returning,
       lessonsCompleted: 0,
-      quizAttempts: 0,
+      questionsAnswered: 0,
       capstonesSubmitted: 0,
+      ...inProgressFlag(key, range),
     }
   })
 }
 
-/** Builds the Learning Activity series (lessons / quizzes / capstones per day). */
+/** Builds the Learning Activity series (lessons / answered quiz questions / capstones per day). */
 export function buildLearningSeries(params: {
   range: AdminDateRange
   lessonsCompleted: Array<{ completed_at: string | Date }>
-  quizAttempts: Array<{ attempted_at: string | Date }>
+  /** `quiz_attempts` rows: one per answered question, not per quiz. */
+  answers: Array<{ attempted_at: string | Date }>
   capstonesSubmitted: Array<{ submitted_at: string | Date }>
 }): AdminTimeSeriesPoint[] {
   const { range } = params
   const lessonsByDay = countByDay(params.lessonsCompleted, (r) => r.completed_at, range)
-  const quizzesByDay = countByDay(params.quizAttempts, (r) => r.attempted_at, range)
+  const answersByDay = countByDay(params.answers, (r) => r.attempted_at, range)
   const capstonesByDay = countByDay(params.capstonesSubmitted, (r) => r.submitted_at, range)
 
   return eachDay(range).map((day) => {
@@ -262,8 +279,9 @@ export function buildLearningSeries(params: {
       activeLearners: 0,
       returningLearners: 0,
       lessonsCompleted: lessonsByDay.get(key) || 0,
-      quizAttempts: quizzesByDay.get(key) || 0,
+      questionsAnswered: answersByDay.get(key) || 0,
       capstonesSubmitted: capstonesByDay.get(key) || 0,
+      ...inProgressFlag(key, range),
     }
   })
 }
@@ -279,7 +297,7 @@ export function mergeSeries(
     const existing = byDate.get(point.date)
     if (existing) {
       existing.lessonsCompleted = point.lessonsCompleted
-      existing.quizAttempts = point.quizAttempts
+      existing.questionsAnswered = point.questionsAnswered
       existing.capstonesSubmitted = point.capstonesSubmitted
     } else {
       byDate.set(point.date, { ...point })
@@ -288,22 +306,15 @@ export function mergeSeries(
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
 }
 
-/** Builds the learning funnel with conversion percentages. */
+/** Builds funnel stages, each as a share of the first one. */
 export function buildFunnel(
   stages: Array<{ key: string; label: string; count: number }>
 ): AdminFunnelStage[] {
   const baseline = stages[0]?.count || 0
-  return stages.map((stage, idx) => {
-    const previous = idx > 0 ? stages[idx - 1].count : null
-    return {
-      key: stage.key,
-      label: stage.label,
-      count: stage.count,
-      pctOfPrevious:
-        previous === null || previous === 0 ? null : Math.round((stage.count / previous) * 1000) / 10,
-      pctOverall: baseline === 0 ? 0 : Math.round((stage.count / baseline) * 1000) / 10,
-    }
-  })
+  return stages.map((stage) => ({
+    ...stage,
+    pctOverall: baseline === 0 ? 0 : Math.round((stage.count / baseline) * 1000) / 10,
+  }))
 }
 
 /** Computes a percentage trend between current and previous period (null when not meaningful). */

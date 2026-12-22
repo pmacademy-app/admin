@@ -62,21 +62,21 @@ export function AchievementsWorkspace({ kpis, loadFailed }: AchievementsWorkspac
           />
           <AdminKpiCard
             title="Badges Awarded"
-            value={formatNumber(kpis.badgesAwarded)}
+            value={loadFailed ? null : formatNumber(kpis.badgesAwarded)}
             subtitle="Total badges earned by learners"
             icon={Award}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="Certificates Issued"
-            value={formatNumber(kpis.certificatesIssued)}
+            value={loadFailed ? null : formatNumber(kpis.certificatesIssued)}
             subtitle={`${formatNumber(kpis.certificatesThisMonth)} this month`}
             icon={FileBadge}
             iconColor="text-admin-info"
           />
           <AdminKpiCard
             title="Pending Capstones"
-            value={formatNumber(kpis.pendingCapstones)}
+            value={loadFailed ? null : formatNumber(kpis.pendingCapstones)}
             subtitle="Awaiting moderation review"
             icon={ShieldCheck}
             iconColor="text-admin-warning"
@@ -85,7 +85,7 @@ export function AchievementsWorkspace({ kpis, loadFailed }: AchievementsWorkspac
       }
     >
       {loadFailed && (
-        <AdminLoadWarning message="Live achievement counts could not be loaded. Showing cached or empty values." />
+        <AdminLoadWarning message="The achievement counts could not be loaded. Refresh the page to try again." />
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

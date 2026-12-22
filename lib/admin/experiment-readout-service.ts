@@ -1,7 +1,7 @@
-import { unstable_cache } from 'next/cache'
-
 import { createServiceRoleClient } from '../supabase'
 import { fetchAllRows } from '@/lib/db/pagination'
+import { cacheWithMaxAge } from './bounded-cache'
+import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { getLessonIdsForModule, getModuleSlugForLessonId } from '@/lib/curriculum-registry'
 import {
   computeRecutExperimentSummary,
@@ -18,9 +18,9 @@ import {
   type CapstoneThresholdExperimentSummary,
   type CapstoneThresholdExperimentUserRow,
 } from './capstone-threshold-experiment'
-import { getRecutExperimentConfig } from '@/lib/academy/experiment'
-import { getModuleEntryUnlockConfig } from '@/lib/academy/module-entry-unlock'
-import { getCapstoneThresholdConfig } from '@/lib/capstone-threshold-experiment'
+import { getRecutExperimentConfig, type RecutExperimentConfig } from '@/lib/academy/experiment'
+import { getModuleEntryUnlockConfig, type ModuleEntryUnlockConfig } from '@/lib/academy/module-entry-unlock'
+import { getCapstoneThresholdConfig, type CapstoneThresholdConfig } from '@/lib/capstone-threshold-experiment'
 
 /**
  * Phase 8.1 — experiment readout service (server-side, Phase 2 funnel layer).
@@ -35,20 +35,24 @@ import { getCapstoneThresholdConfig } from '@/lib/capstone-threshold-experiment'
  *
  * No GA4, no new event stream, no schema change: assignment for all three experiments is a
  * deterministic function of `users.id` (+ `created_at` for cohort-gated ones), so the arms are
- * reconstructed here without any persisted assignment. The aggregators segment the WHOLE population
- * by the variant each learner *would* receive. Per owner decision D5 the recut and module-entry
- * unlock are ON for everyone (features behind a kill switch, not experiments), so `status` tells
- * the admin view which panels have a live arm comparison and which show "No experiment running".
+ * reconstructed here without any persisted assignment.
  *
- * Cost: aggregate reads over `user_lesson_progress` can be sizeable, so the fetch+compute is wrapped
- * in `unstable_cache` (5-minute revalidate) — this is an admin dashboard, not a live meter. Access is
+ * The switches themselves are environment variables of the learner site, which this server cannot
+ * see (its own environment says nothing about them). An experiment therefore only has a known state
+ * when `system_settings.feature_flags` holds its switch, under the same name as the environment
+ * variable. Otherwise its state is `unknown`. Only an experiment that is running is compared.
+ *
+ * Cost: aggregate reads over `user_lesson_progress` can be sizeable, so they only happen while an
+ * experiment is running, and the result is cached for 5 minutes. Access is
  * admin-only by construction: the only caller is an RSC inside the `(console)` route group, which
  * `AdminConsoleLayout` gates before it runs. There is deliberately no API route, so no learner-facing
  * surface can reach this data.
  */
 
 /** Label the admin view shows for any experiment with no live arm comparison. */
-export const NO_EXPERIMENT_RUNNING_LABEL = 'No experiment running'
+export const NOT_RUNNING_LABEL = 'Not running'
+
+const READOUT_CACHE_SECONDS = 300
 
 /**
  * Whether an experiment has a live control-vs-treatment comparison.
@@ -58,8 +62,9 @@ export const NO_EXPERIMENT_RUNNING_LABEL = 'No experiment running'
  *   permanent state of the Phase 4 recut and the Phase 6 module-entry unlock: they are features
  *   behind a kill switch, not experiments.
  * - `off`: kill switch set (or a 0% split), so every learner is control.
+ * - `unknown`: the switch is not stored in the database, so the admin cannot tell.
  */
-export type ExperimentRunState = 'running' | 'rolled_out' | 'off'
+export type ExperimentRunState = 'running' | 'rolled_out' | 'off' | 'unknown'
 
 export interface ExperimentStatus {
   running: boolean
@@ -92,11 +97,43 @@ export function getExperimentStatus(config: {
   return { running: true, state: 'running' }
 }
 
-/** Reads all three flag configs from the environment and classifies each. */
-export function getExperimentStatuses(env: NodeJS.ProcessEnv = process.env): ExperimentStatuses {
-  const recut = getExperimentStatus(getRecutExperimentConfig(env))
-  const moduleEntry = getExperimentStatus(getModuleEntryUnlockConfig(env))
-  const capstoneThreshold = getExperimentStatus(getCapstoneThresholdConfig(env))
+/** What the database holds for each experiment. Null: its switch is not stored. */
+interface StoredConfigs {
+  recut: RecutExperimentConfig | null
+  moduleEntry: ModuleEntryUnlockConfig | null
+  capstoneThreshold: CapstoneThresholdConfig | null
+}
+
+const NOTHING_STORED: StoredConfigs = { recut: null, moduleEntry: null, capstoneThreshold: null }
+
+/** Reads the experiment switches from the database. Throws when the read fails. */
+async function fetchStoredConfigs(): Promise<StoredConfigs> {
+  const { data, error } = await createServiceRoleClient()
+    .from('system_settings')
+    .select('value')
+    .eq('key', 'feature_flags')
+    .maybeSingle()
+  if (error) throw new Error(`feature_flags: ${error.message}`)
+
+  const flags = data?.value && typeof data.value === 'object' && !Array.isArray(data.value) ? data.value : {}
+  // The experiment modules parse environment variables, so the stored values are handed over as one.
+  const stored = {
+    NODE_ENV: process.env.NODE_ENV,
+    ...Object.fromEntries(Object.entries(flags).map(([key, value]) => [key, String(value)])),
+  }
+  return {
+    recut: 'RECUT_EXPERIMENT_ENABLED' in flags ? getRecutExperimentConfig(stored) : null,
+    moduleEntry: 'MODULE_ENTRY_UNLOCK_ENABLED' in flags ? getModuleEntryUnlockConfig(stored) : null,
+    capstoneThreshold: 'CAPSTONE_THRESHOLD_EXPERIMENT_ENABLED' in flags ? getCapstoneThresholdConfig(stored) : null,
+  }
+}
+
+function statusesOf(configs: StoredConfigs): ExperimentStatuses {
+  const statusOf = (config: StoredConfigs[keyof StoredConfigs]): ExperimentStatus =>
+    config ? getExperimentStatus(config) : { running: false, state: 'unknown' }
+  const recut = statusOf(configs.recut)
+  const moduleEntry = statusOf(configs.moduleEntry)
+  const capstoneThreshold = statusOf(configs.capstoneThreshold)
   return {
     recut,
     moduleEntry,
@@ -150,30 +187,16 @@ interface LearnerFacts {
 
 export interface ExperimentReadout {
   generatedAt: string
-  /** Total learners the readout was assembled from (all arms, both experiments). */
-  populationSize: number
-  /** Which experiments have a live arm comparison right now (from the env flags). */
+  /** Learners the comparisons were assembled from. Null when nothing is running. */
+  populationSize: number | null
+  /** The state of each experiment, from the switches stored in the database. */
   status: ExperimentStatuses
-  recut: RecutExperimentSummary
-  moduleEntry: ModuleEntryExperimentSummary
-  capstoneThreshold: CapstoneThresholdExperimentSummary
-  /** True when the aggregation could not read the database; the summaries are zeroed. */
+  /** Each comparison is null unless that experiment is running. */
+  recut: RecutExperimentSummary | null
+  moduleEntry: ModuleEntryExperimentSummary | null
+  capstoneThreshold: CapstoneThresholdExperimentSummary | null
+  /** True when the database could not be read. */
   failed?: boolean
-}
-
-function emptySummaries(generatedAt: string, failed: boolean): ExperimentReadout {
-  const recut = computeRecutExperimentSummary([])
-  const moduleEntry = computeModuleEntryExperimentSummary([])
-  const capstoneThreshold = computeCapstoneThresholdExperimentSummary([])
-  return {
-    generatedAt,
-    populationSize: 0,
-    status: getExperimentStatuses(),
-    recut,
-    moduleEntry,
-    capstoneThreshold,
-    failed,
-  }
 }
 
 /** Groups the flat fetch results into one `LearnerFacts` per known user. */
@@ -301,62 +324,71 @@ function toCapstoneThresholdRows(facts: LearnerFacts[]): CapstoneThresholdExperi
   }))
 }
 
-async function aggregateExperimentReadout(): Promise<ExperimentReadout> {
-  const generatedAt = new Date().toISOString()
-  try {
-    const supabase = createServiceRoleClient()
+async function fetchLearnerFacts(): Promise<LearnerFacts[]> {
+  const supabase = createServiceRoleClient()
+  const [users, progress, capstones] = await Promise.all([
+    fetchAllRows<UserRow>((from, to) => supabase.from('users').select('id, created_at').order('id').range(from, to)),
+    fetchAllRows<ProgressRow>((from, to) =>
+      supabase
+        .from('user_lesson_progress')
+        .select('user_id, lesson_id, status, completed_at, deep_dive_opened_at')
+        .order('user_id')
+        .order('lesson_id')
+        .range(from, to)
+    ),
+    fetchAllRows<CapstoneRow>((from, to) =>
+      supabase.from('capstone_submissions').select('user_id, module_slug, status').order('id').range(from, to)
+    ),
+  ])
+  return assembleLearnerFacts(users, progress, capstones)
+}
 
-    const [users, progress, capstones] = await Promise.all([
-      fetchAllRows<UserRow>((from, to) =>
-        supabase.from('users').select('id, created_at').order('id').range(from, to)
-      ),
-      fetchAllRows<ProgressRow>((from, to) =>
-        supabase
-          .from('user_lesson_progress')
-          .select('user_id, lesson_id, status, completed_at, deep_dive_opened_at')
-          .order('user_id')
-          .order('lesson_id')
-          .range(from, to)
-      ),
-      fetchAllRows<CapstoneRow>((from, to) =>
-        supabase.from('capstone_submissions').select('user_id, module_slug, status').order('id').range(from, to)
-      ),
-    ])
+async function computeReadout(): Promise<ExperimentReadout> {
+  const configs = await fetchStoredConfigs()
+  const status = statusesOf(configs)
+  const { recut, moduleEntry, capstoneThreshold } = configs
+  const facts = status.anyRunning ? await fetchLearnerFacts() : []
 
-    const facts = assembleLearnerFacts(users, progress, capstones)
-
-    return {
-      generatedAt,
-      populationSize: facts.length,
-      status: getExperimentStatuses(),
-      recut: computeRecutExperimentSummary(toRecutRows(facts)),
-      moduleEntry: computeModuleEntryExperimentSummary(toModuleEntryRows(facts)),
-      capstoneThreshold: computeCapstoneThresholdExperimentSummary(toCapstoneThresholdRows(facts)),
-    }
-  } catch (err) {
-    console.error('[ExperimentReadoutService] Failed to aggregate experiment readout:', err)
-    return emptySummaries(generatedAt, true)
+  return {
+    generatedAt: new Date().toISOString(),
+    populationSize: status.anyRunning ? facts.length : null,
+    status,
+    recut: recut && status.recut.running ? computeRecutExperimentSummary(toRecutRows(facts), recut) : null,
+    moduleEntry:
+      moduleEntry && status.moduleEntry.running
+        ? computeModuleEntryExperimentSummary(toModuleEntryRows(facts), moduleEntry)
+        : null,
+    capstoneThreshold:
+      capstoneThreshold && status.capstoneThreshold.running
+        ? computeCapstoneThresholdExperimentSummary(toCapstoneThresholdRows(facts), capstoneThreshold)
+        : null,
   }
 }
+
+const loadReadout = cacheWithMaxAge(computeReadout, ['admin-experiment-readout'], {
+  revalidate: READOUT_CACHE_SECONDS,
+  tags: [ADMIN_CACHE_TAGS.experiments],
+})
 
 export class ExperimentReadoutService {
   /**
-   * The control-vs-treatment readout for all three cohort experiments, cached briefly.
-   *
-   * Pure aggregation over rows the app already writes; safe to call from an admin RSC. Any DB
-   * failure degrades to zeroed summaries with `failed: true` so the surface renders an honest error
-   * state rather than throwing.
+   * The state of the three experiments, and both groups of each one that is running. Cached for
+   * five minutes. A failed read is not cached: it returns unknown states with `failed: true`.
    */
   static async getReadout(): Promise<ExperimentReadout> {
-    const cached = unstable_cache(() => aggregateExperimentReadout(), ['admin-experiment-readout'], {
-      revalidate: 300,
-      tags: ['admin-experiment-readout'],
-    })
-    return cached()
+    try {
+      return await loadReadout()
+    } catch (err) {
+      console.error('[ExperimentReadoutService] Failed to read the experiments:', err)
+      return {
+        generatedAt: new Date().toISOString(),
+        populationSize: null,
+        status: statusesOf(NOTHING_STORED),
+        recut: null,
+        moduleEntry: null,
+        capstoneThreshold: null,
+        failed: true,
+      }
+    }
   }
-
-  /** Direct (uncached) assembly — exposed for tests and back-testing. */
-  static assemble = assembleLearnerFacts
 }
-
-export { assembleLearnerFacts, toRecutRows, toModuleEntryRows, toCapstoneThresholdRows }

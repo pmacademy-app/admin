@@ -25,9 +25,16 @@ export default async function AdminCertificatesPage({ searchParams }: AdminCerti
   const sortKey = params.sort === 'learnerName' || params.sort === 'type' ? params.sort : 'issuedAt'
   const sortDir = params.sortDir === 'asc' ? 'asc' : 'desc'
 
+  let detailFailed = false
   const [listResult, detail] = await Promise.all([
     AchievementsService.getCertificates(search, type, page, PAGE_SIZE, sortKey, sortDir),
-    params.cert ? AchievementsService.getCertificateDetail(params.cert) : Promise.resolve(null),
+    params.cert
+      ? AchievementsService.getCertificateDetail(params.cert).catch((error: unknown) => {
+          console.error('[admin] certificate details failed', error)
+          detailFailed = true
+          return null
+        })
+      : Promise.resolve(null),
   ])
 
   return (
@@ -44,6 +51,7 @@ export default async function AdminCertificatesPage({ searchParams }: AdminCerti
       pageSize={PAGE_SIZE}
       selectedCertificateId={params.cert || null}
       selectedCertificateDetail={detail}
+      selectedCertificateFailed={detailFailed}
     />
   )
 }

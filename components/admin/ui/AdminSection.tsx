@@ -3,26 +3,23 @@ import { cn } from '@/lib/utils'
 
 export interface AdminSectionProps {
   title: string
+  /** One line under the title, when the title alone does not say enough. */
+  description?: string
   icon?: React.ElementType
   iconColor?: string
-  /** Right-aligned meta text (e.g. "Daily", "All-time journey"). */
+  /** Right-aligned text, e.g. "Daily". */
   meta?: React.ReactNode
-  /** Right-aligned actions (buttons, toggles). */
+  /** Right-aligned buttons or switches. */
   actions?: React.ReactNode
   children: React.ReactNode
   className?: string
   bodyClassName?: string
 }
 
-/**
- * Shared card chrome for dashboard panels (Phase 2).
- *
- * Consolidates the repeated `p-6 rounded-xl bg-admin-surface border ...`
- * wrapper + header row that was copy-pasted across every dashboard panel, so
- * spacing, hierarchy and the header treatment stay consistent.
- */
+/** The console's card: a titled panel with an optional icon, meta text and actions. */
 export function AdminSection({
   title,
+  description,
   icon: Icon,
   iconColor = 'text-admin-accent',
   meta,
@@ -34,19 +31,24 @@ export function AdminSection({
   return (
     <section
       className={cn(
-        'p-5 sm:p-6 rounded-xl bg-admin-surface border border-admin-border shadow-xl',
+        'min-w-0 rounded-xl border border-admin-border bg-admin-surface p-4 shadow-card sm:p-5',
         className
       )}
     >
-      <header className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1 border-b border-admin-border pb-4 mb-4">
-        <h2 className="text-sm font-semibold text-admin-fg flex items-center gap-2 min-w-0">
-          {Icon && <Icon className={cn('w-4 h-4 shrink-0', iconColor)} />}
-          <span className="truncate">{title}</span>
-        </h2>
-        <div className="flex items-center gap-2 min-w-0 max-w-full sm:shrink-0">
-          {actions}
-          {meta && <span className="min-w-0 truncate text-xs tabular-nums text-admin-fg-muted">{meta}</span>}
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-admin-border pb-3.5">
+        <div className="min-w-0">
+          <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-admin-fg">
+            {Icon && <Icon aria-hidden="true" className={cn('size-4 shrink-0', iconColor)} />}
+            <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+          </h2>
+          {description && <p className="mt-0.5 text-xs text-admin-fg-muted">{description}</p>}
         </div>
+        {(actions || meta) && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {actions}
+            {meta && <span className="min-w-0 text-xs tabular-nums text-admin-fg-muted">{meta}</span>}
+          </div>
+        )}
       </header>
       <div className={cn('space-y-4', bodyClassName)}>{children}</div>
     </section>

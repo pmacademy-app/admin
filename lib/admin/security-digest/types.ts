@@ -55,7 +55,7 @@ export interface DayData {
   signups: { count: number; baselineDaily: number[] }
   /** Tables that do not exist yet (42P01 / PGRST205). */
   missingTables: string[]
-  /** Sources that failed for another reason; their data is empty in this digest. */
+  /** Sources that failed for another reason or had too many rows to read in full. */
   dataGaps: string[]
 }
 

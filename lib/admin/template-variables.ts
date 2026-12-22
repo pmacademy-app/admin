@@ -71,6 +71,40 @@ export const TEMPLATE_VARIABLE_CATALOG: AdminTemplateVariable[] = [
   { name: 'unsubscribeToken', description: 'Per-recipient unsubscribe token', sample: '…' },
 ]
 
+/**
+ * What each built-in template needs. The components fall back to sample text ("5 cards due",
+ * a made-up certificate code) when a value is missing, so a real send without them would mail
+ * invented facts. `required` values must be supplied; `optional` ones may be left out.
+ */
+export const TEMPLATE_VARIABLES: Record<string, { required: string[]; optional?: string[] }> = {
+  'auth.verify_email': { required: ['verificationUrl'] },
+  'auth.email_change_verify': { required: ['verificationUrl'] },
+  'auth.password_reset': { required: ['resetUrl'] },
+  'auth.welcome': { required: [] },
+  'admin.direct_message': { required: ['subject', 'messageBody'], optional: ['actionLabel', 'actionUrl'] },
+  'learning.module_complete': { required: ['moduleName', 'moduleSlug'] },
+  'learning.capstone_reviewed': { required: ['moduleName', 'moduleSlug', 'action'], optional: ['feedback'] },
+  'learning.weekly_recap': {
+    required: ['lessonsCompletedThisWeek', 'xpEarnedThisWeek', 'currentStreak', 'daysStudiedThisWeek'],
+  },
+  'learning.daily_reminder': { required: ['currentStreak', 'longestStreak', 'dueCount'] },
+  'achievement.badge_earned': { required: ['badgeName', 'badgeDescription'], optional: ['badgeIcon', 'portfolioUrl'] },
+  'achievement.level_up': { required: ['newLevel', 'levelTitle', 'totalXp'] },
+  'achievement.certificate': { required: ['certificateCode', 'verificationUrl'] },
+  'achievement.portfolio_published': { required: ['portfolioUrl'] },
+  'achievement.fellow_granted': { required: ['portfolioUrl'] },
+  'achievement.capstone_published': {
+    required: ['moduleTitle'],
+    optional: ['capstoneTitle', 'portfolioUrl', 'casePageUrl', 'capstoneUrl'],
+  },
+  'nudge.portfolio_ready': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
+  'nudge.fellow_eligible': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
+  'inactive.resume_learning': { required: [] },
+  'lifecycle.d1_never_started': { required: [] },
+  'lifecycle.d3_started_not_finished': { required: ['sequence'], optional: ['proofStepText', 'proofStepUrl'] },
+  'lifecycle.streak_broken': { required: ['sequence'], optional: ['proofStepText', 'proofStepUrl'] },
+}
+
 const VARIABLE_TOKEN_PATTERN = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g
 
 /** Extracts every `{{variableName}}` token referenced in a string (subject or HTML body). */

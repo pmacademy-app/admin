@@ -5,6 +5,7 @@ import { REQUEST_ID_HEADER, resolveRequestId } from '@/lib/monitoring/request-id
 import { setSessionCookies } from '@/lib/auth/session-cookies'
 import { isDefiniteRefreshFailure } from '@/lib/auth/refresh-failure'
 import { isAllowedApiOrigin } from '@/lib/security/origin-check'
+import { lookupAdminStatus, type AdminStatus } from '@/lib/admin/authorization'
 
 /**
  * Admin console proxy (Next 16 `proxy.ts`, formerly middleware).
@@ -15,6 +16,7 @@ import { isAllowedApiOrigin } from '@/lib/security/origin-check'
  *   2. session refresh: verifies the access token, falls back to the refresh token and
  *      persists a rotated pair on the response,
  *   3. /admin/* guard: guests go to /admin/login, signed-in non-admins to /admin/access-denied,
+ *      and a session or admin flag that could not be checked gets a 503 page that retries,
  *   4. `/` goes to /admin.
  * Static security headers (CSP and friends) come from next.config.ts.
  */
@@ -29,7 +31,6 @@ type Session = { access_token: string; refresh_token: string; expires_in?: numbe
 
 interface ProxyUser {
   id: string
-  app_metadata: Record<string, unknown>
 }
 
 function passThrough(request: NextRequest, requestId: string): NextResponse {
@@ -76,7 +77,7 @@ async function resolveUser(
       const claims = data?.claims
       if (!error && claims?.sub && typeof claims.sub === 'string') {
         return {
-          user: { id: claims.sub, app_metadata: (claims.app_metadata as Record<string, unknown>) || {} },
+          user: { id: claims.sub },
           session: null,
           accessToken,
         }
@@ -91,7 +92,7 @@ async function resolveUser(
       const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken })
       if (!error && data?.session && data?.user) {
         return {
-          user: { id: data.user.id, app_metadata: (data.user.app_metadata as Record<string, unknown>) || {} },
+          user: { id: data.user.id },
           session: data.session,
           accessToken: data.session.access_token,
         }
@@ -109,28 +110,29 @@ async function resolveUser(
 }
 
 /**
- * Admin status: the signed `app_metadata.is_admin` claim first (no DB call), else the
- * `users.is_admin` row read with the user's own token (RLS lets a user read their own row).
- * Fails closed. Email addresses never grant admin.
+ * Admin status from the `users.is_admin` row, read with the user's own token (RLS lets a user
+ * read their own row). The row is the only source: a token claim outlives a revoked admin role.
  */
-async function isAdmin(user: ProxyUser, accessToken: string | null, supabaseUrl: string, supabaseAnonKey: string) {
-  if (user.app_metadata?.is_admin === true) return true
-  if (!accessToken) return false
-  try {
-    const client = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: `Bearer ${accessToken}` } },
-      auth: { persistSession: false },
-    })
-    const { data, error } = await client.from('users').select('is_admin').eq('id', user.id).maybeSingle()
-    if (error) {
-      console.error('[proxy] admin lookup error:', { userId: user.id, code: error.code })
-      return false
-    }
-    return (data as { is_admin?: boolean } | null)?.is_admin === true
-  } catch (err) {
-    console.error('[proxy] admin lookup error:', err)
-    return false
-  }
+async function resolveAdminStatus(
+  user: ProxyUser,
+  accessToken: string | null,
+  supabaseUrl: string,
+  supabaseAnonKey: string
+): Promise<AdminStatus> {
+  if (!accessToken) return 'not_admin'
+  const client = createClient(supabaseUrl, supabaseAnonKey, {
+    global: { headers: { Authorization: `Bearer ${accessToken}` } },
+    auth: { persistSession: false },
+  })
+  return lookupAdminStatus(client, user.id)
+}
+
+/** Shown when the session or the admin flag could not be checked. Keeps the cookies and retries. */
+function retryPage(): NextResponse {
+  return new NextResponse(
+    '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>Reconnecting</title><p style="font-family:system-ui,sans-serif;padding:2rem">We could not reach the sign-in service. Retrying in a few seconds…</p>',
+    { status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '5', 'cache-control': 'no-store' } }
+  )
 }
 
 async function routeRequest(request: NextRequest, requestId: string): Promise<NextResponse> {
@@ -177,26 +179,24 @@ async function routeRequest(request: NextRequest, requestId: string): Promise<Ne
 
   if (path === ADMIN_LOGIN_PAGE) {
     if (!user) return passThrough(request, requestId)
-    const target = (await isAdmin(user, accessToken, supabaseUrl, supabaseAnonKey)) ? ADMIN_HOME : ACCESS_DENIED_PAGE
+    const status = await resolveAdminStatus(user, accessToken, supabaseUrl, supabaseAnonKey)
+    if (status === 'unknown') return withSession(retryPage(), session)
+    const target = status === 'admin' ? ADMIN_HOME : ACCESS_DENIED_PAGE
     return withSession(NextResponse.redirect(new URL(target, request.url)), session)
   }
 
   if (!user) {
-    if (refreshUnavailable) {
-      // The auth server could not be reached. Keep the cookies and retry, instead of
-      // signing the admin out over a temporary outage.
-      return new NextResponse(
-        '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>Reconnecting</title><p style="font-family:system-ui,sans-serif;padding:2rem">We could not reach the sign-in service. Retrying in a few seconds...</p>',
-        { status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '5', 'cache-control': 'no-store' } }
-      )
-    }
+    // The auth server could not be reached: signing the admin out over that would be wrong.
+    if (refreshUnavailable) return retryPage()
     const response = NextResponse.redirect(new URL(ADMIN_LOGIN_PAGE, request.url))
     response.cookies.delete('sb-access-token')
     response.cookies.delete('sb-refresh-token')
     return response
   }
 
-  if (!(await isAdmin(user, accessToken, supabaseUrl, supabaseAnonKey))) {
+  const status = await resolveAdminStatus(user, accessToken, supabaseUrl, supabaseAnonKey)
+  if (status === 'unknown') return withSession(retryPage(), session)
+  if (status !== 'admin') {
     return withSession(NextResponse.redirect(new URL(ACCESS_DENIED_PAGE, request.url)), session)
   }
 

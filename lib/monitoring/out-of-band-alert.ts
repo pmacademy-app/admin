@@ -77,7 +77,7 @@ function getWebhookUrl(): string | null {
  * for anything that parses rather than renders.
  */
 export function buildAlertPayload(alert: OutOfBandAlert): Record<string, unknown> {
-  const headline = `[${alert.severity.toUpperCase()}] ${alert.kind ?? alert.domain ?? 'incident'} — ${alert.operation}`
+  const headline = `[${alert.severity.toUpperCase()}] ${alert.kind ?? alert.domain ?? 'incident'}: ${alert.operation}`
   const lines = [headline, alert.message]
   if (alert.nextAction) lines.push(`Next: ${alert.nextAction}`)
   lines.push(`Incident: ${alert.incidentId}`)

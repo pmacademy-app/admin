@@ -12,13 +12,14 @@ interface AnalyticsXpSourceChartProps {
 }
 
 const SOURCE_COLORS: Record<string, string> = {
-  lesson: 'bg-admin-accent',
-  quiz: 'bg-admin-info',
+  theory_read: 'bg-admin-accent',
+  quiz_correct: 'bg-admin-info',
+  quiz_bonus: 'bg-emerald-500',
   streak: 'bg-admin-warning',
   flashcard: 'bg-admin-success',
   reflection: 'bg-purple-500',
   capstone: 'bg-amber-500',
-  bonus: 'bg-emerald-500',
+  referral: 'bg-sky-500',
   other: 'bg-admin-fg-subtle',
 }
 

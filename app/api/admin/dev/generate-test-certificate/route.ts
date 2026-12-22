@@ -1,14 +1,33 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
+
 import { logAdminAction } from '@/lib/admin/guard'
+import { uuidSchema } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
-import { withRoute } from '@/lib/api/with-route'
-import { adminErrorMessage } from '@/lib/errors/api-response'
-import { createServiceRoleClient } from '@/lib/supabase'
+import { RouteError, withRoute } from '@/lib/api/with-route'
+import { BRAND } from '@/lib/brand'
 import { issueTestCertificate } from '@/lib/certificates-db'
-import { PublicError } from '@/lib/errors/public-error'
 import { globalNotificationDispatcher } from '@/lib/notifications/dispatcher'
 import { initializeNotificationConnectors } from '@/lib/notifications/events/connectors'
-import { BRAND } from '@/lib/brand'
+import { createServiceRoleClient } from '@/lib/supabase'
+
+const testCertificateSchema = z
+  .object({
+    targetUserId: uuidSchema,
+    type: z.enum(['full_curriculum', 'module_completion']).default('full_curriculum'),
+    moduleSlug: z.string().trim().min(1).max(100).nullish(),
+  })
+  .strict()
+
+/**
+ * Every deployed build runs with NODE_ENV=production, previews included, and previews share the
+ * live database. Any deployment Vercel names is refused as well, so one wrong variable is not
+ * enough to open the tool.
+ */
+function isDeployed(): boolean {
+  const vercelEnv = process.env.VERCEL_ENV
+  return process.env.NODE_ENV === 'production' || Boolean(vercelEnv && vercelEnv !== 'development')
+}
 
 export const POST = withRoute(
   {
@@ -18,109 +37,77 @@ export const POST = withRoute(
     summary: 'Unexpected failure in POST /api/admin/dev/generate-test-certificate',
   },
   async ({ request, actor }) => {
-  // 1. RBAC is enforced by the actor policy above.
-  const authGuard = requireAdmin(actor)
+    const admin = requireAdmin(actor)
 
-  // L14: this issues a real certificate (and its notification) to a real learner. It is a QA
-  // tool, so production refuses it; preview and local deployments keep it.
-  if (process.env.VERCEL_ENV === 'production') {
-    return NextResponse.json({ error: 'Not available in production' }, { status: 404 })
-  }
+    // L14: this issues a real certificate row for a real learner, so it exists only on a
+    // developer's own machine. Checked before the body, so a deployed build reveals nothing.
+    if (isDeployed()) throw new RouteError(404, 'NOT_FOUND', 'Not found.')
 
-  try {
-    const body = await request.json()
-    const { targetUserId, type = 'full_curriculum', moduleSlug = null } = body as {
-      targetUserId: string
-      type?: string
-      moduleSlug?: string | null
+    const parsed = testCertificateSchema.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) {
+      throw new RouteError(400, 'VALIDATION', parsed.error.issues[0]?.message ?? 'Invalid request.')
     }
-
-    if (!targetUserId) {
-      return NextResponse.json({ error: 'Missing targetUserId' }, { status: 400 })
-    }
+    const { targetUserId, type, moduleSlug } = parsed.data
 
     const supabase = createServiceRoleClient()
-
-    // Fetch target user profile
-    const { data: user, error: userError } = await supabase
+    const { data: learner, error } = await supabase
       .from('users')
       .select('id, email, name, username')
       .eq('id', targetUserId)
-      .single()
+      .maybeSingle()
+    if (error) throw new Error('Failed to read the target learner.')
+    if (!learner) throw new RouteError(404, 'NOT_FOUND', 'That learner no longer exists.')
 
-    if (userError || !user) {
-      return NextResponse.json({ error: 'Target user not found' }, { status: 404 })
-    }
-
-    const typedUser = user as unknown as { id: string; email: string; name?: string; username?: string }
-
-    // 2. Insert a fresh TEST certificate. Never routed through the learner issuance flow
-    // and never updates an existing row: the learner's real certificate (any year) stays
-    // untouched, and every run gets its own unique TEST- code (and so its own email).
-    const certRow = await issueTestCertificate(supabase, targetUserId, type, moduleSlug)
-    const testCertCode = certRow.certificate_code
-
+    // Never routed through the learner issuance flow and never updates an existing row: the
+    // learner's real certificate (any year) stays untouched, and every run gets its own unique
+    // TEST- code (and so its own email).
+    const certificate = await issueTestCertificate(supabase, targetUserId, type, moduleSlug ?? null)
+    const certificateCode = certificate.certificate_code
     const siteOrigin = process.env.LEARNER_SITE_URL?.replace(/\/$/, '') || BRAND.siteUrl
-    const verificationUrl = `${siteOrigin}/verify/${encodeURIComponent(testCertCode)}`
+    const verificationUrl = `${siteOrigin}/verify/${encodeURIComponent(certificateCode)}`
 
-    // 3. Trigger Notification Event (reuses production event & email queue pipeline).
     // Delivered to the admin who ran the test, never to the learner: admin test data must
     // not reach a learner's inbox or bell (Growth R5 P3). The certificate row still belongs
     // to the learner so its verify page can be checked.
     initializeNotificationConnectors()
     await globalNotificationDispatcher.dispatch({
-      id: `dev-cert-event-${Date.now()}`,
+      id: `dev-cert-event-${certificate.id}`,
       event: 'certificate.generated',
-      userId: authGuard.userId,
-      userEmail: authGuard.email,
+      userId: admin.userId,
+      userEmail: admin.email,
       userName: 'Admin (test delivery)',
       userTimezone: 'UTC',
       priority: 'high',
       category: 'certificates',
       occurredAt: new Date().toISOString(),
       payload: {
-        certificateCode: testCertCode,
-        certificateType: certRow.type,
-        learnerName: typedUser.name || typedUser.username || 'Learner',
+        certificateCode,
+        certificateType: certificate.type,
+        learnerName: learner.name || learner.username || 'Learner',
         verificationUrl,
         isTestCertificate: true,
-        generatedByAdminId: authGuard.userId,
+        generatedByAdminId: admin.userId,
       },
       metadata: {
         sourceRoute: '/api/admin/dev/generate-test-certificate',
-        correlationId: `dev-cert-${Date.now()}`,
+        correlationId: `dev-cert-${certificate.id}`,
       },
     })
 
-    // 4. Record Audit Log
-    await logAdminAction(
-      authGuard.userId,
-      authGuard.email,
-      'generate_test_certificate',
-      'certificate',
-      certRow.id,
-      {
-        targetUserId,
-        targetUserEmail: typedUser.email,
-        certificateCode: testCertCode,
-        reason: 'Development Testing',
-      }
-    )
+    await logAdminAction(admin.userId, admin.email, 'generate_test_certificate', 'certificate', certificate.id, {
+      targetUserId,
+      targetUserEmail: learner.email,
+      certificateCode,
+      reason: 'Development Testing',
+    })
 
     return NextResponse.json({
       success: true,
-      certificateId: certRow.id,
-      certificateCode: testCertCode,
+      certificateId: certificate.id,
+      certificateCode,
       verificationUrl,
       targetUserId,
       isTestCertificate: true,
     })
-  } catch (err) {
-    if (err instanceof PublicError) {
-      return NextResponse.json({ success: false, error: err.message, code: err.code }, { status: err.status })
-    }
-    const message = adminErrorMessage(err, 'Failed to generate test certificate')
-    return NextResponse.json({ success: false, error: message }, { status: 500 })
-  }
   }
 )

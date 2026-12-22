@@ -24,7 +24,7 @@ function TrendBadge({ delta, trendPct }: Pick<NorthStarSummary, 'delta' | 'trend
     >
       <Icon className="w-3 h-3" aria-hidden />
       <span>{label}</span>
-      <span className="sr-only">compared with last week</span>
+      <span className="sr-only">compared with the same point last week</span>
     </div>
   )
 }
@@ -61,8 +61,10 @@ export function NorthStarTileView({ summary, failed }: { summary: NorthStarSumma
             </p>
           </div>
           <div>
-            <p className="text-xl font-bold text-admin-fg">{formatNumber(summary.lastWeek)}</p>
-            <p className="text-xs text-admin-fg-muted font-medium">Last week (from {formatWeek(summary.lastWeekStart)})</p>
+            <p className="text-xl font-bold text-admin-fg">{formatNumber(summary.lastWeekToDate)}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">
+              Same point last week (from {formatWeek(summary.lastWeekStart)})
+            </p>
           </div>
           <TrendBadge delta={summary.delta} trendPct={summary.trendPct} />
         </div>

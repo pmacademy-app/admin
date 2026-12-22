@@ -1,12 +1,16 @@
 import { NextResponse } from 'next/server'
 import { logAdminAction } from '@/lib/admin/guard'
+import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
-import { RouteError, withRoute } from '@/lib/api/with-route'
+import { withRoute } from '@/lib/api/with-route'
 import { BroadcastService } from '@/lib/admin/broadcast-service'
 
 export const runtime = 'nodejs'
 
-/** POST /api/admin/emails/broadcasts/[id]/cancel: cancel a scheduled or draft broadcast */
+/**
+ * POST /api/admin/emails/broadcasts/[id]/cancel: cancel and stop the emails still waiting.
+ * No rate limit, and the audit row comes after: cancelling must always work.
+ */
 export const POST = withRoute(
   {
     actor: { allow: ['admin'] },
@@ -16,13 +20,17 @@ export const POST = withRoute(
   },
   async ({ actor, params }) => {
     const admin = requireAdmin(actor)
-    const { id } = params
-    const result = await BroadcastService.cancelBroadcast(id)
-    if (!result.success) {
-      throw new RouteError(400, 'BAD_REQUEST', result.error || 'Failed to cancel broadcast')
-    }
+    const id = requireUuidParam(params.id)
+    const { stoppedEmails } = await BroadcastService.cancelBroadcast(id)
 
-    await logAdminAction(admin.userId, admin.email || '', 'CANCEL_BROADCAST', 'email_broadcasts', id, {})
-    return NextResponse.json({ success: true, message: 'Broadcast cancelled.' })
+    await logAdminAction(admin.userId, admin.email || '', 'CANCEL_BROADCAST', 'email_broadcasts', id, { stoppedEmails })
+    return NextResponse.json({
+      success: true,
+      stoppedEmails,
+      message:
+        stoppedEmails > 0
+          ? `Broadcast cancelled. ${stoppedEmails} waiting ${stoppedEmails === 1 ? 'email' : 'emails'} will not go out.`
+          : 'Broadcast cancelled. No emails were waiting.',
+    })
   }
 )

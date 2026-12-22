@@ -2,17 +2,19 @@
 import { createServiceRoleClient } from '../supabase'
 import { fetchCurriculumData } from '../lesson-loader'
 import {
-  buildFunnel,
   buildLearnerSeries,
   buildLearningSeries,
   computeTrend,
   mergeSeries,
+  previousRange,
   resolveRange,
 } from './dashboard-aggregation'
 
 import {
+  LEVEL_LABELS,
   buildCertificateSeries,
   buildDailyXpSeries,
+  buildLevelDistribution,
   computeActiveUserMetrics,
   computeModuleCompletionPct,
   computeNewVsReturning,
@@ -20,21 +22,21 @@ import {
   computeXpBySource,
 } from './analytics-aggregation'
 import {
-  courseCompletionsFromStats,
   fetchActiveUsers,
-  fetchCapstoneStats,
   fetchFlashcardStats,
   fetchLessonCompletionStats,
   fetchUserStats,
-  levelDistributionFromStats,
   moduleDropOffsFromStats,
   streakDistributionFromStats,
   type AdminModuleDef,
 } from './analytics-rpc'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
+import { readCount } from './count-rows'
 import { getOrderedModuleSlugs } from './curriculum-aggregation'
 import { CURRICULUM_MODULE_META } from './curriculum-meta'
+import { buildLearnerFunnel, courseCompletionPct as completionPctOf, loadLearnerMilestones, startedLearnersIn } from './learner-funnel'
+import { TEST_CERTIFICATE_PREFIX } from '@/lib/certificates'
 import { fetchAllRows } from '@/lib/db/pagination'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -150,16 +152,10 @@ export async function fetchGrowthData(
   const counts = await Promise.all(
     queries.map(async (query) => {
       try {
-        const { count, error } = await query
-        if (error) {
-          failed = true
-          console.error('[AnalyticsService] growth count failed:', error.message)
-          return 0
-        }
-        return count ?? 0
+        return readCount(await query, 'growth')
       } catch (err) {
         failed = true
-        console.error('[AnalyticsService] growth count threw:', err)
+        console.error('[AnalyticsService] growth count failed:', err)
         return 0
       }
     })
@@ -178,6 +174,40 @@ export async function fetchGrowthData(
     publicCapstonePages,
     fellowRequests: { total: pending + approved + rejected, pending, approved, rejected },
     ...(failed ? { failed: true } : {}),
+  }
+}
+
+const TEST_CERTIFICATE_PATTERN = `${TEST_CERTIFICATE_PREFIX}%`
+
+/** XP handed out. A progress reset is stored as a negative amount and is not "earned". */
+const earnedXp = (rows: Array<{ xp_amount: number }>): number =>
+  rows.reduce((sum, row) => sum + Math.max(0, row.xp_amount || 0), 0)
+
+/** The people behind a set of rows. A row whose person was removed belongs to nobody. */
+const peopleIn = (rows: Array<{ user_id: string | null }>): Set<string> =>
+  new Set(rows.flatMap((row) => (row.user_id ? [row.user_id] : [])))
+
+/**
+ * People per level, level 1 first. Head counts, because no RPC knows all nine levels. Whoever
+ * is on no higher level is on level 1. Null when a count failed.
+ */
+async function fetchLevelCounts(supabase: SupabaseClient<Database>): Promise<number[] | null> {
+  const head = { count: 'exact' as const, head: true }
+  const topLevel = LEVEL_LABELS[LEVEL_LABELS.length - 1].level
+  const [everyone, ...higher] = await Promise.all([
+    supabase.from('users').select('id', head),
+    ...LEVEL_LABELS.slice(1).map(({ level }) => {
+      const people = supabase.from('users').select('id', head)
+      return level === topLevel ? people.gte('level', level) : people.eq('level', level)
+    }),
+  ])
+  try {
+    const counts = higher.map((result) => readCount(result, 'users on a level'))
+    const firstLevel = readCount(everyone, 'users') - counts.reduce((sum, count) => sum + count, 0)
+    return [Math.max(0, firstLevel), ...counts]
+  } catch (err) {
+    console.error('[AnalyticsService] level counts failed:', err)
+    return null
   }
 }
 
@@ -300,12 +330,9 @@ export class AnalyticsService {
     const rangeStartIso = range.start.toISOString()
     const rangeEndIso = range.end.toISOString()
 
-    // Compute previous comparison window for trends
-    const durationMs = range.end.getTime() - range.start.getTime()
-    const prevEnd = new Date(range.start.getTime() - 1)
-    const prevStart = new Date(prevEnd.getTime() - durationMs)
-    const prevStartIso = prevStart.toISOString()
-    const prevEndIso = prevEnd.toISOString()
+    const previous = previousRange(range)
+    const prevStartIso = previous.start.toISOString()
+    const prevEndIso = previous.end.toISOString()
 
     const now = new Date()
     const mauCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
@@ -314,7 +341,6 @@ export class AnalyticsService {
       const supabase = createServiceRoleClient()
       const curriculum = await fetchCurriculumData()
       const lessons = curriculum?.lessons || []
-      const totalLessonsCount = lessons.length
 
       // Map module lessons in curriculum order. The curriculum is static JSON,
       // so the lesson stats RPC is told which lessons make up each module.
@@ -334,6 +360,8 @@ export class AnalyticsService {
       // payload is marked `failed`, but the rest of the page still renders.
       const [
         userStats,
+        levelCounts,
+        milestones,
         usersInRange,
         usersInPrevRange,
         xpEventsInRange,
@@ -343,17 +371,22 @@ export class AnalyticsService {
         lessonProgressInRange,
         lessonProgressInPrevRange,
         lessonStats,
-        quizAttemptsInRange,
-        capstoneStats,
+        answersInRange,
+        capstonesInRange,
         certificatesInRange,
         certificatesInPrevRange,
-        certificatesTotalRes,
         badgesAwardedRes,
         flashcardStats,
         growth,
       ] = await Promise.all([
-        // #1 Levels, streaks, total users, public portfolios
+        // #1 Streaks, total users, public portfolios
         fetchUserStats(supabase),
+        fetchLevelCounts(supabase),
+        // The funnel, course completion and started learners, shared with the dashboard
+        loadLearnerMilestones().catch((err) => {
+          console.error('[AnalyticsService] learner milestones failed:', err)
+          return null
+        }),
         // Every paged read below is ordered by its range column and then its primary key:
         // without a total order, pages past the 1000-row cap can overlap or skip rows.
         // Users joined in current range
@@ -438,26 +471,37 @@ export class AnalyticsService {
             .order('lesson_id')
             .range(from, to)
         ),
-        // #10 Module drop-offs, course completion, first-lesson funnel
+        // #10 Module drop-offs
         fetchLessonCompletionStats(supabase, moduleDefs),
-        // Quiz attempts in range
-        fetchAllRows<{ user_id: string | null; is_correct: boolean; attempted_at: string }>((from, to) =>
+        // Quiz questions answered in range (one row per question)
+        fetchAllRows<{ user_id: string | null; lesson_id: string; is_correct: boolean; attempted_at: string }>((from, to) =>
           supabase
             .from('quiz_attempts')
-            .select('user_id, is_correct, attempted_at')
+            .select('user_id, lesson_id, is_correct, attempted_at')
             .gte('attempted_at', rangeStartIso)
             .lte('attempted_at', rangeEndIso)
             .order('attempted_at')
             .order('id')
             .range(from, to)
         ),
-        // #12 Capstone submissions in range
-        fetchCapstoneStats(supabase, rangeStartIso, rangeEndIso),
+        // Capstones handed in during the range. Saving a draft also sets submitted_at.
+        fetchAllRows<{ status: string; submitted_at: string }>((from, to) =>
+          supabase
+            .from('capstone_submissions')
+            .select('status, submitted_at')
+            .neq('status', 'draft')
+            .gte('submitted_at', rangeStartIso)
+            .lte('submitted_at', rangeEndIso)
+            .order('submitted_at')
+            .order('id')
+            .range(from, to)
+        ),
         // Certificates in range
         fetchAllRows<{ id: string; user_id: string; issued_at: string }>((from, to) =>
           supabase
             .from('certificates')
             .select('id, user_id, issued_at')
+            .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
             .gte('issued_at', rangeStartIso)
             .lte('issued_at', rangeEndIso)
             .order('issued_at')
@@ -469,36 +513,37 @@ export class AnalyticsService {
           supabase
             .from('certificates')
             .select('id')
+            .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
             .gte('issued_at', prevStartIso)
             .lte('issued_at', prevEndIso)
             .order('issued_at')
             .order('id')
             .range(from, to)
         ),
-        // #15 All certificates (count only, for the funnel)
-        supabase.from('certificates').select('id', { count: 'exact', head: true }),
-        // Badges count (user_badges has no `id` column; its key is user_id + badge_id)
-        supabase.from('user_badges').select('user_id', { count: 'exact', head: true }),
+        // Badges earned in range (user_badges has no `id` column; its key is user_id + badge_id)
+        supabase
+          .from('user_badges')
+          .select('user_id', { count: 'exact', head: true })
+          .gte('earned_at', rangeStartIso)
+          .lte('earned_at', rangeEndIso),
         // #17 Flashcard SRS rows and distinct learners
         fetchFlashcardStats(supabase),
         // C6 growth head counts, only for the growth tab
         tab === 'growth' ? fetchGrowthData(supabase, rangeStartIso, rangeEndIso) : Promise.resolve(undefined),
       ])
 
-      if (certificatesTotalRes.error) {
-        console.error('[AnalyticsService] Certificate count failed:', certificatesTotalRes.error.message)
-      }
-      if (badgesAwardedRes.error) {
-        console.error('[AnalyticsService] Badge count failed:', badgesAwardedRes.error.message)
+      const badgesAwarded = badgesAwardedRes.error ? null : badgesAwardedRes.count
+      if (badgesAwarded === null) {
+        console.error('[AnalyticsService] Badge count failed:', badgesAwardedRes.error?.message)
       }
       const failed =
         !userStats ||
+        !levelCounts ||
+        !milestones ||
         !activeUsers ||
         !lessonStats ||
-        !capstoneStats ||
         !flashcardStats ||
-        Boolean(certificatesTotalRes.error) ||
-        Boolean(badgesAwardedRes.error) ||
+        badgesAwarded === null ||
         Boolean(growth?.failed)
 
       // ── Process Learner Demographics ─────────────────────────────────────────
@@ -509,15 +554,14 @@ export class AnalyticsService {
       // Only learners active in range are ever looked up in this set, so the
       // RPC flags exactly those learners rather than every earlier learner.
       const usersActiveBeforeSet = activeUsers?.activeBefore ?? new Set<string>()
-      const activeUsersInRangeSet = new Set(xpEventsInRange.map((e) => e.user_id).filter((id): id is string => Boolean(id)))
+      const activeUsersInRangeSet = peopleIn(xpEventsInRange)
       const newVsReturning = computeNewVsReturning({
         activeUserIds: activeUsersInRangeSet,
         usersActiveBeforeWindow: usersActiveBeforeSet,
       })
 
       const totalUsersCount = userStats?.total ?? 0
-      const verifiedUsersCount = totalUsersCount
-      const levelDistribution = userStats ? levelDistributionFromStats(userStats) : []
+      const levelDistribution = levelCounts ? buildLevelDistribution(levelCounts) : []
       const streakDistribution = userStats ? streakDistributionFromStats(userStats) : []
 
       // Time series: Learner Activity & Learning Activity
@@ -530,9 +574,10 @@ export class AnalyticsService {
 
       const learningSeries = buildLearningSeries({
         range,
-        lessonsCompleted: lessonProgressInRange.map((l) => ({ completed_at: l.completed_at || rangeStartIso })),
-        quizAttempts: quizAttemptsInRange.filter((q): q is { user_id: string; is_correct: boolean; attempted_at: string } => q.user_id !== null),
-        capstonesSubmitted: (capstoneStats?.submittedAt ?? []).map((submitted_at) => ({ submitted_at })),
+        // The range filter leaves out completed lessons without a date.
+        lessonsCompleted: lessonProgressInRange.filter((l): l is typeof l & { completed_at: string } => l.completed_at !== null),
+        answers: answersInRange,
+        capstonesSubmitted: capstonesInRange,
       })
 
       const consolidatedSeries = mergeSeries(learnerSeries, learningSeries)
@@ -545,7 +590,6 @@ export class AnalyticsService {
         returningLearners: newVsReturning.returningLearners,
         activeLearners: activeUsersInRangeSet.size,
         totalUsers: totalUsersCount,
-        verifiedUsers: verifiedUsersCount,
         levelDistribution,
         streakDistribution,
         growthSeries: consolidatedSeries,
@@ -553,15 +597,12 @@ export class AnalyticsService {
 
       // ── Process Learning Deep Analytics ──────────────────────────────────────
       const totalLessonsCompleted = lessonProgressInRange.length
-      const quizStats = computeQuizPerformanceStats(quizAttemptsInRange)
+      const quizStats = computeQuizPerformanceStats(answersInRange)
 
       // Module drop-offs and completion
       const moduleDropOffs = lessonStats ? moduleDropOffsFromStats(moduleDefs, lessonStats, totalUsersCount) : []
 
-      // Overall course completion: learners who completed all published lessons
-      const courseCompletionsCount = lessonStats ? courseCompletionsFromStats(lessonStats, totalLessonsCount) : 0
-      const courseCompletionPct =
-        totalUsersCount > 0 ? Math.round((courseCompletionsCount / totalUsersCount) * 1000) / 10 : 0
+      const courseCompletionPct = milestones ? completionPctOf(milestones) : 0
       const moduleCompletionPct = computeModuleCompletionPct(
         moduleDropOffs.map((m) => ({ completedPct: m.completionPct }))
       )
@@ -576,7 +617,7 @@ export class AnalyticsService {
       }
 
       // ── Process Engagement Analytics ─────────────────────────────────────────
-      const xpEarnedInRange = xpEventsInRange.reduce((sum, e) => sum + Math.max(0, e.xp_amount || 0), 0)
+      const xpEarnedInRange = earnedXp(xpEventsInRange)
       const xpBySource = computeXpBySource(xpEventsInRange)
       const dailyXpSeries = buildDailyXpSeries(xpEventsInRange, range)
 
@@ -584,65 +625,51 @@ export class AnalyticsService {
         streakDistribution,
         xpEarned: xpEarnedInRange,
         xpBySource,
-        srsReviews: flashcardStats?.total ?? 0,
+        flashcardsInReview: flashcardStats?.total ?? 0,
         activeFlashcardLearners: flashcardStats?.distinctUsers ?? 0,
         dailyXpSeries,
       }
 
       // ── Process Outcomes & Achievements ──────────────────────────────────────
       const publicPortfoliosCount = userStats?.publicPortfolios ?? 0
-      const badgesAwardedCount = badgesAwardedRes.count || 0
       const certificateSeries = buildCertificateSeries(certificatesInRange, range)
 
       const outcomes: AdminOutcomesAnalytics = {
         certificatesIssued: certificatesInRange.length,
-        capstonesSubmitted: capstoneStats?.submitted ?? 0,
-        capstonesReviewed: capstoneStats?.reviewed ?? 0,
-        badgesAwarded: badgesAwardedCount,
+        capstonesSubmitted: capstonesInRange.length,
+        capstonesReviewed: capstonesInRange.filter((c) => c.status === 'reviewed').length,
+        badgesAwarded: badgesAwarded ?? 0,
         publicPortfolios: publicPortfoliosCount,
         certificateSeries,
       }
 
       // ── Process Executive Overview & Funnel ──────────────────────────────────
-      const prevXpEarned = xpEventsInPrevRange.reduce((sum, e) => sum + Math.max(0, e.xp_amount || 0), 0)
-      const prevActiveLearners = new Set(xpEventsInPrevRange.map((e) => e.user_id)).size
-
-      // Funnel stages (Registered -> First Lesson -> First Quiz -> Module 1 Complete -> Course Complete -> Certificate)
-      const usersWithAtLeastOneLesson = lessonStats?.distinctUsers ?? 0
-      const usersWithAtLeastOneQuiz = new Set(quizAttemptsInRange.map((r) => r.user_id)).size
-      const firstModuleCompletedCount = moduleDropOffs[0]?.learnersCompleted || 0
-
-      const funnel = buildFunnel([
-        { key: 'registered', label: 'Registered', count: totalUsersCount },
-        { key: 'first_lesson', label: 'First Lesson', count: usersWithAtLeastOneLesson },
-        { key: 'first_quiz', label: 'First Quiz', count: usersWithAtLeastOneQuiz },
-        { key: 'module_complete', label: 'Module Complete', count: firstModuleCompletedCount },
-        { key: 'course_complete', label: 'Course Complete', count: courseCompletionsCount },
-        { key: 'certificate', label: 'Certificate Issued', count: certificatesTotalRes.count || 0 },
-      ])
+      const { startedLearners, startedLearnersTrend } = milestones
+        ? startedLearnersIn(milestones, range)
+        : { startedLearners: 0, startedLearnersTrend: null }
 
       const overview: AdminExecutiveOverview = {
         kpis: {
           totalUsers: totalUsersCount,
           activeLearners: activeUsersInRangeSet.size,
           newUsers: usersInRange.length,
-          verifiedUsers: verifiedUsersCount,
+          startedLearners,
           lessonsCompleted: totalLessonsCompleted,
           courseCompletionPct,
           xpEarned: xpEarnedInRange,
           certificatesIssued: certificatesInRange.length,
           trends: {
             totalUsers: computeTrend(totalUsersCount, totalUsersCount - usersInRange.length),
-            activeLearners: computeTrend(activeUsersInRangeSet.size, prevActiveLearners),
+            activeLearners: computeTrend(activeUsersInRangeSet.size, peopleIn(xpEventsInPrevRange).size),
             newUsers: computeTrend(usersInRange.length, usersInPrevRange.length),
-            verifiedUsers: null,
+            startedLearners: startedLearnersTrend,
             lessonsCompleted: computeTrend(totalLessonsCompleted, lessonProgressInPrevRange.length),
             courseCompletionPct: null,
-            xpEarned: computeTrend(xpEarnedInRange, prevXpEarned),
+            xpEarned: computeTrend(xpEarnedInRange, earnedXp(xpEventsInPrevRange)),
             certificatesIssued: computeTrend(certificatesInRange.length, certificatesInPrevRange.length),
           },
         },
-        funnel,
+        funnel: milestones ? buildLearnerFunnel(milestones) : [],
         consolidatedSeries,
       }
 
@@ -677,7 +704,7 @@ export class AnalyticsService {
           totalUsers: 0,
           activeLearners: 0,
           newUsers: 0,
-          verifiedUsers: 0,
+          startedLearners: 0,
           lessonsCompleted: 0,
           courseCompletionPct: 0,
           xpEarned: 0,
@@ -686,7 +713,7 @@ export class AnalyticsService {
             totalUsers: null,
             activeLearners: null,
             newUsers: null,
-            verifiedUsers: null,
+            startedLearners: null,
             lessonsCompleted: null,
             courseCompletionPct: null,
             xpEarned: null,
@@ -704,7 +731,6 @@ export class AnalyticsService {
         returningLearners: 0,
         activeLearners: 0,
         totalUsers: 0,
-        verifiedUsers: 0,
         levelDistribution: [],
         streakDistribution: [],
         growthSeries: [],
@@ -714,9 +740,10 @@ export class AnalyticsService {
         courseCompletionPct: 0,
         moduleCompletionPct: 0,
         quizStats: {
-          totalAttempts: 0,
-          passedAttempts: 0,
-          passRatePct: 0,
+          questionsAnswered: 0,
+          correctAnswers: 0,
+          correctPct: null,
+          quizzesTaken: 0,
           avgScorePct: null,
           scoreDistribution: [],
         },
@@ -727,7 +754,7 @@ export class AnalyticsService {
         streakDistribution: [],
         xpEarned: 0,
         xpBySource: [],
-        srsReviews: 0,
+        flashcardsInReview: 0,
         activeFlashcardLearners: 0,
         dailyXpSeries: [],
       },

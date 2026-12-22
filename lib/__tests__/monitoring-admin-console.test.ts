@@ -69,9 +69,7 @@ import { SystemService } from '@/lib/admin/system-service'
 import { GET as getErrors } from '@/app/api/admin/system/errors/route'
 import { POST as postIgnore } from '@/app/api/admin/system/errors/ignore/route'
 import { GET as getLatest } from '@/app/api/admin/system/errors/latest/route'
-import { GET as getHealth } from '@/app/api/admin/system/health/route'
 import { GET as getAudit } from '@/app/api/admin/system/audit/route'
-import { GET as getAuthHealth } from '@/app/api/admin/system/auth-health/route'
 import { PATCH as patchAlerts } from '@/app/api/admin/system/alerts/route'
 
 function loggedOperations(): string[] {
@@ -153,12 +151,12 @@ describe('GET /api/admin/system/errors', () => {
     expect(body.ignoredHidden).toBe(0)
   })
 
-  it('applies the app and release filters to the query', async () => {
+  it('filters by app and release', async () => {
     respond = errorsResponder()
-    await getErrors(adminGet('http://localhost:3000/api/admin/system/errors?app=web&release=abcdef123456'))
-    const query = recording.calls.find((q) => q.table === 'system_errors')!
-    expect(eqValue(query, 'details->>app')).toBe('web')
-    expect(eqValue(query, 'details->>release')).toBe('abcdef123456')
+    const byRelease = await getErrors(adminGet('http://localhost:3000/api/admin/system/errors?app=admin&release=abcdef123456'))
+    expect((await byRelease.json()).groups.map((g: { fingerprint: string }) => g.fingerprint)).toEqual(['fpA'])
+    const byApp = await getErrors(adminGet('http://localhost:3000/api/admin/system/errors?app=web'))
+    expect((await byApp.json()).groups.map((g: { fingerprint: string }) => g.fingerprint)).toEqual(['fpB'])
   })
 
   it('shows everything and says so when the ignore list cannot be read', async () => {
@@ -337,13 +335,6 @@ describe('swallowed failures are recorded', () => {
     expect((call[1] as { error: unknown }).error).toBeInstanceOf(Error)
   })
 
-  it('GET /api/admin/system/health logs and keeps the 500', async () => {
-    getSystemHealth.mockRejectedValueOnce(new Error('db unreachable'))
-    const res = await getHealth(adminGet('http://localhost:3000/api/admin/system/health'))
-    expect(res.status).toBe(500)
-    expect(loggedOperations()).toContain('admin.system.health.get')
-  })
-
   it('GET /api/admin/system/audit logs and keeps the 500', async () => {
     vi.spyOn(SystemService, 'getAuditLog').mockRejectedValueOnce(new Error('unexpected'))
     const res = await getAudit(adminGet('http://localhost:3000/api/admin/system/audit'))
@@ -351,32 +342,19 @@ describe('swallowed failures are recorded', () => {
     expect(loggedOperations()).toContain('admin.system.audit.get')
   })
 
-  it('GET /api/admin/system/auth-health logs and keeps the 500', async () => {
-    vi.spyOn(SystemService, 'getAuthHealthTelemetry').mockRejectedValueOnce(new Error('unexpected'))
-    const res = await getAuthHealth(adminGet('http://localhost:3000/api/admin/system/auth-health'))
-    expect(res.status).toBe(500)
-    expect(loggedOperations()).toContain('admin.system.auth_health.get')
-  })
-
   it('PATCH /api/admin/system/alerts logs a failed update and leaves updated_at alone', async () => {
-    respond = (q) => (q.op === 'update' ? { data: null, error: { message: 'update failed' } } : { data: null })
+    respond = (q) =>
+      q.op === 'update' ? { data: null, error: { message: 'update failed' } } : { data: [{ fingerprint: 'fpA' }] }
     const res = await patchAlerts(
       new Request('http://localhost:3000/api/admin/system/alerts', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json', cookie: 'sb-access-token=t' },
-        body: JSON.stringify({ alertId: 'a1', newStatus: 'acknowledged' }),
+        body: JSON.stringify({ fingerprints: ['fpA'], status: 'acknowledged' }),
       })
     )
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(500)
     expect(loggedOperations()).toContain('admin.system.alerts.patch')
     const update = recording.calls.find((q) => q.op === 'update')!
     expect(update.payload).toEqual({ status: 'acknowledged' })
-  })
-
-  it('status changes on an error group do not move updated_at (last seen)', async () => {
-    respond = () => ({ data: [{ id: 'a1' }] })
-    await SystemService.updateErrorGroupStatus('fpA', 'resolved')
-    const update = recording.calls.find((q) => q.op === 'update')!
-    expect(update.payload).toEqual({ status: 'resolved' })
   })
 })

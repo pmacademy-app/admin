@@ -1,6 +1,6 @@
 import React, { Suspense } from 'react'
-import { Users, UserCheck, UserPlus, ShieldCheck, BookOpen, GraduationCap, Zap, Award } from 'lucide-react'
-import { loadDashboardKpis, loadDashboardVerifiedUsers } from '@/lib/admin/dashboard-service'
+import { Users, UserCheck, UserPlus, Sprout, BookOpen, GraduationCap, Zap, Award } from 'lucide-react'
+import { loadDashboardKpis, loadDashboardStartedLearners } from '@/lib/admin/dashboard-service'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { OverviewKpiCardSkeleton } from '@/components/admin/dashboard/OverviewSkeletons'
@@ -14,41 +14,37 @@ function trend(value: number | null, positiveIsGood = true) {
   return { value: `${isPositive ? '+' : ''}${value}%`, positive: good }
 }
 
-/**
- * The Verified Users card. It reads the Auth admin API, the slowest call on the page, so it
- * streams in behind its own Suspense boundary instead of holding back the other seven cards.
- */
-export async function OverviewVerifiedUsersKpi({
+/** The started learners card. It fails on its own, so it streams in behind its own boundary. */
+export async function OverviewStartedLearnersKpi({
   rangeKey,
   from,
   to,
   slice,
 }: OverviewRangeProps & {
   /** The load already started by OverviewKpis, so it runs alongside the other KPIs. */
-  slice?: ReturnType<typeof loadDashboardVerifiedUsers>
+  slice?: ReturnType<typeof loadDashboardStartedLearners>
 }) {
-  const { verifiedUsers, verifiedUsersTrend, failed } = await (slice ?? loadDashboardVerifiedUsers(rangeKey, from, to))
+  const { startedLearners, startedLearnersTrend, failed } = await (slice ?? loadDashboardStartedLearners(rangeKey, from, to))
 
   return (
     <AdminKpiCard
-      title="Verified Users"
-      value={failed ? 'Unavailable' : formatNumber(verifiedUsers)}
-      subtitle={failed ? 'Could not reach the Auth API' : 'All-time verified accounts'}
-      icon={ShieldCheck}
+      title="Started learning"
+      value={failed ? 'Unavailable' : formatNumber(startedLearners)}
+      subtitle={failed ? 'Could not be loaded' : 'Completed at least one lesson'}
+      icon={Sprout}
       iconColor={failed ? 'text-admin-warning' : 'text-admin-success'}
-      trend={failed ? undefined : trend(verifiedUsersTrend)}
+      trend={failed ? undefined : trend(startedLearnersTrend)}
     />
   )
 }
 
 /** The 8-card KPI grid for the selected range. */
 export async function OverviewKpis({ rangeKey, from, to }: OverviewRangeProps) {
-  // Started before the await below, not when the card renders: the Auth call is the slowest on
-  // the page, and waiting for the other KPIs first would add their time to it.
-  const verifiedSlice = loadDashboardVerifiedUsers(rangeKey, from, to)
+  // Started before the await below, not when the card renders, so it runs alongside the others.
+  const startedSlice = loadDashboardStartedLearners(rangeKey, from, to)
   // Nothing awaits it until the card renders; mark a rejection handled so it is not reported as
   // unhandled meanwhile. The card's own await still sees it.
-  verifiedSlice.catch(() => {})
+  startedSlice.catch(() => {})
   const { kpis, failed } = await loadDashboardKpis(rangeKey, from, to)
 
   return (
@@ -78,8 +74,8 @@ export async function OverviewKpis({ rangeKey, from, to }: OverviewRangeProps) {
           iconColor="text-admin-info"
           trend={trend(kpis.trends.newUsers)}
         />
-        <Suspense fallback={<OverviewKpiCardSkeleton label="verified users" />}>
-          <OverviewVerifiedUsersKpi rangeKey={rangeKey} from={from} to={to} slice={verifiedSlice} />
+        <Suspense fallback={<OverviewKpiCardSkeleton label="started learners" />}>
+          <OverviewStartedLearnersKpi rangeKey={rangeKey} from={from} to={to} slice={startedSlice} />
         </Suspense>
         <AdminKpiCard
           title="Lessons Completed"

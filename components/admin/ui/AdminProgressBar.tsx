@@ -2,8 +2,8 @@ import React from 'react'
 import { cn } from '@/lib/utils'
 
 /**
- * Admin progress bar — thin, rounded progress indicator with optional label.
- * Used for course progress and per-module completion in the Users workspace.
+ * Thin progress bar with an optional label. Used for course progress and per-module
+ * completion.
  */
 export function AdminProgressBar({
   value,
@@ -12,7 +12,7 @@ export function AdminProgressBar({
   barClassName,
   showValue = true,
 }: {
-  /** 0–100 percentage. */
+  /** Percentage from 0 to 100. */
   value: number
   /** Optional left-aligned label text. */
   label?: string
@@ -28,7 +28,7 @@ export function AdminProgressBar({
         <div className="flex items-center justify-between gap-2">
           {label && <span className="text-xs font-semibold text-admin-fg-muted truncate">{label}</span>}
           {showValue && (
-            <span className="text-xs tabular-nums font-bold text-admin-fg-subtle shrink-0">
+            <span className="shrink-0 text-xs font-semibold tabular-nums text-admin-fg-muted">
               {clamped.toFixed(1)}%
             </span>
           )}
@@ -40,13 +40,10 @@ export function AdminProgressBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label={label || 'Progress'}
-        className="h-1.5 w-full overflow-hidden rounded-full bg-admin-surface-raised border border-admin-border"
+        className="h-1.5 w-full overflow-hidden rounded-full bg-admin-border"
       >
         <div
-          className={cn(
-            'h-full rounded-full bg-gradient-to-r from-admin-accent to-admin-info transition-[width] duration-500',
-            barClassName
-          )}
+          className={cn('h-full rounded-full bg-admin-accent', barClassName)}
           style={{ width: `${clamped}%` }}
         />
       </div>

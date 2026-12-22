@@ -8,6 +8,7 @@
  */
 
 import type { BadgeDefinition } from '@/config/badges'
+import { parseLocalDateKey, toDateKey } from './dashboard-aggregation'
 
 export interface AdminBadgeOverview {
   key: string
@@ -31,6 +32,8 @@ export interface AdminCertificateRow {
   lessonsCompleted: number
   modulesCompleted: number
   careerTitle: string
+  /** Made with the developer tool; not a real certificate and not counted. */
+  isTest: boolean
 }
 
 export interface AdminCapstoneRow {
@@ -151,7 +154,7 @@ export function computeBadgeKpis(badges: AdminBadgeOverview[]): AdminBadgeKpis {
   const totalAwards = badges.reduce((sum, b) => sum + b.awardCount, 0)
   let mostAwarded: AdminBadgeKpis['mostAwarded'] = null
   for (const b of badges) {
-    if (!mostAwarded || b.awardCount > mostAwarded.count) {
+    if (b.awardCount > (mostAwarded?.count ?? 0)) {
       mostAwarded = { name: b.name, count: b.awardCount }
     }
   }
@@ -187,28 +190,27 @@ export function sortCertificates(
   })
 }
 
+/** Midnight on the first of this month, in the panel's time zone. */
+export function startOfMonth(now: Date = new Date()): Date {
+  return parseLocalDateKey(`${toDateKey(now).slice(0, 7)}-01`)
+}
+
+/** Numbers for the certificates page. Test certificates are not counted. */
 export function computeCertificateKpis(certificates: AdminCertificateRow[]): AdminCertificateKpis {
   const now = new Date()
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const monthStart = startOfMonth(now)
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
-  const issuedThisMonth = certificates.filter((c) => new Date(c.issuedAt) >= monthStart).length
-  const recentlyIssued = certificates.filter((c) => new Date(c.issuedAt) >= thirtyDaysAgo).length
-  const distinctTypes = new Set(certificates.map((c) => c.type)).size
-  return { totalIssued: certificates.length, issuedThisMonth, recentlyIssued, distinctTypes }
+  const real = certificates.filter((c) => !c.isTest)
+  return {
+    totalIssued: real.length,
+    issuedThisMonth: real.filter((c) => new Date(c.issuedAt) >= monthStart).length,
+    recentlyIssued: real.filter((c) => new Date(c.issuedAt) >= thirtyDaysAgo).length,
+    distinctTypes: new Set(real.map((c) => c.type)).size,
+  }
 }
 
 export function paginate<T>(items: T[], page: number, pageSize: number): { items: T[]; total: number } {
   const total = items.length
   const start = (page - 1) * pageSize
   return { items: items.slice(start, start + pageSize), total }
-}
-
-export function computeAchievementsOverviewKpis(params: {
-  badgesDefined: number
-  badgesAwarded: number
-  certificatesIssued: number
-  certificatesThisMonth: number
-  pendingCapstones: number
-}): AdminAchievementsOverviewKpis {
-  return { ...params }
 }

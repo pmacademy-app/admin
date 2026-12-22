@@ -1,22 +1,20 @@
 /**
- * Achievements data service (Phase 5).
+ * Data for the Achievements workspace: overview numbers, badges with how many people earned
+ * them, and issued certificates. The math lives in `achievements-aggregation.ts`.
  *
- * Raw row fetching for the Achievements workspace: overview KPIs, badge
- * overviews (config + live award counts), badge detail with recent earners,
- * and the paginated certificate list with learner attribution.
- *
- * Follows the Phase 4 split: row fetching here, pure math in
- * `achievements-aggregation.ts`. DB failures degrade to empty/zeroed results
- * with a `failed` flag so workspaces can render an error state (spec §63).
+ * A failed read sets `failed` (or throws, for a single certificate) so that a page never
+ * shows it as zero or as "not found".
  */
 
 import { createServiceRoleClient } from '../supabase'
+import { unwrapMaybe, unwrapRows, type Db } from '@/lib/db'
 import { fetchAllRows } from '@/lib/db/pagination'
+import { isTestCertificateCode, TEST_CERTIFICATE_PREFIX } from '@/lib/certificates'
 import { BADGE_DEFINITIONS } from '@/config/badges'
 import { BRAND } from '@/lib/brand'
+import { readCount } from './count-rows'
 import {
   buildBadgeOverviews,
-  computeAchievementsOverviewKpis,
   computeBadgeKpis,
   computeCertificateKpis,
   filterBadges,
@@ -24,6 +22,7 @@ import {
   paginate,
   sortBadges,
   sortCertificates,
+  startOfMonth,
   type AdminAchievementsOverviewKpis,
   type AdminBadgeKpis,
   type AdminBadgeOverview,
@@ -34,6 +33,9 @@ import {
 } from './achievements-aggregation'
 
 export interface AdminBadgeDetail extends AdminBadgeOverview {
+  /** True when the people who earned it could not be read; `awardCount` and `earners` are then empty. */
+  failed: boolean
+  /** The newest people to earn it, at most 50. */
   earners: Array<{ userId: string; learnerName: string; earnedAt: string }>
 }
 
@@ -43,11 +45,7 @@ export interface AdminCertificateDetail extends AdminCertificateRow {
   verificationUrl: string
 }
 
-interface UserBadgeRow {
-  user_id: string
-  badge_id: string
-  earned_at: string
-}
+const RECENT_EARNERS = 50
 
 interface CertificateRow {
   id: string
@@ -63,91 +61,67 @@ interface CertificateRow {
   issued_at: string
 }
 
-interface UserRow {
-  id: string
-  name?: string | null
-  username?: string | null
-  email?: string | null
-}
+const HEAD_COUNT = { count: 'exact', head: true } as const
+
+const countHolders = async (supabase: Db, badgeId: string): Promise<number> =>
+  readCount(await supabase.from('user_badges').select('user_id', HEAD_COUNT).eq('badge_id', badgeId), 'user_badges')
+
+const toCertificateRow = (row: CertificateRow): AdminCertificateRow => ({
+  id: row.id,
+  code: row.certificate_code,
+  type: row.type,
+  learnerName: row.learner_name || 'Learner',
+  userId: row.user_id,
+  issuedAt: row.issued_at,
+  lessonsCompleted: row.lessons_completed,
+  modulesCompleted: row.modules_completed,
+  careerTitle: row.career_title,
+  isTest: isTestCertificateCode(row.certificate_code),
+})
 
 export class AchievementsService {
-  /** Maps badge_id → badge key from the `badges` table (source of truth for ids). */
-  private static async fetchBadgeKeyMap(
-    supabase: ReturnType<typeof createServiceRoleClient>
-  ): Promise<Map<string, string>> {
-    const { data } = await supabase.from('badges').select('id, key')
-    const rows = (data || []) as unknown as Array<{ id: string; key: string }>
-    return new Map(rows.map((r) => [r.id, r.key]))
-  }
-
-  /** Resolves learner display names for a set of user ids (targeted, bounded query). */
-  private static async fetchUsersByIds(
-    supabase: ReturnType<typeof createServiceRoleClient>,
-    userIds: string[]
-  ): Promise<Map<string, UserRow>> {
-    const uniqueIds = [...new Set(userIds)]
-    if (uniqueIds.length === 0) return new Map()
-    const userMap = new Map<string, UserRow>()
-    // Chunked `.in()` to stay well under PostgREST's URL-length limit.
-    const CHUNK = 500
-    for (let i = 0; i < uniqueIds.length; i += CHUNK) {
-      const chunk = uniqueIds.slice(i, i + CHUNK)
-      const { data } = await supabase.from('users').select('id, name, username, email').in('id', chunk)
-      for (const row of (data || []) as unknown as UserRow[]) {
-        userMap.set(row.id, row)
-      }
-    }
-    return userMap
-  }
-
-  /** Resolves a learner display name from a user row (or a fallback). */
-  private static resolveLearnerName(user: UserRow | null | undefined, fallback: string): string {
-    return user?.name || user?.username || user?.email?.split('@')[0] || fallback
-  }
-
-  /**
-   * Overview KPIs for the Achievements landing page (spec §5.1).
-   * All counts are live; a DB failure degrades to zeroed KPIs with `failed`.
-   */
+  /** Numbers for the Achievements landing page. Test certificates are not counted. */
   public static async getOverview(): Promise<{ kpis: AdminAchievementsOverviewKpis; failed: boolean }> {
-    const supabase = createServiceRoleClient()
-    const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString()
     try {
-      const [awardsRes, certsRes, certsMonthRes, pendingCapstonesRes] = await Promise.all([
-        supabase.from('user_badges').select('*', { count: 'exact', head: true }),
-        supabase.from('certificates').select('id', { count: 'exact', head: true }),
-        supabase.from('certificates').select('id', { count: 'exact', head: true }).gte('issued_at', monthStart),
-        supabase.from('capstone_submissions').select('id', { count: 'exact', head: true }).eq('status', 'submitted'),
+      const supabase = createServiceRoleClient()
+      const issued = () =>
+        supabase.from('certificates').select('id', HEAD_COUNT).not('certificate_code', 'like', `${TEST_CERTIFICATE_PREFIX}%`)
+      const [awards, certificates, monthCertificates, capstones] = await Promise.all([
+        supabase.from('user_badges').select('user_id', HEAD_COUNT),
+        issued(),
+        issued().gte('issued_at', startOfMonth().toISOString()),
+        supabase.from('capstone_submissions').select('id', HEAD_COUNT).eq('status', 'submitted'),
       ])
-
-      const kpis = computeAchievementsOverviewKpis({
+      return {
         // Badge definitions come from config — the same source the badges page
         // uses for its "Total Badges" KPI, so the two pages never diverge.
-        badgesDefined: BADGE_DEFINITIONS.length,
-        badgesAwarded: awardsRes.count || 0,
-        certificatesIssued: certsRes.count || 0,
-        certificatesThisMonth: certsMonthRes.count || 0,
-        pendingCapstones: pendingCapstonesRes.count || 0,
-      })
-      return { kpis, failed: false }
+        kpis: {
+          badgesDefined: BADGE_DEFINITIONS.length,
+          badgesAwarded: readCount(awards, 'user_badges'),
+          certificatesIssued: readCount(certificates, 'certificates'),
+          certificatesThisMonth: readCount(monthCertificates, 'certificates this month'),
+          pendingCapstones: readCount(capstones, 'capstone_submissions'),
+        },
+        failed: false,
+      }
     } catch (err) {
       console.warn('[AchievementsService] getOverview failed:', err)
       return {
-        kpis: computeAchievementsOverviewKpis({
+        kpis: {
           badgesDefined: BADGE_DEFINITIONS.length,
           badgesAwarded: 0,
           certificatesIssued: 0,
           certificatesThisMonth: 0,
           pendingCapstones: 0,
-        }),
+        },
         failed: true,
       }
     }
   }
 
   /**
-   * Badge overview grid (spec §5.4): config definitions merged with live
-   * award counts. Search + category filter + sort applied in memory.
+   * Every badge with how many people earned it. `user_badges` holds one row per person and
+   * badge, so the row count is the number of people.
    */
   public static async getBadges(
     search = '',
@@ -155,31 +129,16 @@ export class AchievementsService {
     sortKey: AdminBadgeSortKey = 'awardCount',
     sortDir: 'asc' | 'desc' = 'desc'
   ): Promise<{ badges: AdminBadgeOverview[]; kpis: AdminBadgeKpis; failed: boolean }> {
-    const supabase = createServiceRoleClient()
     try {
-      const [keyMap, userBadges] = await Promise.all([
-        this.fetchBadgeKeyMap(supabase),
-        fetchAllRows<{ user_id: string; badge_id: string }>((from, to) =>
-          supabase.from('user_badges').select('user_id, badge_id').order('user_id').order('badge_id').range(from, to)
-        ),
-      ])
-
-      // Count distinct learners per badge (a learner re-earning a badge is
-      // still one learner who has earned it).
-      const awardCounts = new Map<string, number>()
-      const seen = new Set<string>()
-      for (const row of userBadges) {
-        const key = keyMap.get(row.badge_id)
-        if (!key) continue
-        const dedupeKey = `${key}:${row.user_id}`
-        if (seen.has(dedupeKey)) continue
-        seen.add(dedupeKey)
-        awardCounts.set(key, (awardCounts.get(key) || 0) + 1)
-      }
+      const supabase = createServiceRoleClient()
+      const defined = new Set(BADGE_DEFINITIONS.map((badge) => badge.key))
+      const stored = unwrapRows(await supabase.from('badges').select('id, key'), 'badges').filter((badge) => defined.has(badge.key))
+      const awardCounts = new Map(
+        await Promise.all(stored.map(async ({ id, key }) => [key, await countHolders(supabase, id)] as const))
+      )
 
       const all = buildBadgeOverviews(BADGE_DEFINITIONS, awardCounts)
-      const filtered = filterBadges(all, search, category)
-      const sorted = sortBadges(filtered, sortKey, sortDir)
+      const sorted = sortBadges(filterBadges(all, search, category), sortKey, sortDir)
       return { badges: sorted, kpis: computeBadgeKpis(all), failed: false }
     } catch (err) {
       console.warn('[AchievementsService] getBadges failed:', err)
@@ -187,68 +146,55 @@ export class AchievementsService {
     }
   }
 
-  /**
-   * Badge detail (spec "Achievement detail"): definition + recent earners.
-   * Returns null when the badge key is not a configured badge.
-   */
+  /** One badge and the newest people to earn it. `null` when no such badge is defined. */
   public static async getBadgeDetail(key: string): Promise<AdminBadgeDetail | null> {
     const definition = BADGE_DEFINITIONS.find((b) => b.key === key)
     if (!definition) return null
 
-    const supabase = createServiceRoleClient()
     try {
-      const keyMap = await this.fetchBadgeKeyMap(supabase)
-      const keyToBadgeId = new Map([...keyMap.entries()].map(([id, k]) => [k, id]))
-      const badgeId = keyToBadgeId.get(key)
-      if (!badgeId) {
-        return { ...definition, awardCount: 0, earners: [] }
-      }
+      const supabase = createServiceRoleClient()
+      const [badge] = unwrapRows(await supabase.from('badges').select('id').eq('key', key).limit(1), 'badges')
+      if (!badge) return { ...definition, awardCount: 0, earners: [], failed: false }
 
-      const [userBadges, countRes] = await Promise.all([
-        fetchAllRows<UserBadgeRow>((from, to) =>
-          supabase.from('user_badges').select('user_id, badge_id, earned_at').eq('badge_id', badgeId).order('user_id').range(from, to)
-        ),
-        supabase.from('user_badges').select('*', { count: 'exact', head: true }).eq('badge_id', badgeId),
+      const [awardCount, recentRes] = await Promise.all([
+        countHolders(supabase, badge.id),
+        supabase
+          .from('user_badges')
+          .select('user_id, earned_at')
+          .eq('badge_id', badge.id)
+          .order('earned_at', { ascending: false })
+          .order('user_id')
+          .limit(RECENT_EARNERS),
       ])
-
-      // Distinct learners who have earned this badge (re-earns count once).
-      const uniqueEarners = new Map<string, UserBadgeRow>()
-      for (const row of userBadges) {
-        const existing = uniqueEarners.get(row.user_id)
-        if (!existing || new Date(row.earned_at) > new Date(existing.earned_at)) {
-          uniqueEarners.set(row.user_id, row)
-        }
-      }
-
-      const earners = [...uniqueEarners.values()]
-        .sort((a, b) => new Date(b.earned_at).getTime() - new Date(a.earned_at).getTime())
-        .slice(0, 50)
-
-      const userMap = await this.fetchUsersByIds(
-        supabase,
-        earners.map((e) => e.user_id)
-      )
-
-      const earnersWithNames = earners.map((row) => ({
-        userId: row.user_id,
-        learnerName: this.resolveLearnerName(userMap.get(row.user_id), 'Learner'),
-        earnedAt: row.earned_at,
-      }))
+      const recent = unwrapRows(recentRes, 'user_badges')
+      const people =
+        recent.length === 0
+          ? []
+          : unwrapRows(
+              await supabase.from('users').select('id, name, username, email').in('id', recent.map((row) => row.user_id)),
+              'users'
+            )
+      const nameById = new Map(people.map((p) => [p.id, p.name || p.username || p.email.split('@')[0]]))
 
       return {
         ...definition,
-        awardCount: countRes.count || uniqueEarners.size,
-        earners: earnersWithNames,
+        awardCount,
+        earners: recent.map((row) => ({
+          userId: row.user_id,
+          learnerName: nameById.get(row.user_id) || 'Learner',
+          earnedAt: row.earned_at,
+        })),
+        failed: false,
       }
     } catch (err) {
       console.warn('[AchievementsService] getBadgeDetail failed:', err)
-      return { ...definition, awardCount: 0, earners: [] }
+      return { ...definition, awardCount: 0, earners: [], failed: true }
     }
   }
 
   /**
-   * Paginated certificate list (spec §5.2): learner attribution joined from
-   * the `users` table. Search + type filter + sort applied in memory.
+   * One page of certificates, newest first unless sorted otherwise. Test certificates are
+   * listed with `isTest` and left out of the numbers.
    */
   public static async getCertificates(
     search = '',
@@ -258,32 +204,13 @@ export class AchievementsService {
     sortKey: AdminCertificateSortKey = 'issuedAt',
     sortDir: 'asc' | 'desc' = 'desc'
   ): Promise<{ certificates: AdminCertificateRow[]; total: number; kpis: AdminCertificateKpis; failed: boolean }> {
-    const supabase = createServiceRoleClient()
     try {
+      const supabase = createServiceRoleClient()
       const certRows = await fetchAllRows<CertificateRow>((from, to) =>
         supabase.from('certificates').select('*').order('issued_at', { ascending: false }).order('id').range(from, to)
       )
 
-      const userMap = await this.fetchUsersByIds(
-        supabase,
-        certRows.map((c) => c.user_id)
-      )
-
-      const all: AdminCertificateRow[] = certRows.map((c) => {
-        const user = userMap.get(c.user_id)
-        return {
-          id: c.id,
-          code: c.certificate_code,
-          type: c.type,
-          learnerName: c.learner_name || this.resolveLearnerName(user, 'Learner'),
-          userId: c.user_id,
-          issuedAt: c.issued_at,
-          lessonsCompleted: c.lessons_completed,
-          modulesCompleted: c.modules_completed,
-          careerTitle: c.career_title,
-        }
-      })
-
+      const all = certRows.map(toCertificateRow)
       const filtered = filterCertificates(all, search, type)
       const sorted = sortCertificates(filtered, sortKey, sortDir)
       const { items, total } = paginate(sorted, page, pageSize)
@@ -299,42 +226,18 @@ export class AchievementsService {
     }
   }
 
-  /**
-   * Certificate detail (spec §5.3): full credential row + learner attribution
-   * + public verification URL. Returns null when the certificate does not exist.
-   */
+  /** One certificate with its public link. `null` when there is none; throws when it cannot be read. */
   public static async getCertificateDetail(id: string): Promise<AdminCertificateDetail | null> {
-    const supabase = createServiceRoleClient()
-    try {
-      const { data } = await supabase.from('certificates').select('*').eq('id', id).maybeSingle()
-      const cert = data as unknown as CertificateRow | null
-      if (!cert) return null
+    const response = await createServiceRoleClient().from('certificates').select('*').eq('id', id).maybeSingle()
+    const cert = unwrapMaybe(response, 'certificates')
+    if (!cert) return null
 
-      const { data: userData } = await supabase
-        .from('users')
-        .select('id, name, username, email')
-        .eq('id', cert.user_id)
-        .maybeSingle()
-      const user = userData as unknown as UserRow | null
-
-      const origin = (process.env.LEARNER_SITE_URL || BRAND.siteUrl).replace(/\/$/, '')
-      return {
-        id: cert.id,
-        code: cert.certificate_code,
-        type: cert.type,
-        learnerName: cert.learner_name || this.resolveLearnerName(user, 'Learner'),
-        userId: cert.user_id,
-        issuedAt: cert.issued_at,
-        lessonsCompleted: cert.lessons_completed,
-        modulesCompleted: cert.modules_completed,
-        careerTitle: cert.career_title,
-        level: cert.level,
-        totalXp: cert.total_xp,
-        verificationUrl: `${origin}/verify/${encodeURIComponent(cert.certificate_code)}`,
-      }
-    } catch (err) {
-      console.warn('[AchievementsService] getCertificateDetail failed:', err)
-      return null
+    const origin = (process.env.LEARNER_SITE_URL || BRAND.siteUrl).replace(/\/$/, '')
+    return {
+      ...toCertificateRow(cert),
+      level: cert.level,
+      totalXp: cert.total_xp,
+      verificationUrl: `${origin}/verify/${encodeURIComponent(cert.certificate_code)}`,
     }
   }
 }

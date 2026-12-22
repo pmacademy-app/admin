@@ -31,11 +31,16 @@ export default async function AdminUsersPage({ searchParams }: PageProps) {
   ])
 
   let selectedUserDetail: AdminUserDetail | null = null
+  let selectedUserFailed = false
   // Proof state is a separate loader (Admin R6 / C3); null means it failed and the drawer says so.
   let selectedUserProof: AdminUserProofSummary | null = null
   if (userId) {
     ;[selectedUserDetail, selectedUserProof] = await Promise.all([
-      AdminConsoleService.getUserDetailData(userId),
+      AdminConsoleService.getUserDetailData(userId).catch((error: unknown) => {
+        console.error('[admin] user details failed', error)
+        selectedUserFailed = true
+        return null
+      }),
       getUserProofSummary(userId),
     ])
   }
@@ -46,6 +51,7 @@ export default async function AdminUsersPage({ searchParams }: PageProps) {
       initialTotal={total}
       initialLoadFailed={Boolean(failed)}
       initialSelectedUser={selectedUserDetail}
+      initialSelectedUserFailed={selectedUserFailed}
       initialProof={selectedUserProof}
       initialSearch={search}
       initialPage={page}

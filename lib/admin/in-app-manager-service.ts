@@ -1,17 +1,25 @@
 /**
- * In-App Notification Manager Service
+ * In-app notifications an admin sends.
  *
- * Manages admin-initiated in-app notification campaigns and broadcasts.
- * Integrates with the unified server-side user filtering engine (`user-filter-query.ts`)
- * for targeting, recipient preview, and execution, and persists learner rows in `in_app_notifications`.
+ * "Send now" writes one row per person to `in_app_notifications` from here, about ten at a
+ * time. A scheduled one is sent by the learner site, which writes one person at a time and is
+ * cut off after a while, so scheduling is limited to `SCHEDULE_LIMIT` people.
  */
 
-import { createServiceRoleClient } from '@/lib/supabase'
+import { randomUUID } from 'node:crypto'
+import { RouteError } from '@/lib/api/with-route'
+import { fetchAllRows } from '@/lib/db/pagination'
+import { globalFeatureFlagService } from '@/lib/notifications/feature-flags/service'
 import { createInAppNotification } from '@/lib/notifications/in-app/service'
-import { queryUserIds } from './user-filter-query'
+import { getBatchUserNotificationPreferences } from '@/lib/notifications/preferences/defaults'
+import type { UserNotificationPreferences } from '@/lib/notifications/preferences/types'
+import type { NotificationPriorityLevel } from '@/lib/notifications/types'
+import { createServiceRoleClient } from '@/lib/supabase'
+import { actionKey } from './action-key'
+import type { RecordAudit } from './comms-route'
 import { buildIlikeOrFilter } from './search-filter'
 import type { AdminUserFilters } from './types'
-import type { NotificationPriorityLevel } from '@/lib/notifications/types'
+import { chunkIds, queryUserIds } from './user-filter-query'
 
 /* ─── Types ──────────────────────────────────────────────────────────────── */
 
@@ -72,7 +80,10 @@ export interface CreateInAppBroadcastInput {
   recipientFilters?: AdminUserFilters
   scheduledAt?: string | null
   expiresAt?: string | null
-  status?: InAppBroadcastStatus
+  /** `sending` checks the audience first. The row is saved as a draft; sending it is a separate call. */
+  status?: 'draft' | 'scheduled' | 'sending'
+  /** The number of people the admin saw. Needed for `sending`. */
+  expectedCount?: number
   createdBy?: string | null
   idempotencyKey?: string | null
 }
@@ -105,6 +116,25 @@ export interface InAppBroadcastListResult {
     scheduledCount: number
     draftCount: number
   }
+}
+
+export type InAppTarget = Pick<InAppBroadcastItem, 'audience' | 'targetUserId' | 'targetCohortId' | 'recipientFilters'>
+
+export interface ExecuteInAppResult {
+  success: true
+  status: InAppBroadcastStatus
+  isComplete: boolean
+  targeted: number
+  /** Everyone who has the notification now, earlier runs included. */
+  delivered: number
+  /** People left out because they turned these notifications off. */
+  skipped: number
+  /** Could not be written because of an error. The next run tries them again. */
+  failed: number
+  /** People nobody has tried yet. */
+  remaining: number
+  /** What to tell the admin. */
+  notice: string
 }
 
 /* ─── Helpers ────────────────────────────────────────────────────────────── */
@@ -179,12 +209,228 @@ function mapRowToItem(r: Record<string, unknown>): InAppBroadcastItem {
   }
 }
 
+/* ─── Rules ──────────────────────────────────────────────────────────────── */
+
+/** The learner site writes scheduled notifications one by one and stops at its time limit. */
+export const SCHEDULE_LIMIT = 200
+const STALE_AFTER_MS = 48 * 60 * 60 * 1000
+const PARALLEL_WRITES = 10
+/** How many people are written before checking for a cancel. */
+const CHECK_EVERY = 50
+/** Leaves room to save progress before the route's 60 second limit. */
+const RUN_BUDGET_MS = 40_000
+
+const WAITING_STATUSES: readonly InAppBroadcastStatus[] = ['draft', 'scheduled', 'paused']
+
+const now = () => new Date().toISOString()
+
+const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
+
+const notFound = () => new RouteError(404, 'NOT_FOUND', 'This notification no longer exists. Refresh the list.')
+
+const wrongStatus = (status: string, message: string) => new RouteError(409, 'INVALID_STATUS', message, { status })
+
+/** The start of the key each learner's copy is stored under. */
+const inboxKey = (broadcastId: string, userId = '') => `inapp-${broadcastId}-${userId}`
+
+/** The broadcast a learner's copy belongs to. The key is `inapp-<36 character id>-<user id>`. */
+const broadcastIdOf = (key: string) => key.slice('inapp-'.length, 'inapp-'.length + 36)
+
+function assertFuture(scheduledAt: string): void {
+  if (!(Date.parse(scheduledAt) > Date.now())) {
+    throw new RouteError(400, 'VALIDATION', 'Pick a date and time in the future.')
+  }
+}
+
+function assertNotEmpty(currentCount: number): void {
+  if (currentCount > 0) return
+  throw new RouteError(409, 'AUDIENCE_EMPTY', 'Nobody matches this audience. Change it and try again.', { currentCount })
+}
+
+/** One named person needs no count; any other audience can grow after the admin saw it. */
+function assertConfirmed(target: InAppTarget, currentCount: number, expectedCount?: number): void {
+  assertNotEmpty(currentCount)
+  if (target.audience === 'individual') return
+  if (expectedCount !== undefined && currentCount <= expectedCount) return
+  throw new RouteError(
+    409,
+    'AUDIENCE_CHANGED',
+    `This notification would go to ${people(currentCount)}. Check the number and confirm it to continue.`,
+    { currentCount, ...(expectedCount === undefined ? {} : { expectedCount }) }
+  )
+}
+
+async function assertSchedulable(target: InAppTarget): Promise<void> {
+  const currentCount = (await InAppManagerService.resolveRecipients(target)).length
+  assertNotEmpty(currentCount)
+  if (currentCount <= SCHEDULE_LIMIT) return
+  throw new RouteError(
+    409,
+    'AUDIENCE_TOO_LARGE',
+    `A scheduled notification can go to at most ${SCHEDULE_LIMIT} people, and this one would go to ${currentCount}. Send it now instead, or choose a smaller audience.`,
+    { currentCount, limit: SCHEDULE_LIMIT }
+  )
+}
+
+function assertNotStale(broadcast: InAppBroadcastItem, isConfirmed?: boolean): void {
+  if (isConfirmed || !['sending', 'paused', 'failed'].includes(broadcast.status)) return
+  if (Date.now() - Date.parse(broadcast.updatedAt) < STALE_AFTER_MS) return
+  throw new RouteError(
+    409,
+    'STALE_BROADCAST',
+    'This notification has been waiting for more than 48 hours. Confirm that you still want to send it.',
+    { startedAt: broadcast.updatedAt }
+  )
+}
+
+/* ─── Reads and writes ───────────────────────────────────────────────────── */
+
+async function loadBroadcast(id: string): Promise<InAppBroadcastItem | null> {
+  const { data, error } = await createServiceRoleClient().from('in_app_broadcasts').select('*').eq('id', id).maybeSingle()
+  if (error) throw new Error(`The notification could not be read: ${error.message}`)
+  return data && mapRowToItem(data as unknown as Record<string, unknown>)
+}
+
+async function requireBroadcast(id: string): Promise<InAppBroadcastItem> {
+  const broadcast = await loadBroadcast(id)
+  if (!broadcast) throw notFound()
+  return broadcast
+}
+
+/** Changes a broadcast only while it has one of these statuses. False when it did not. */
+async function updateWhile(
+  id: string,
+  statuses: readonly InAppBroadcastStatus[],
+  patch: Record<string, unknown>
+): Promise<boolean> {
+  const { count, error } = await createServiceRoleClient()
+    .from('in_app_broadcasts')
+    .update({ ...patch, updated_at: now() } as never, { count: 'exact' })
+    .eq('id', id)
+    .in('status', [...statuses])
+  if (error) throw new Error(`The notification could not be saved: ${error.message}`)
+  return Boolean(count)
+}
+
+async function loadPeopleWithCopy(broadcastId: string): Promise<Set<string>> {
+  const rows = await fetchAllRows<{ user_id: string }>((from, to) =>
+    createServiceRoleClient()
+      .from('in_app_notifications')
+      .select('user_id')
+      .like('idempotency_key', `${inboxKey(broadcastId)}%`)
+      .order('id')
+      .range(from, to)
+  )
+  return new Set(rows.map((row) => row.user_id))
+}
+
+interface SendCounts {
+  delivered: number
+  read: number
+}
+
+/**
+ * Deliveries and reads per broadcast. Reads are counted from the learners' own rows; the stored
+ * number only wins when it is higher, which happens once old rows have expired.
+ */
+async function loadCounts(
+  rows: Array<{ id: string; total_delivered: number; total_read: number }>
+): Promise<Map<string, SendCounts>> {
+  const readRows = await fetchAllRows<{ idempotency_key: string | null }>((from, to) =>
+    createServiceRoleClient()
+      .from('in_app_notifications')
+      .select('idempotency_key')
+      .like('idempotency_key', 'inapp-%')
+      .eq('is_read', true)
+      .order('id')
+      .range(from, to)
+  )
+  const reads = new Map<string, number>()
+  for (const { idempotency_key } of readRows) {
+    const id = broadcastIdOf(idempotency_key ?? '')
+    reads.set(id, (reads.get(id) ?? 0) + 1)
+  }
+  return new Map(
+    rows.map((row) => {
+      const read = Math.max(row.total_read, reads.get(row.id) ?? 0)
+      return [row.id, { read, delivered: Math.max(row.total_delivered, read) }]
+    })
+  )
+}
+
+/** Keeps the read counts after the learners' rows expire. The list is still right if this fails. */
+async function storeReadCounts(
+  rows: Array<{ id: string; total_read: number }>,
+  counts: Map<string, SendCounts>
+): Promise<void> {
+  const changed = rows.filter((row) => counts.get(row.id)!.read > row.total_read)
+  const results = await Promise.all(
+    changed.map((row) =>
+      createServiceRoleClient().from('in_app_broadcasts').update({ total_read: counts.get(row.id)!.read }).eq('id', row.id)
+    )
+  )
+  const failed = results.find((result) => result.error)
+  if (failed) console.error('[InAppManagerService] Read counts were not stored:', failed.error?.message)
+}
+
+const readRate = ({ delivered, read }: SendCounts) => (delivered > 0 ? Math.round((read / delivered) * 100) : 0)
+
+/* ─── Sending ────────────────────────────────────────────────────────────── */
+
+interface RunTally {
+  delivered: number
+  skipped: number
+  failed: number
+  remaining: number
+}
+
+async function writeForPerson(
+  broadcast: InAppBroadcastItem,
+  userId: string,
+  preferences: UserNotificationPreferences | undefined
+): Promise<'delivered' | 'skipped' | 'failed'> {
+  const result = await createInAppNotification({
+    userId,
+    idempotencyKey: inboxKey(broadcast.id, userId),
+    category: broadcast.category,
+    title: broadcast.title,
+    body: broadcast.body,
+    actionUrl: broadcast.actionUrl || undefined,
+    priority: mapPriorityToMatrixKey(broadcast.priority),
+    preloadedPreferences: preferences,
+  })
+  if (result.success) return 'delivered'
+  return result.reason?.startsWith('user_disabled_') ? 'skipped' : 'failed'
+}
+
+/** Writes for the given people until everyone is done, time is up, or the broadcast is cancelled. */
+async function writeAudience(broadcast: InAppBroadcastItem, userIds: string[], deadline: number): Promise<RunTally> {
+  const tally: RunTally = { delivered: 0, skipped: 0, failed: 0, remaining: userIds.length }
+  for (const ids of chunkIds(userIds, CHECK_EVERY)) {
+    if (Date.now() > deadline || (await loadBroadcast(broadcast.id))?.status !== 'sending') return tally
+    const preferences = await getBatchUserNotificationPreferences(createServiceRoleClient(), ids, { strict: true })
+    for (const group of chunkIds(ids, PARALLEL_WRITES)) {
+      const outcomes = await Promise.all(group.map((id) => writeForPerson(broadcast, id, preferences.get(id))))
+      for (const outcome of outcomes) tally[outcome] += 1
+      tally.remaining -= group.length
+    }
+  }
+  return tally
+}
+
+function describeRun(status: InAppBroadcastStatus, delivered: number, tally: RunTally): string {
+  if (status === 'cancelled') return `Cancelled while it was being sent. ${people(delivered)} already received it.`
+  const parts = [`Delivered to ${people(delivered)}.`]
+  if (tally.skipped > 0) parts.push(`${people(tally.skipped)} left out because they turned these notifications off.`)
+  if (tally.failed > 0) parts.push(`${people(tally.failed)} did not get it because of an error. Send again to retry them.`)
+  if (tally.remaining > 0) parts.push(`${people(tally.remaining)} still to go. Send again to continue.`)
+  return parts.join(' ')
+}
+
 /* ─── Service ────────────────────────────────────────────────────────────── */
 
 export class InAppManagerService {
-  /**
-   * Returns a paginated list of all in-app notifications/broadcasts with metrics.
-   */
+  /** One page of notifications, newest first, with the totals of all of them. */
   static async listBroadcasts(
     page = 1,
     pageSize = 25,
@@ -194,601 +440,326 @@ export class InAppManagerService {
     const supabase = createServiceRoleClient()
     const offset = (page - 1) * pageSize
 
-    try {
-      let q = supabase
-        .from('in_app_broadcasts')
-        .select('*', { count: 'exact' })
-        .order('created_at', { ascending: false })
+    let q = supabase
+      .from('in_app_broadcasts')
+      .select('*', { count: 'exact' })
+      .order('created_at', { ascending: false })
+      .order('id')
 
-      if (status && status !== 'all') {
-        q = q.eq('status', status)
-      }
+    if (status && status !== 'all') q = q.eq('status', status)
+    if (search && search.trim()) q = q.or(buildIlikeOrFilter(['title', 'body'], search))
 
-      if (search && search.trim()) {
-        q = q.or(buildIlikeOrFilter(['title', 'body'], search))
-      }
+    const { data, count, error } = await q.range(offset, offset + pageSize - 1)
+    if (error) throw new Error(`In-app notifications could not be read: ${error.message}`)
 
-      const { data, count, error } = await q.range(offset, offset + pageSize - 1)
-      if (error) throw error
+    const summaries = await fetchAllRows<{ id: string; status: string; total_delivered: number; total_read: number }>(
+      (from, to) =>
+        supabase.from('in_app_broadcasts').select('id, status, total_delivered, total_read').order('id').range(from, to)
+    )
+    const counts = await loadCounts(summaries)
+    await storeReadCounts(summaries, counts)
 
-      const total = count ?? 0
-      const items = (data || []).map((r) => mapRowToItem(r as unknown as Record<string, unknown>))
-
-      // Recalculate read counts dynamically for completed broadcasts
-      for (const item of items) {
-        if (item.status === 'completed' && item.totalDelivered > 0) {
-          try {
-            const { count: readCount } = await supabase
-              .from('in_app_notifications')
-              .select('id', { count: 'exact', head: true })
-              .like('idempotency_key', `inapp-${item.id}-%`)
-              .eq('is_read', true)
-
-            if (typeof readCount === 'number' && readCount !== item.totalRead) {
-              item.totalRead = readCount
-              item.readRate = item.totalDelivered > 0 ? Math.round((readCount / item.totalDelivered) * 100) : 0
-              // Asynchronously update in_app_broadcasts record
-              void supabase
-                .from('in_app_broadcasts')
-                .update({ total_read: readCount, updated_at: new Date().toISOString() })
-                .eq('id', item.id)
-            }
-          } catch {
-            // Keep existing totalRead
-          }
-        }
-      }
-
-      const metrics = await this.getSummaryMetrics()
-
-      return {
-        broadcasts: items,
-        total,
-        page,
-        pageSize,
-        totalPages: Math.max(1, Math.ceil(total / pageSize)),
-        metrics,
-      }
-    } catch (err) {
-      console.error('[InAppManagerService.listBroadcasts] Error:', err)
-      return {
-        broadcasts: [],
-        total: 0,
-        page,
-        pageSize,
-        totalPages: 1,
-        metrics: {
-          totalCreated: 0,
-          totalDelivered: 0,
-          totalRead: 0,
-          averageReadRate: 0,
-          scheduledCount: 0,
-          draftCount: 0,
-        },
-      }
+    const totals = { delivered: 0, read: 0 }
+    for (const { delivered, read } of counts.values()) {
+      totals.delivered += delivered
+      totals.read += read
     }
-  }
-
-  /**
-   * Computes aggregated summary KPIs across all in-app broadcasts.
-   */
-  static async getSummaryMetrics(): Promise<{
-    totalCreated: number
-    totalDelivered: number
-    totalRead: number
-    averageReadRate: number
-    scheduledCount: number
-    draftCount: number
-  }> {
-    const supabase = createServiceRoleClient()
-    try {
-      const { data, error } = await supabase
-        .from('in_app_broadcasts')
-        .select('status, total_delivered, total_read')
-
-      if (error || !data) {
+    const total = count ?? 0
+    return {
+      broadcasts: (data ?? []).map((row) => {
+        const item = mapRowToItem(row as unknown as Record<string, unknown>)
+        const itemCounts = counts.get(item.id) ?? { delivered: item.totalDelivered, read: item.totalRead }
         return {
-          totalCreated: 0,
-          totalDelivered: 0,
-          totalRead: 0,
-          averageReadRate: 0,
-          scheduledCount: 0,
-          draftCount: 0,
+          ...item,
+          totalDelivered: itemCounts.delivered,
+          totalRead: itemCounts.read,
+          readRate: readRate(itemCounts),
         }
-      }
-
-      let totalDelivered = 0
-      let totalRead = 0
-      let scheduledCount = 0
-      let draftCount = 0
-
-      for (const row of data) {
-        if (row.status === 'scheduled') scheduledCount++
-        if (row.status === 'draft') draftCount++
-        totalDelivered += Number(row.total_delivered) || 0
-        totalRead += Number(row.total_read) || 0
-      }
-
-      const averageReadRate =
-        totalDelivered > 0 ? Math.round((totalRead / totalDelivered) * 100) : 0
-
-      return {
-        totalCreated: data.length,
-        totalDelivered,
-        totalRead,
-        averageReadRate,
-        scheduledCount,
-        draftCount,
-      }
-    } catch {
-      return {
-        totalCreated: 0,
-        totalDelivered: 0,
-        totalRead: 0,
-        averageReadRate: 0,
-        scheduledCount: 0,
-        draftCount: 0,
-      }
+      }),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      metrics: {
+        totalCreated: summaries.length,
+        totalDelivered: totals.delivered,
+        totalRead: totals.read,
+        averageReadRate: readRate(totals),
+        scheduledCount: summaries.filter((row) => row.status === 'scheduled').length,
+        draftCount: summaries.filter((row) => row.status === 'draft').length,
+      },
     }
   }
 
-  /**
-   * Fetches a single in-app broadcast by ID.
-   */
   static async getBroadcast(id: string): Promise<InAppBroadcastItem | null> {
-    const supabase = createServiceRoleClient()
-    try {
-      const { data, error } = await supabase
-        .from('in_app_broadcasts')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle()
-
-      if (error || !data) return null
-      return mapRowToItem(data as unknown as Record<string, unknown>)
-    } catch {
-      return null
-    }
+    return loadBroadcast(id)
   }
 
   /**
-   * Creates a new in-app notification campaign (Draft, Scheduled, or Immediate).
+   * Saves a draft or a scheduled notification. The same request within ten minutes returns the
+   * row it made the first time, so a double click or a retry cannot send twice.
    */
   static async createBroadcast(input: CreateInAppBroadcastInput): Promise<InAppBroadcastItem> {
-    const supabase = createServiceRoleClient()
-    const priority = input.priority || 'medium'
-    const priorityNum = mapPriorityLevelToNumber(priority)
-    const idempotencyKey =
-      input.idempotencyKey || `inapp-bcast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const { expectedCount, idempotencyKey, ...content } = input
+    const target: InAppTarget = {
+      audience: input.audience || 'all',
+      targetUserId: (input.audience === 'individual' && input.targetUserId) || null,
+      targetCohortId: (input.audience === 'cohort' && input.targetCohortId) || null,
+      recipientFilters: input.recipientFilters || {},
+    }
+    if (input.scheduledAt) {
+      assertFuture(input.scheduledAt)
+      await assertSchedulable(target)
+    } else if (input.status === 'sending') {
+      assertConfirmed(target, (await this.resolveRecipients(target)).length, expectedCount)
+    }
 
-    const isImmediate = input.status === 'sending' || input.status === 'completed'
-    const initialStatus: InAppBroadcastStatus = input.scheduledAt
-      ? 'scheduled'
-      : isImmediate
-      ? 'draft'
-      : (input.status || 'draft')
-
-    const payload = {
+    const row = {
       title: input.title.trim(),
       body: input.body.trim(),
       category: input.category || 'announcement',
-      priority: priorityNum,
+      priority: mapPriorityLevelToNumber(input.priority || 'medium'),
       action_url: input.actionUrl?.trim() || null,
-      audience: input.audience || 'all',
-      target_user_id: input.audience === 'individual' ? input.targetUserId || null : null,
-      target_cohort_id: input.audience === 'cohort' ? input.targetCohortId || null : null,
-      recipient_filters: input.recipientFilters || {},
-      status: initialStatus,
+      audience: target.audience,
+      target_user_id: target.targetUserId,
+      target_cohort_id: target.targetCohortId,
+      recipient_filters: target.recipientFilters,
+      status: input.scheduledAt ? 'scheduled' : 'draft',
       scheduled_at: input.scheduledAt || null,
       expires_at: input.expiresAt || null,
-      total_targeted: 0,
-      total_delivered: 0,
-      total_read: 0,
       created_by: input.createdBy || null,
-      idempotency_key: idempotencyKey,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
     }
+    const insert = (key: string) =>
+      createServiceRoleClient()
+        .from('in_app_broadcasts')
+        .insert({ ...row, idempotency_key: key } as never)
+        .select()
+        .single()
 
-    const { data, error } = await supabase
-      .from('in_app_broadcasts')
-      .insert(payload as never)
-      .select()
-      .single()
-
-    if (error || !data) {
-      throw new Error(error?.message || 'Failed to create in-app broadcast')
+    const key = idempotencyKey || actionKey('inapp-bcast', content)
+    let { data, error } = await insert(key)
+    if (error?.code === '23505') {
+      const { data: earlier, error: readError } = await createServiceRoleClient()
+        .from('in_app_broadcasts')
+        .select('*')
+        .eq('idempotency_key', key)
+        .single()
+      if (readError) throw new Error(`The notification could not be saved: ${readError.message}`)
+      const existing = mapRowToItem(earlier as unknown as Record<string, unknown>)
+      if (idempotencyKey || existing.status !== 'cancelled') return existing
+      ;({ data, error } = await insert(`${key}-${randomUUID()}`))
     }
-
-    const item = mapRowToItem(data as unknown as Record<string, unknown>)
-
-    // If status is immediate execution requested, trigger dispatch right away
-    if (isImmediate) {
-      const execRes = await this.executeBroadcast(item.id)
-      if (!execRes.success && execRes.error) {
-        console.error('[InAppManagerService.createBroadcast] Execution failed:', execRes.error)
-      }
-      const updated = await this.getBroadcast(item.id)
-      return updated || item
-    }
-
-    return item
-  }
-
-  /**
-   * Updates an existing in-app notification (Draft, Scheduled, Paused, or Delivered/Completed).
-   * When modifying a delivered broadcast, changes to title/body/category/actionUrl/priority
-   * are synchronized to all matching rows in learner inboxes.
-   */
-  static async updateBroadcast(
-    id: string,
-    input: UpdateInAppBroadcastInput
-  ): Promise<InAppBroadcastItem> {
-    const supabase = createServiceRoleClient()
-    const existing = await this.getBroadcast(id)
-    if (!existing) throw new Error('In-app broadcast not found.')
-
-    if (existing.status === 'cancelled') {
-      throw new Error(`Cannot modify cancelled broadcast.`)
-    }
-
-    const updatePayload: Record<string, unknown> = {
-      updated_at: new Date().toISOString(),
-    }
-
-    if (input.title !== undefined) updatePayload.title = input.title.trim()
-    if (input.body !== undefined) updatePayload.body = input.body.trim()
-    if (input.category !== undefined) updatePayload.category = input.category
-    if (input.priority !== undefined) {
-      updatePayload.priority = mapPriorityLevelToNumber(input.priority)
-    }
-    if (input.actionUrl !== undefined) updatePayload.action_url = input.actionUrl?.trim() || null
-    if (input.audience !== undefined && ['draft', 'scheduled'].includes(existing.status)) {
-      updatePayload.audience = input.audience
-    }
-    if (input.targetUserId !== undefined && ['draft', 'scheduled'].includes(existing.status)) {
-      updatePayload.target_user_id = input.targetUserId
-    }
-    if (input.targetCohortId !== undefined && ['draft', 'scheduled'].includes(existing.status)) {
-      updatePayload.target_cohort_id = input.targetCohortId
-    }
-    if (input.recipientFilters !== undefined && ['draft', 'scheduled'].includes(existing.status)) {
-      updatePayload.recipient_filters = input.recipientFilters
-    }
-    if (input.scheduledAt !== undefined) {
-      updatePayload.scheduled_at = input.scheduledAt
-      if (input.scheduledAt && existing.status === 'draft') {
-        updatePayload.status = 'scheduled'
-      }
-    }
-    if (input.expiresAt !== undefined) updatePayload.expires_at = input.expiresAt
-
-    const { data, error } = await supabase
-      .from('in_app_broadcasts')
-      .update(updatePayload as never)
-      .eq('id', id)
-      .select()
-      .single()
-
-    if (error || !data) {
-      throw new Error(error?.message || 'Failed to update in-app broadcast')
-    }
-
-    // If the notification was already delivered, synchronize changes to learner inboxes
-    if (existing.totalDelivered > 0) {
-      const notifPatch: Record<string, unknown> = {}
-      if (input.title !== undefined) notifPatch.title = input.title.trim()
-      if (input.body !== undefined) notifPatch.body = input.body.trim()
-      if (input.category !== undefined) notifPatch.category = input.category
-      if (input.actionUrl !== undefined) notifPatch.action_url = input.actionUrl?.trim() || null
-      if (input.priority !== undefined) {
-        notifPatch.priority = mapPriorityLevelToNumber(input.priority)
-      }
-
-      if (Object.keys(notifPatch).length > 0) {
-        await supabase
-          .from('in_app_notifications')
-          .update(notifPatch as never)
-          .like('idempotency_key', `inapp-${id}-%`)
-      }
-    }
-
+    if (error || !data) throw new Error(`The notification could not be saved: ${error?.message ?? 'no row returned'}`)
     return mapRowToItem(data as unknown as Record<string, unknown>)
   }
 
   /**
-   * Deletes a draft, cancelled, or failed in-app broadcast.
+   * Changes a notification. One that was already delivered also changes in the learners'
+   * inboxes. Its audience and time can only change while it is waiting.
    */
-  static async deleteBroadcast(id: string): Promise<{ success: boolean; error?: string }> {
-    const supabase = createServiceRoleClient()
-    try {
-      const existing = await this.getBroadcast(id)
-      if (!existing) return { success: false, error: 'Broadcast not found.' }
-      if (!['draft', 'cancelled', 'failed'].includes(existing.status)) {
-        return { success: false, error: 'Only draft, cancelled, or failed broadcasts can be deleted.' }
-      }
+  static async updateBroadcast(id: string, input: UpdateInAppBroadcastInput): Promise<InAppBroadcastItem> {
+    const existing = await requireBroadcast(id)
+    if (existing.status === 'cancelled') {
+      throw wrongStatus(existing.status, 'A cancelled notification cannot be changed. Create a new one instead.')
+    }
+    const isWaiting = WAITING_STATUSES.includes(existing.status)
 
-      const { error } = await supabase.from('in_app_broadcasts').delete().eq('id', id)
-      if (error) throw error
-      return { success: true }
-    } catch (err) {
-      return { success: false, error: err instanceof Error ? err.message : 'Delete failed' }
+    const content: Record<string, unknown> = {}
+    if (input.title !== undefined) content.title = input.title.trim()
+    if (input.body !== undefined) content.body = input.body.trim()
+    if (input.category !== undefined) content.category = input.category
+    if (input.actionUrl !== undefined) content.action_url = input.actionUrl?.trim() || null
+    if (input.priority !== undefined) content.priority = mapPriorityLevelToNumber(input.priority)
+
+    const patch: Record<string, unknown> = { ...content }
+    if (input.expiresAt !== undefined) patch.expires_at = input.expiresAt
+    if (isWaiting) Object.assign(patch, await this.planWaitingChanges(existing, input))
+
+    const wasSaved = await updateWhile(id, [existing.status], patch)
+    if (!wasSaved) throw wrongStatus(existing.status, 'This notification just changed. Refresh and try again.')
+
+    if (!isWaiting && Object.keys(content).length > 0) {
+      const { error } = await createServiceRoleClient()
+        .from('in_app_notifications')
+        .update(content as never)
+        .like('idempotency_key', `${inboxKey(id)}%`)
+      if (error) {
+        console.error('[InAppManagerService] Inbox copies not updated:', { id, reason: error.message })
+        throw new RouteError(
+          503,
+          'INBOX_NOT_UPDATED',
+          'The notification is saved, but learners who already have it still see the old text. Save it again in a minute.'
+        )
+      }
+    }
+    return requireBroadcast(id)
+  }
+
+  /** Audience and time changes, checked against what the learner site can send. */
+  private static async planWaitingChanges(
+    existing: InAppBroadcastItem,
+    input: UpdateInAppBroadcastInput
+  ): Promise<Record<string, unknown>> {
+    const target: InAppTarget = {
+      audience: input.audience ?? existing.audience,
+      targetUserId: input.targetUserId === undefined ? existing.targetUserId : input.targetUserId,
+      targetCohortId: input.targetCohortId === undefined ? existing.targetCohortId : input.targetCohortId,
+      recipientFilters: input.recipientFilters ?? existing.recipientFilters,
+    }
+    const patch: Record<string, unknown> = {
+      audience: target.audience,
+      target_user_id: target.targetUserId,
+      target_cohort_id: target.targetCohortId,
+      recipient_filters: target.recipientFilters,
+    }
+    if (input.scheduledAt === undefined) {
+      if (existing.scheduledAt) await assertSchedulable(target)
+      return patch
+    }
+    patch.scheduled_at = input.scheduledAt
+    if (!input.scheduledAt) return { ...patch, status: 'draft' }
+
+    // The edit form sends the stored time back without its seconds, so compare whole minutes.
+    const minute = (value: string | null) => Math.floor(Date.parse(value ?? '') / 60_000)
+    if (minute(input.scheduledAt) !== minute(existing.scheduledAt)) assertFuture(input.scheduledAt)
+    await assertSchedulable(target)
+    return existing.status === 'draft' ? { ...patch, status: 'scheduled' } : patch
+  }
+
+  /** Deletes one that is a draft, cancelled or failed. Copies learners already have stay. */
+  static async deleteBroadcast(id: string, recordAudit?: RecordAudit): Promise<void> {
+    const deletable: readonly InAppBroadcastStatus[] = ['draft', 'cancelled', 'failed']
+    const refusal = 'Only a draft, cancelled or failed notification can be deleted. Cancel this one first.'
+    const existing = await requireBroadcast(id)
+    if (!deletable.includes(existing.status)) throw wrongStatus(existing.status, refusal)
+    await recordAudit?.({ title: existing.title })
+
+    const { count, error } = await createServiceRoleClient()
+      .from('in_app_broadcasts')
+      .delete({ count: 'exact' })
+      .eq('id', id)
+      .in('status', [...deletable])
+    if (error) throw new Error(`The notification could not be deleted: ${error.message}`)
+    if (!count) throw wrongStatus(existing.status, refusal)
+  }
+
+  /** Cancels anything that is not finished. A send that is running stops within a few seconds. */
+  static async cancelBroadcast(id: string): Promise<void> {
+    const wasCancelled = await updateWhile(id, [...WAITING_STATUSES, 'sending', 'failed', 'cancelled'], {
+      status: 'cancelled',
+      scheduled_at: null,
+    })
+    if (wasCancelled) return
+    const { status } = await requireBroadcast(id)
+    throw wrongStatus(status, 'This notification was already delivered, so there is nothing to cancel.')
+  }
+
+  static async pauseBroadcast(id: string): Promise<void> {
+    if (await updateWhile(id, ['scheduled', 'paused'], { status: 'paused' })) return
+    const { status } = await requireBroadcast(id)
+    throw wrongStatus(status, 'Only a scheduled notification can be paused.')
+  }
+
+  static async resumeBroadcast(id: string): Promise<void> {
+    const existing = await requireBroadcast(id)
+    if (existing.status !== 'paused') throw wrongStatus(existing.status, 'Only a paused notification can be resumed.')
+    if (!existing.scheduledAt || Date.parse(existing.scheduledAt) <= Date.now()) {
+      throw new RouteError(
+        409,
+        'SCHEDULE_PASSED',
+        'The scheduled time has passed. Edit the notification and pick a new time, or send it now.',
+        { scheduledAt: existing.scheduledAt }
+      )
+    }
+    await assertSchedulable(existing)
+    if (!(await updateWhile(id, ['paused'], { status: 'scheduled' }))) {
+      throw wrongStatus(existing.status, 'This notification just changed. Refresh and try again.')
     }
   }
 
-  /**
-   * Schedules an in-app notification for future dispatch.
-   */
-  static async scheduleBroadcast(
-    id: string,
-    scheduledAt: string
-  ): Promise<{ success: boolean; error?: string }> {
-    const supabase = createServiceRoleClient()
-    try {
-      const existing = await this.getBroadcast(id)
-      if (!existing) return { success: false, error: 'Broadcast not found.' }
-      if (!['draft', 'scheduled'].includes(existing.status)) {
-        return { success: false, error: `Cannot schedule broadcast in '${existing.status}' status.` }
-      }
-
-      const { error } = await supabase
-        .from('in_app_broadcasts')
-        .update({ status: 'scheduled', scheduled_at: scheduledAt, updated_at: new Date().toISOString() })
-        .eq('id', id)
-
-      if (error) throw error
-      return { success: true }
-    } catch (err) {
-      return { success: false, error: err instanceof Error ? err.message : 'Schedule failed' }
-    }
-  }
-
-  /**
-   * Cancels a scheduled, paused, or sending/failed in-app notification.
-   */
-  static async cancelBroadcast(id: string): Promise<{ success: boolean; error?: string }> {
-    const supabase = createServiceRoleClient()
-    try {
-      const existing = await this.getBroadcast(id)
-      if (!existing) return { success: false, error: 'Broadcast not found.' }
-      if (!['scheduled', 'draft', 'paused', 'sending', 'failed'].includes(existing.status)) {
-        return { success: false, error: `Cannot cancel broadcast in '${existing.status}' status.` }
-      }
-
-      const { error } = await supabase
-        .from('in_app_broadcasts')
-        .update({ status: 'cancelled', scheduled_at: null, updated_at: new Date().toISOString() })
-        .eq('id', id)
-
-      if (error) throw error
-      return { success: true }
-    } catch (err) {
-      return { success: false, error: err instanceof Error ? err.message : 'Cancellation failed' }
-    }
-  }
-
-  /**
-   * Pauses a scheduled in-app notification.
-   */
-  static async pauseBroadcast(id: string): Promise<{ success: boolean; error?: string }> {
-    const supabase = createServiceRoleClient()
-    try {
-      const existing = await this.getBroadcast(id)
-      if (!existing) return { success: false, error: 'Broadcast not found.' }
-      if (existing.status !== 'scheduled') {
-        return { success: false, error: 'Only scheduled broadcasts can be paused.' }
-      }
-
-      const { error } = await supabase
-        .from('in_app_broadcasts')
-        .update({ status: 'paused', updated_at: new Date().toISOString() })
-        .eq('id', id)
-
-      if (error) throw error
-      return { success: true }
-    } catch (err) {
-      return { success: false, error: err instanceof Error ? err.message : 'Pause failed' }
-    }
-  }
-
-  /**
-   * Resumes a paused in-app notification back to scheduled state.
-   */
-  static async resumeBroadcast(id: string): Promise<{ success: boolean; error?: string }> {
-    const supabase = createServiceRoleClient()
-    try {
-      const existing = await this.getBroadcast(id)
-      if (!existing) return { success: false, error: 'Broadcast not found.' }
-      if (existing.status !== 'paused') {
-        return { success: false, error: 'Only paused broadcasts can be resumed.' }
-      }
-
-      const { error } = await supabase
-        .from('in_app_broadcasts')
-        .update({ status: 'scheduled', updated_at: new Date().toISOString() })
-        .eq('id', id)
-
-      if (error) throw error
-      return { success: true }
-    } catch (err) {
-      return { success: false, error: err instanceof Error ? err.message : 'Resume failed' }
-    }
-  }
-
-  /**
-   * Resolves target recipient user IDs for an in-app broadcast based on audience selection.
-   */
-  static async resolveRecipients(broadcast: InAppBroadcastItem): Promise<string[]> {
-    const supabase = createServiceRoleClient()
-
-    if (broadcast.audience === 'individual') {
-      return broadcast.targetUserId ? [broadcast.targetUserId] : []
+  /** The people a notification goes to. Throws when they cannot be read. */
+  static async resolveRecipients(target: InAppTarget): Promise<string[]> {
+    if (target.audience === 'individual') {
+      if (!target.targetUserId) return []
+      const { data, error } = await createServiceRoleClient()
+        .from('users')
+        .select('id')
+        .eq('id', target.targetUserId)
+        .maybeSingle()
+      if (error) throw new Error(`The account could not be read: ${error.message}`)
+      return data ? [data.id] : []
     }
 
-    if (broadcast.audience === 'cohort') {
-      if (!broadcast.targetCohortId) return []
-      const { data } = await supabase
-        .from('cohort_members')
-        .select('user_id')
-        .eq('cohort_id', broadcast.targetCohortId)
-
-      return ((data || []) as Array<{ user_id: string }>).map((m) => m.user_id)
+    if (target.audience === 'cohort') {
+      const cohortId = target.targetCohortId
+      if (!cohortId) return []
+      const members = await fetchAllRows<{ user_id: string }>((from, to) =>
+        createServiceRoleClient()
+          .from('cohort_members')
+          .select('user_id')
+          .eq('cohort_id', cohortId)
+          .order('user_id')
+          .range(from, to)
+      )
+      return members.map((member) => member.user_id)
     }
 
-    if (broadcast.audience === 'filtered') {
-      const { userIds } = await queryUserIds(broadcast.recipientFilters || {})
-      return userIds
-    }
-
-    // Default 'all': query all active users using empty filter definition
-    const { userIds } = await queryUserIds({})
+    const { userIds } = await queryUserIds(target.audience === 'filtered' ? target.recipientFilters : {})
     return userIds
   }
 
   /**
-   * Executes immediate delivery of an in-app notification broadcast.
+   * Sends a notification to everyone who does not have it yet. Safe to run again after a
+   * timeout or an error: the database allows one copy per person.
    */
   static async executeBroadcast(
-    id: string
-  ): Promise<{ success: boolean; targeted: number; delivered: number; error?: string }> {
-    const supabase = createServiceRoleClient()
-
-    // 1. Fetch & lock broadcast
-    const broadcast = await this.getBroadcast(id)
-    if (!broadcast) return { success: false, targeted: 0, delivered: 0, error: 'Broadcast not found.' }
-
-    if (broadcast.status === 'completed') {
-      return {
-        success: false,
-        targeted: broadcast.totalTargeted,
-        delivered: broadcast.totalDelivered,
-        error: 'Broadcast is already completed.',
-      }
+    id: string,
+    options: { expectedCount?: number; confirmStale?: boolean; recordAudit?: RecordAudit } = {}
+  ): Promise<ExecuteInAppResult> {
+    const deadline = Date.now() + RUN_BUDGET_MS
+    const broadcast = await requireBroadcast(id)
+    if (broadcast.status === 'completed' || broadcast.status === 'cancelled') {
+      throw wrongStatus(broadcast.status, 'This notification is already over. Create a new one to send again.')
     }
-
-    if (broadcast.status === 'cancelled') {
-      return {
-        success: false,
-        targeted: broadcast.totalTargeted,
-        delivered: broadcast.totalDelivered,
-        error: 'Cannot execute cancelled broadcast.',
-      }
+    assertNotStale(broadcast, options.confirmStale)
+    if (!(await globalFeatureFlagService.isEnabledAsync('IN_APP_NOTIFICATIONS_ENABLED'))) {
+      throw new RouteError(409, 'IN_APP_SWITCHED_OFF', 'In-app notifications are switched off. Turn them on in Settings under Feature flags, then try again.')
     }
+    const recipientIds = await this.resolveRecipients(broadcast)
+    const targeted = recipientIds.length
+    assertConfirmed(broadcast, targeted, options.expectedCount)
+    await options.recordAudit?.({ recipientCount: targeted, previousStatus: broadcast.status })
 
-    // Set status to 'sending'
-    await supabase
-      .from('in_app_broadcasts')
-      .update({ status: 'sending', updated_at: new Date().toISOString() })
-      .eq('id', id)
+    const isMine = await updateWhile(id, [broadcast.status], { status: 'sending', total_targeted: targeted })
+    if (!isMine) throw wrongStatus(broadcast.status, 'This notification just changed. Refresh to see where it is.')
 
-    try {
-      // 2. Resolve recipients via unified filtering engine
-      const recipientIds = await this.resolveRecipients(broadcast)
-      const targetedCount = recipientIds.length
+    const alreadyDelivered = await loadPeopleWithCopy(id)
+    const tally = await writeAudience(broadcast, recipientIds.filter((userId) => !alreadyDelivered.has(userId)), deadline)
+    const delivered = alreadyDelivered.size + tally.delivered
 
-      if (targetedCount === 0) {
-        await supabase
-          .from('in_app_broadcasts')
-          .update({
-            status: 'completed',
-            sent_at: new Date().toISOString(),
-            total_targeted: 0,
-            total_delivered: 0,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', id)
+    const isDone = tally.failed === 0 && tally.remaining === 0
+    const wasSaved = await updateWhile(id, ['sending'], {
+      status: isDone ? 'completed' : 'sending',
+      sent_at: isDone ? now() : null,
+      total_delivered: delivered,
+    })
+    if (!wasSaved) await updateWhile(id, ['cancelled'], { total_delivered: delivered })
+    const status = wasSaved ? (isDone ? 'completed' : 'sending') : 'cancelled'
+    const notice = describeRun(status, delivered, tally)
 
-        return { success: true, targeted: 0, delivered: 0 }
-      }
-
-      // 3. Dispatch to each recipient with idempotency key
-      let deliveredCount = 0
-      const priorityKey = mapPriorityToMatrixKey(broadcast.priority)
-
-      for (const userId of recipientIds) {
-        const itemKey = `inapp-${broadcast.id}-${userId}`
-        const res = await createInAppNotification({
-          userId,
-          idempotencyKey: itemKey,
-          category: broadcast.category,
-          title: broadcast.title,
-          body: broadcast.body,
-          actionUrl: broadcast.actionUrl || undefined,
-          priority: priorityKey,
-        })
-
-        if (res.success) {
-          deliveredCount++
-        }
-      }
-
-      // 4. Mark broadcast completed
-      await supabase
-        .from('in_app_broadcasts')
-        .update({
-          status: 'completed',
-          sent_at: new Date().toISOString(),
-          total_targeted: targetedCount,
-          total_delivered: deliveredCount,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', id)
-
-      return { success: true, targeted: targetedCount, delivered: deliveredCount }
-    } catch (err) {
-      console.error('[InAppManagerService.executeBroadcast] Execution error:', err)
-      await supabase
-        .from('in_app_broadcasts')
-        .update({ status: 'failed', updated_at: new Date().toISOString() })
-        .eq('id', id)
-
-      return {
-        success: false,
-        targeted: 0,
-        delivered: 0,
-        error: err instanceof Error ? err.message : 'Execution failed',
-      }
+    if (status !== 'cancelled' && tally.delivered === 0 && tally.failed > 0) {
+      throw new RouteError(503, 'SEND_FAILED', notice, { delivered, failed: tally.failed, remaining: tally.remaining })
     }
-  }
-
-  /**
-   * Cron processor for scheduled in-app broadcasts past their scheduled_at timestamp.
-   */
-  static async processScheduledInAppBroadcasts(): Promise<{ processed: number; errors: string[] }> {
-    const supabase = createServiceRoleClient()
-    const now = new Date().toISOString()
-    const errors: string[] = []
-    let processed = 0
-
-    try {
-      const { data, error } = await supabase
-        .from('in_app_broadcasts')
-        .select('id, title, scheduled_at')
-        .eq('status', 'scheduled')
-        .lte('scheduled_at', now)
-        .order('scheduled_at', { ascending: true })
-        .limit(10)
-
-      if (error || !data) return { processed: 0, errors: error ? [error.message] : [] }
-
-      for (const row of data) {
-        try {
-          const res = await this.executeBroadcast(row.id)
-          if (res.success) {
-            processed++
-          } else if (res.error) {
-            errors.push(`[${row.title}] ${res.error}`)
-          }
-        } catch (execErr) {
-          errors.push(
-            `[${row.title}] ${execErr instanceof Error ? execErr.message : 'Execution error'}`
-          )
-        }
-      }
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : 'Cron query error')
+    return {
+      success: true,
+      status,
+      isComplete: status === 'completed',
+      targeted,
+      delivered,
+      skipped: tally.skipped,
+      failed: tally.failed,
+      remaining: tally.remaining,
+      notice,
     }
-
-    return { processed, errors }
   }
 }

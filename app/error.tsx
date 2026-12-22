@@ -2,12 +2,13 @@
 
 import React, { useEffect } from 'react'
 
+import { AdminStandalonePage } from '@/components/admin/shell/AdminStandalonePage'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { reportClientError } from '@/lib/monitoring/client-error-beacon'
 
 /**
- * Root segment error boundary: catches what the console boundary does not (the login
- * and access-denied pages, the root page). Renders inside the root layout, so the
- * admin theme tokens apply through the `admin-console` class.
+ * Root segment error boundary: catches what the console boundary does not (the console
+ * layout itself, the login and access-denied pages, the root page).
  *
  * Next.js 16.4 passes `retry` (re-fetch and re-render) and `reset` (re-render only).
  */
@@ -31,23 +32,16 @@ export default function RootError({
       : undefined
 
   return (
-    <div className="admin-console min-h-screen bg-admin-bg text-admin-fg flex items-center justify-center p-4">
-      <div className="max-w-md w-full p-8 rounded-2xl bg-admin-surface border border-admin-border space-y-4 text-center">
-        <h1 className="text-xl font-bold">Something went wrong</h1>
-        <p className="text-sm text-admin-fg-muted">This page could not be loaded. The error has been reported.</p>
-        {digest && (
-          <p className="rounded-lg bg-admin-surface-raised px-3 py-2 tabular-nums text-xs text-admin-fg-muted break-all">
-            Error ID: {digest}
-          </p>
-        )}
-        <button
-          type="button"
-          onClick={() => (retry ?? reset)?.()}
-          className="rounded-lg border border-admin-border bg-admin-surface px-4 py-1.5 text-xs font-semibold text-admin-fg transition-colors hover:bg-admin-surface-raised cursor-pointer focus-visible:ring-2 focus-visible:ring-admin-accent/50"
-        >
+    <div role="alert">
+      <AdminStandalonePage
+        title="This page could not be loaded"
+        description="Try again. If it keeps happening, check that you are online or come back in a few minutes."
+        errorId={digest}
+      >
+        <AdminButton variant="primary" onClick={() => (retry ?? reset)?.()}>
           Try again
-        </button>
-      </div>
+        </AdminButton>
+      </AdminStandalonePage>
     </div>
   )
 }

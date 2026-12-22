@@ -1,5 +1,3 @@
-import { unstable_cache } from 'next/cache'
-
 import { createServiceRoleClient } from '../supabase'
 import { fetchAllRows } from '@/lib/db/pagination'
 import {
@@ -12,6 +10,8 @@ import {
   type BaselineXpEventRow,
   type BaselineCapstoneRow,
 } from './baseline-aggregation'
+import { cacheWithMaxAge } from './bounded-cache'
+import { ADMIN_CACHE_TAGS } from './cache-tags'
 import {
   assembleActivationFunnelStages,
   computeOnboardingStepFunnel,
@@ -20,7 +20,6 @@ import {
   computeReviewPctOfOpeners,
   type ActivationFunnelView,
   type OnboardingStepUserRow,
-  type VerificationStage,
 } from './funnel-aggregation'
 
 /**
@@ -28,189 +27,103 @@ import {
  *
  * The live counterpart to the Phase 0.B `scripts/baseline-report.ts` point-in-time
  * report: it reads the same authoritative, server-side rows
- * (`users`, `user_lesson_progress`, `xp_events`, `capstone_submissions`) plus email
- * verification from the auth admin API, and composes them through the pure functions in
- * `baseline-aggregation.ts` and `funnel-aggregation.ts`.
+ * (`users`, `user_lesson_progress`, `xp_events`, `capstone_submissions`) and composes
+ * them through the pure functions in `baseline-aggregation.ts` and `funnel-aggregation.ts`.
  *
  * No GA4. IMPLEMENTATION_PLAN.md correction C2: GA4/GTM are consent-gated and describe an
  * unrepresentative subset, so the business-critical funnel is derived here from data the
  * server already writes regardless of cookie consent.
- */
-
-/** Default maturity window for the return cohort: a D7 metric needs ≥7-day-old accounts. */
-const DEFAULT_RETURN_COHORT_WINDOW_DAYS = 7
-
-interface UserFunnelRow extends BaselineUserRow, OnboardingStepUserRow {}
-
-/**
- * Verification state, read from the Supabase auth schema.
  *
- * `email_confirmed_at` is not a column on `public.users`, so it is read through the auth
- * admin API instead (mirroring `scripts/baseline-report.ts:fetchVerificationState`).
- * Returns `measured: false` on any failure so a transient auth-API problem degrades one
- * stage of the funnel rather than failing the whole view.
+ * Every step is counted among the rows of `public.users`. Email confirmation lives with the
+ * sign-in accounts, a different set of people, so it is not a step.
  */
-async function fetchVerificationState(
-  supabase: ReturnType<typeof createServiceRoleClient>
-): Promise<VerificationStage> {
-  try {
-    let page = 1
-    let total = 0
-    let confirmed = 0
-    for (;;) {
-      const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 })
-      if (error || !data) return { measured: false, confirmed: 0, total: 0, pct: 0 }
-      if (data.users.length === 0) break
-      for (const u of data.users) {
-        total++
-        if (u.email_confirmed_at) confirmed++
-      }
-      if (data.users.length < 1000) break
-      page++
-    }
-    return {
-      measured: true,
-      confirmed,
-      total,
-      pct: total > 0 ? Math.round((confirmed / total) * 1000) / 10 : 0,
-    }
-  } catch {
-    return { measured: false, confirmed: 0, total: 0, pct: 0 }
+
+/** The return cohort only holds accounts old enough to have a day 7 (see `computeReturnCohorts`). */
+const RETURN_COHORT_WINDOW_DAYS = 7
+
+/** The reads below cover whole tables, and the numbers move slowly. */
+const FUNNEL_CACHE_SECONDS = 300
+
+interface FunnelRows {
+  users: Array<BaselineUserRow & OnboardingStepUserRow>
+  progress: Array<BaselineProgressRow & { deep_dive_opened_at: string | null }>
+  xpEvents: BaselineXpEventRow[]
+  capstones: BaselineCapstoneRow[]
+}
+
+async function fetchFunnelRows(): Promise<FunnelRows> {
+  const supabase = createServiceRoleClient()
+  const [users, progress, xpEvents, capstones] = await Promise.all([
+    fetchAllRows<FunnelRows['users'][number]>((from, to) =>
+      supabase
+        .from('users')
+        .select('id, created_at, onboarding_completed, onboarding_step_reached, terms_accepted_at')
+        .order('id')
+        .range(from, to)
+    ),
+    fetchAllRows<FunnelRows['progress'][number]>((from, to) =>
+      supabase
+        .from('user_lesson_progress')
+        .select('user_id, lesson_id, status, theory_read_at, completed_at, quiz_attempts, deep_dive_opened_at')
+        .order('user_id')
+        .order('lesson_id')
+        .range(from, to)
+    ),
+    fetchAllRows<BaselineXpEventRow>((from, to) =>
+      supabase.from('xp_events').select('user_id, source_type, created_at').order('id').range(from, to)
+    ),
+    fetchAllRows<BaselineCapstoneRow>((from, to) =>
+      supabase.from('capstone_submissions').select('user_id, module_slug, status').order('id').range(from, to)
+    ),
+  ])
+  return { users, progress, xpEvents, capstones }
+}
+
+function buildView({ users, progress, xpEvents, capstones }: FunnelRows, now: Date): ActivationFunnelView {
+  const funnel = computeActivationFunnel(users, progress)
+  const knownUserIds = new Set(users.map((u) => u.id))
+  const openers = new Set(progress.map((row) => row.user_id))
+  // Reviews are read as a share of the people who opened a lesson, so only theirs count.
+  const review = computeReviewUsage(
+    xpEvents.filter((event) => event.user_id && openers.has(event.user_id) && knownUserIds.has(event.user_id)),
+    now
+  )
+
+  return {
+    generatedAt: now.toISOString(),
+    registered: funnel.registered,
+    stages: assembleActivationFunnelStages(funnel),
+    neverOpenedLesson: funnel.neverOpenedLesson,
+    openedButNeverCompleted: funnel.openedButNeverCompleted,
+    onboardingSteps: computeOnboardingStepFunnel(users),
+    returns: computeReturnCohorts(users, xpEvents, now),
+    returnCohortWindowDays: RETURN_COHORT_WINDOW_DAYS,
+    review,
+    reviewPctOfOpeners: computeReviewPctOfOpeners(funnel, review),
+    capstone: computeCapstoneReality(capstones),
+    continued: computeCompletedLessonDistribution(progress, knownUserIds),
+    deepDive: computeDeepDiveEngagement(progress, knownUserIds),
   }
 }
 
-async function aggregateActivationFunnel(
-  cohortWindowDays: number
-): Promise<ActivationFunnelView> {
-  const generatedAt = new Date().toISOString()
-  try {
-    const supabase = createServiceRoleClient()
-
-    const [users, progress, xpEvents, capstones, verification] = await Promise.all([
-      fetchAllRows<UserFunnelRow>((from, to) =>
-        supabase
-          .from('users')
-          .select(
-            'id, created_at, onboarding_completed, onboarding_step_reached, terms_accepted_at'
-          )
-          .order('id')
-          .range(from, to)
-      ),
-      fetchAllRows<BaselineProgressRow & { deep_dive_opened_at: string | null }>((from, to) =>
-        supabase
-          .from('user_lesson_progress')
-          .select(
-            'user_id, lesson_id, status, theory_read_at, completed_at, quiz_attempts, deep_dive_opened_at'
-          )
-          .order('user_id')
-          .order('lesson_id')
-          .range(from, to)
-      ),
-      fetchAllRows<BaselineXpEventRow>((from, to) =>
-        supabase.from('xp_events').select('user_id, source_type, created_at').order('id').range(from, to)
-      ),
-      fetchAllRows<BaselineCapstoneRow>((from, to) =>
-        supabase.from('capstone_submissions').select('user_id, module_slug, status').order('id').range(from, to)
-      ),
-      fetchVerificationState(supabase),
-    ])
-
-    const now = new Date(generatedAt)
-    const funnel = computeActivationFunnel(users, progress)
-    const returns = computeReturnCohorts(users, xpEvents, now)
-    const review = computeReviewUsage(xpEvents, now)
-    const capstone = computeCapstoneReality(capstones)
-    const onboardingSteps = computeOnboardingStepFunnel(users)
-    const knownUserIds = new Set(users.map((u) => u.id))
-    const continued = computeCompletedLessonDistribution(progress, knownUserIds)
-    const deepDive = computeDeepDiveEngagement(progress, knownUserIds)
-
-    return {
-      generatedAt,
-      registered: funnel.registered,
-      stages: assembleActivationFunnelStages(funnel, verification),
-      verification,
-      neverOpenedLesson: funnel.neverOpenedLesson,
-      openedButNeverCompleted: funnel.openedButNeverCompleted,
-      onboardingSteps,
-      returns,
-      returnCohortWindowDays: cohortWindowDays,
-      review,
-      reviewPctOfOpeners: computeReviewPctOfOpeners(funnel, review),
-      capstone,
-      continued,
-      deepDive,
-    }
-  } catch (err) {
-    console.error('[FunnelService] Failed to aggregate activation funnel:', err)
-    return {
-      generatedAt,
-      registered: 0,
-      stages: [],
-      verification: { measured: false, confirmed: 0, total: 0, pct: 0 },
-      neverOpenedLesson: 0,
-      openedButNeverCompleted: 0,
-      onboardingSteps: {
-        instrumentedCohort: 0,
-        excludedPreInstrumentation: 0,
-        steps: [],
-        completed: 0,
-        pctCompleted: 0,
-      },
-      returns: {
-        cohortSize: 0,
-        returnedDay1: 0,
-        returnedDay7: 0,
-        pctReturnedDay1: 0,
-        pctReturnedDay7: 0,
-        medianActiveDays: null,
-      },
-      returnCohortWindowDays: cohortWindowDays,
-      review: {
-        usersEverReviewed: 0,
-        usersReviewedLast30Days: 0,
-        usersReviewedLast7Days: 0,
-        totalReviewEvents: 0,
-        pctOfActiveLearners: 0,
-      },
-      reviewPctOfOpeners: 0,
-      capstone: {
-        totalRows: 0,
-        distinctLearners: 0,
-        byStatus: {},
-        submittedOrReviewed: 0,
-        awaitingReview: 0,
-      },
-      continued: { activatedLearners: 0, buckets: [] },
-      deepDive: {
-        learnersWhoOpenedLesson: 0,
-        learnersWhoOpenedDeepDive: 0,
-        pctOfOpeners: 0,
-        lessonsWithDeepDiveOpened: 0,
-      },
-      failed: true,
-    }
-  }
-}
+const loadActivationFunnel = cacheWithMaxAge(
+  async () => buildView(await fetchFunnelRows(), new Date()),
+  ['admin-activation-funnel'],
+  { revalidate: FUNNEL_CACHE_SECONDS, tags: [ADMIN_CACHE_TAGS.funnel] }
+)
 
 export class FunnelService {
   /**
-   * The authoritative signup → capstone activation funnel, cached briefly.
-   *
-   * Aggregate queries over `xp_events` can be sizeable, so the fetch+compute is wrapped in
-   * `unstable_cache` (5-minute revalidate) — this is an admin dashboard, not a live meter,
-   * and the numbers move slowly. `returns` uses a mature cohort (accounts ≥ the window old)
-   * so a user who signed up yesterday is never counted as a D7 non-returner.
+   * The authoritative signup → capstone activation funnel, cached for five minutes. A failed
+   * read is not cached: it returns an empty view with `failed: true`.
    */
-  static async getActivationFunnel(params?: {
-    returnCohortWindowDays?: number
-  }): Promise<ActivationFunnelView> {
-    const windowDays = params?.returnCohortWindowDays ?? DEFAULT_RETURN_COHORT_WINDOW_DAYS
-    const cached = unstable_cache(
-      () => aggregateActivationFunnel(windowDays),
-      ['admin-activation-funnel', String(windowDays)],
-      { revalidate: 300, tags: ['admin-activation-funnel'] }
-    )
-    return cached()
+  static async getActivationFunnel(): Promise<ActivationFunnelView> {
+    try {
+      return await loadActivationFunnel()
+    } catch (err) {
+      console.error('[FunnelService] Failed to aggregate activation funnel:', err)
+      const empty = buildView({ users: [], progress: [], xpEvents: [], capstones: [] }, new Date())
+      return { ...empty, stages: [], failed: true }
+    }
   }
 }

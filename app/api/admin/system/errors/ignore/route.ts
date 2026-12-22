@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 
+import { revalidateAdminShell } from '@/lib/admin/cache-tags'
+import { FINGERPRINT_PATTERN } from '@/lib/admin/error-groups'
 import { logAdminAction } from '@/lib/admin/guard'
 import { setFingerprintIgnored } from '@/lib/admin/monitoring-ignore-service'
 import { requireAdmin } from '@/lib/api/actor'
@@ -10,9 +12,7 @@ export const runtime = 'nodejs'
 
 const ignoreSchema = z
   .object({
-    // Fingerprints are md5 hex today; the allowlist is a little wider so a future
-    // hash still fits, and narrow enough that nothing odd lands in the setting.
-    fingerprint: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, 'A valid fingerprint is required.'),
+    fingerprint: z.string().regex(FINGERPRINT_PATTERN, 'A valid fingerprint is required.'),
     ignored: z.boolean(),
   })
   .strict()
@@ -46,6 +46,8 @@ export const POST = withRoute(
         body.fingerprint,
         { ignored: body.ignored, ignoreListSize: result.fingerprints.length }
       )
+      // Ignored groups do not count in the sidebar badge.
+      revalidateAdminShell()
     }
 
     return NextResponse.json({

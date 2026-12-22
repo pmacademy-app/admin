@@ -146,7 +146,8 @@ describe('security digest generate route', () => {
     fake.seed('security_event_counts', [{ ...yesterdayRow('client_errors_flood', 1), day: '2026-11-18' }])
     const res = await callGenerate({ day: '2026-11-18' })
     expect(res.status).toBe(200)
-    expect((await res.json()).result).toMatchObject({ status: 'ok', day: '2026-11-18', severity: 'medium', webhook: 'not_configured' })
+    expect((await res.json()).result).toMatchObject({ status: 'ok', day: '2026-11-18', severity: 'medium', webhook: 'skipped_manual_run' })
+    expect(deliverOutOfBandAlert).not.toHaveBeenCalled()
     expect(logAdminAction).toHaveBeenCalledWith(
       'adm-1',
       'adm@example.com',
@@ -155,6 +156,14 @@ describe('security digest generate route', () => {
       '2026-11-18',
       expect.objectContaining({ status: 'ok', severity: 'medium' })
     )
+  })
+
+  it('sends the alert only when asked to', async () => {
+    requireAdminUser.mockResolvedValue({ authorized: true, userId: 'adm-1', email: 'adm@example.com' })
+    fake.seed('security_event_counts', [{ ...yesterdayRow('client_errors_flood', 1), day: '2026-11-18' }])
+    const res = await callGenerate({ day: '2026-11-18', force: true })
+    expect((await res.json()).result).toMatchObject({ webhook: 'not_configured' })
+    expect(deliverOutOfBandAlert).toHaveBeenCalledTimes(1)
   })
 
   it('rejects an invalid day with 400', async () => {

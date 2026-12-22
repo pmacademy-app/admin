@@ -1,0 +1,92 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as React from 'react'
+import { all, button, cleanup, click, one, press, render, type, wait } from './helpers/dom'
+
+const nav = vi.hoisted(() => ({ search: '', push: vi.fn() }))
+const apiGet = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: nav.push }),
+  usePathname: () => '/admin',
+  useSearchParams: () => new URLSearchParams(nav.search),
+}))
+vi.mock('@/lib/api/client', () => ({ apiGet }))
+
+import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
+import { AdminRangeSelector } from '@/components/admin/ui/AdminRangeSelector'
+import { AdminUserMultiSelectPicker, type SelectedUser } from '@/components/admin/ui/AdminUserMultiSelectPicker'
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  nav.search = ''
+})
+afterEach(cleanup)
+
+describe('AdminUserMultiSelectPicker', () => {
+  function Picker() {
+    const [users, setUsers] = React.useState<SelectedUser[]>([])
+    return <AdminUserMultiSelectPicker selectedUsers={users} onChange={setUsers} aria-label="Learners" />
+  }
+  const field = () => one<HTMLInputElement>('input')
+  const search = async (query: string) => {
+    field().focus()
+    await type(field(), query)
+    await wait(300)
+  }
+
+  it('picks a learner from the keyboard and names the button that removes them', async () => {
+    apiGet.mockResolvedValue({
+      ok: true,
+      data: { success: true, users: [{ id: 'u1', fullName: 'Anna Rao', email: 'anna@example.test' }] },
+    })
+    await render(<Picker />)
+    await search('anna')
+    await press(field(), 'Enter')
+    await click(button('Remove Anna Rao'))
+    expect(all('button[aria-label="Remove Anna Rao"]')).toHaveLength(0)
+  })
+
+  it('says a failed search failed instead of "no learners"', async () => {
+    apiGet.mockResolvedValue({ ok: false })
+    await render(<Picker />)
+    await search('anna')
+    expect(button('Try again')).toBeTruthy()
+  })
+})
+
+describe('AdminRangeSelector', () => {
+  it('asks for nothing until both custom dates are set the right way round', async () => {
+    await render(<AdminRangeSelector />)
+    await click(button('Custom'))
+    expect(nav.push).not.toHaveBeenCalled()
+    const [from, to] = all<HTMLInputElement>('input[type="date"]')
+    await type(from, '2026-12-10')
+    expect(button('Apply').disabled).toBe(true)
+    await type(to, '2026-12-01')
+    expect(document.body.textContent).toContain('The start date is after the end date.')
+    await type(to, '2026-12-20')
+    await click(button('Apply'))
+    expect(nav.push).toHaveBeenCalledWith('/admin?range=custom&from=2026-12-10&to=2026-12-20', { scroll: false })
+  })
+})
+
+describe('AdminKpiCard', () => {
+  it('says Unavailable for a number that could not be read, and shows a real zero', async () => {
+    await render(
+      <>
+        <AdminKpiCard title="Users" value={null} trend={{ value: '+4%' }} />
+        <AdminKpiCard title="Errors" value={0} unavailable="The database did not answer." />
+        <AdminKpiCard title="Signups" value={0} />
+        <AdminKpiCard title="Lessons" value={1301} />
+      </>
+    )
+    const text = document.body.textContent
+    expect(text).toContain('UsersUnavailable')
+    expect(text).not.toContain('+4%')
+    expect(text).toContain('ErrorsUnavailableThe database did not answer.')
+    expect(text).toContain('Signups0')
+    expect(text).toContain('Lessons1,301')
+  })
+})

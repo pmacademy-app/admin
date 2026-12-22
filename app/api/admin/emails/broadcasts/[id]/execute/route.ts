@@ -1,33 +1,33 @@
 import { NextResponse } from 'next/server'
-import { logAdminAction } from '@/lib/admin/guard'
+import { z } from 'zod'
+import { auditFirst, sendLimit } from '@/lib/admin/comms-route'
+import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
 import { withRoute } from '@/lib/api/with-route'
 import { BroadcastService } from '@/lib/admin/broadcast-service'
 
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
-/** POST /api/admin/emails/broadcasts/[id]/execute: execute next batch */
+const bodySchema = z.object({
+  expectedCount: z.number().int().min(0).optional(),
+  confirmStale: z.boolean().optional(),
+})
+
+/** POST /api/admin/emails/broadcasts/[id]/execute: queue the broadcast for everyone who does not have it yet */
 export const POST = withRoute(
   {
     actor: { allow: ['admin'] },
     operation: 'admin.emails.broadcasts.id.execute.post',
     domain: 'admin',
     summary: 'Unexpected failure in POST /api/admin/emails/broadcasts/[id]/execute',
+    body: bodySchema,
+    rateLimit: sendLimit('broadcast_execute'),
   },
-  async ({ actor, params }) => {
-    const admin = requireAdmin(actor)
-    const { id } = params
-    const result = await BroadcastService.executeBroadcastBatch(id)
-
-    await logAdminAction(
-      admin.userId,
-      admin.email || '',
-      'EXECUTE_BROADCAST_BATCH',
-      'email_broadcasts',
-      id,
-      { batchIndex: result.batchIndex, sent: result.sent, failed: result.failed, isComplete: result.isComplete }
-    )
-
-    return NextResponse.json({ success: true, data: result })
+  async ({ actor, params, body }) => {
+    const id = requireUuidParam(params.id)
+    const recordAudit = auditFirst(requireAdmin(actor), 'EXECUTE_BROADCAST_BATCH', 'email_broadcasts', id)
+    const data = await BroadcastService.executeBroadcast(id, { ...body, recordAudit })
+    return NextResponse.json({ success: true, data })
   }
 )

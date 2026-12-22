@@ -1,4 +1,5 @@
 import { createServiceRoleClient } from '@/lib/supabase'
+import { fetchAllRows } from '@/lib/db/pagination'
 import { cacheWithMaxAge } from './bounded-cache'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { CRON_HEARTBEAT_PREFIX, resolveCronHealth, type CronJobHealth, type HeartbeatRow } from './cron-jobs'
@@ -19,7 +20,7 @@ import type { AdminAttentionItem, AdminSystemStatus } from './types'
  * - Alert: a distinct error fingerprint with a `new` row, severity error or critical, seen in
  *   the last 7 days and not on the ignore list. Ten rows of one error are one alert.
  * - Queue: degraded only when something is overdue, not whenever it has work in it.
- * - Email: degraded when 5 or more sends, or over 10% of them, failed in the last 24 hours.
+ * - Email: degraded when 5 or more sends failed in the last 24 hours, or 2 or more and over 10%.
  * - Scheduler: judged from every job's heartbeat (see cron-jobs.ts).
  *
  * A read that fails is reported as `null`, never as zero.
@@ -34,9 +35,6 @@ export const QUEUE_OVERDUE_MINUTES = 30
 
 const FAILED_SENDS_LIMIT = 5
 const FAILED_RATE_LIMIT = 0.1
-/** Fingerprints read per page, and the most pages read (20,000 rows is far past useful). */
-const ALERT_PAGE = 1000
-const ALERT_MAX_PAGES = 20
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
@@ -81,8 +79,8 @@ type ServiceClient = ReturnType<typeof createServiceRoleClient>
 type QueryError = { message?: string; code?: string } | null
 type CountResult = { count: number | null; error: QueryError }
 type UntypedTable = {
-  select: (columns: string, options: { count: 'exact'; head: true }) => {
-    eq: (column: string, value: string) => PromiseLike<CountResult>
+  select: (columns: string, options: { count: 'exact' }) => {
+    eq: (column: string, value: string) => { limit: (rows: number) => PromiseLike<CountResult> }
   }
 }
 
@@ -140,28 +138,47 @@ async function attempt<T>(failures: string[], label: string, read: () => Promise
 async function countOrThrow(query: PromiseLike<unknown>): Promise<number> {
   const { count, error } = (await query) as CountResult
   if (error) throw new Error(error.message || 'count failed')
-  return count ?? 0
+  if (count === null) throw new Error('the database sent no count')
+  return count
 }
 
-/** Distinct, non-ignored fingerprints of new error and critical rows seen since `sinceIso`. */
+interface AlertRow {
+  fingerprint: string
+  status: string
+  severity: string
+  updated_at: string | null
+}
+
+/** Start of the window alerts and failed emails are counted over. */
+export const attentionSinceIso = (now: number = Date.now()): string =>
+  new Date(now - ATTENTION_WINDOW_DAYS * DAY_MS).toISOString()
+
+/** The alert rule, for one `system_errors` row. An alert is a fingerprint with such a row. */
+export function rowNeedsAttention(row: AlertRow, sinceIso: string, ignored: ReadonlySet<string>): boolean {
+  return (
+    row.status === 'new' &&
+    (ALERT_SEVERITIES as readonly string[]).includes(row.severity) &&
+    row.updated_at !== null &&
+    Date.parse(row.updated_at) >= Date.parse(sinceIso) &&
+    !ignored.has(row.fingerprint)
+  )
+}
+
+/** Distinct fingerprints that need attention. The query only narrows; `rowNeedsAttention` decides. */
 async function countAlertGroups(supabase: ServiceClient, sinceIso: string): Promise<number> {
   const ignored = new Set(await readIgnoredFingerprints(supabase))
-  const seen = new Set<string>()
-  for (let page = 0; page < ALERT_MAX_PAGES; page += 1) {
-    const { data, error } = await supabase
-      .from('system_errors')
-      .select('id, fingerprint')
-      .eq('status', 'new')
-      .in('severity', [...ALERT_SEVERITIES])
-      .gte('updated_at', sinceIso)
-      .order('id')
-      .range(page * ALERT_PAGE, (page + 1) * ALERT_PAGE - 1)
-    if (error) throw new Error(error.message)
-    const rows = (data ?? []) as unknown as Array<{ fingerprint: string }>
-    for (const row of rows) if (!ignored.has(row.fingerprint)) seen.add(row.fingerprint)
-    if (rows.length < ALERT_PAGE) break
-  }
-  return seen.size
+  const rows = await fetchAllRows<AlertRow>(
+    (from, to) =>
+      supabase
+        .from('system_errors')
+        .select('id, fingerprint, status, severity, updated_at')
+        .eq('status', 'new')
+        .in('severity', [...ALERT_SEVERITIES])
+        .gte('updated_at', sinceIso)
+        .order('id')
+        .range(from, to) as unknown as PromiseLike<{ data: AlertRow[] | null; error: { message: string } | null }>
+  )
+  return new Set(rows.filter((row) => rowNeedsAttention(row, sinceIso, ignored)).map((row) => row.fingerprint)).size
 }
 
 /** Reads every signal. Throws PartialSignalsError when anything failed, so it is not cached. */
@@ -169,7 +186,7 @@ async function readSignals(): Promise<OpsSignals> {
   const supabase = createServiceRoleClient()
   const now = Date.now()
   const checkedAt = new Date(now).toISOString()
-  const attentionSince = new Date(now - ATTENTION_WINDOW_DAYS * DAY_MS).toISOString()
+  const attentionSince = attentionSinceIso(now)
   const daySince = new Date(now - DAY_MS).toISOString()
   const overdueBefore = new Date(now - QUEUE_OVERDUE_MINUTES * 60_000).toISOString()
 
@@ -181,14 +198,19 @@ async function readSignals(): Promise<OpsSignals> {
   const untyped = (table: string) =>
     (supabase as unknown as { from: (table: string) => UntypedTable }).from(table)
 
+  /**
+   * A count on a table that may not exist here: null when it does not. Not a `head` request,
+   * because a missing table answers one with an empty 404, which reads as "no error".
+   */
+  const optionalCount = async (table: string, status: string): Promise<number | null> => {
+    const result = await untyped(table).select('id', { count: 'exact' }).eq('status', status).limit(1)
+    return isMissingTableError(result.error) ? null : countOrThrow(Promise.resolve(result))
+  }
+
   let buildersAvailable = true
   const newBuildersRead = async (): Promise<number> => {
-    const { count: n, error } = (await untyped('builder_contributions').select('id', head).eq('status', 'new'))
-    if (isMissingTableError(error)) {
-      buildersAvailable = false
-      return 0
-    }
-    if (error) throw new Error(error.message || 'count failed')
+    const n = await optionalCount('builder_contributions', 'new')
+    buildersAvailable = n !== null
     return n ?? 0
   }
 
@@ -222,7 +244,7 @@ async function readSignals(): Promise<OpsSignals> {
     count('capstones', supabase.from('capstone_submissions').select('id', head).eq('status', 'submitted')),
     count('testimonials', supabase.from('testimonials').select('id', head).eq('status', 'pending')),
     count('feedback', supabase.from('user_feedback').select('id', head).eq('status', 'new')),
-    count('fellow requests', untyped('fellow_requests').select('id', head).eq('status', 'pending')),
+    attempt(failures, 'fellow requests', async () => (await optionalCount('fellow_requests', 'pending')) ?? 0),
     attempt(failures, 'builder contributions', newBuildersRead),
     attempt(failures, 'system alerts', () => countAlertGroups(supabase, attentionSince)),
     count('failed emails 24h', emails().in('status', [...FAILED_EMAIL_STATUSES]).gte('failed_at', daySince)),
@@ -387,7 +409,7 @@ const COMMUNICATIONS = '/admin/communications'
 const MODERATION = '/admin/moderation'
 
 const ATTENTION: readonly AttentionDefinition[] = [
-  { key: 'systemAlerts', id: 'system-alerts', label: `Error groups, last ${ATTENTION_WINDOW_DAYS} days`, severity: 'critical', href: '/admin/system?tab=errors', actionLabel: 'View errors', navHref: '/admin/system' },
+  { key: 'systemAlerts', id: 'system-alerts', label: `Error groups, last ${ATTENTION_WINDOW_DAYS} days`, severity: 'critical', href: '/admin/system?tab=alerts', actionLabel: 'View alerts', navHref: '/admin/system' },
   { key: 'failedEmails', id: 'failed-emails', label: `Failed emails, last ${ATTENTION_WINDOW_DAYS} days`, severity: 'critical', href: `${COMMUNICATIONS}?tab=queue&status=failed`, actionLabel: 'Open queue', navHref: COMMUNICATIONS },
   { key: 'contactMessages', id: 'contact-messages', label: 'New contact messages', severity: 'warning', href: `${COMMUNICATIONS}?tab=contact`, actionLabel: 'Open inbox', navHref: COMMUNICATIONS },
   { key: 'pendingCapstones', id: 'pending-capstones', label: 'Capstones to review', severity: 'warning', href: `${MODERATION}?tab=capstones`, actionLabel: 'Review', navHref: MODERATION },

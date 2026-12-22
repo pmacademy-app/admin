@@ -33,9 +33,11 @@ interface CertificatesWorkspaceProps {
   pageSize: number
   selectedCertificateId: string | null
   selectedCertificateDetail: AdminCertificateDetail | null
+  /** True when the selected certificate could not be read, as opposed to not existing. */
+  selectedCertificateFailed?: boolean
 }
 
-const CERT_TYPES = ['full_curriculum', 'module', 'specialization']
+const CERT_TYPES = ['full_curriculum', 'module_completion']
 
 // Schema note (spec §28 KPI "Recently Verified"): the schema has no
 // verification tracking (no verified_at / verification event log), so a
@@ -55,6 +57,7 @@ export function CertificatesWorkspace({
   pageSize,
   selectedCertificateId,
   selectedCertificateDetail,
+  selectedCertificateFailed = false,
 }: CertificatesWorkspaceProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -117,7 +120,8 @@ export function CertificatesWorkspace({
     },
     {
       header: 'Status',
-      cell: () => <AdminStatusBadge status="success" label="Issued" />,
+      cell: (cert) =>
+        cert.isTest ? <AdminStatusBadge status="archived" label="Test" /> : <AdminStatusBadge status="success" label="Issued" />,
     },
     {
       header: 'Verification',
@@ -146,28 +150,28 @@ export function CertificatesWorkspace({
         <>
           <AdminKpiCard
             title="Total Issued"
-            value={formatNumber(kpis.totalIssued)}
+            value={loadFailed ? null : formatNumber(kpis.totalIssued)}
             subtitle="All-time issued credentials"
             icon={FileBadge}
             iconColor="text-admin-accent"
           />
           <AdminKpiCard
             title="Issued This Month"
-            value={formatNumber(kpis.issuedThisMonth)}
+            value={loadFailed ? null : formatNumber(kpis.issuedThisMonth)}
             subtitle="Credentials issued in the current month"
             icon={CalendarDays}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="Recently Issued"
-            value={formatNumber(kpis.recentlyIssued)}
+            value={loadFailed ? null : formatNumber(kpis.recentlyIssued)}
             subtitle="Credentials issued in the last 30 days"
             icon={Clock3}
             iconColor="text-admin-warning"
           />
           <AdminKpiCard
             title="Credential Types"
-            value={formatNumber(kpis.distinctTypes)}
+            value={loadFailed ? null : formatNumber(kpis.distinctTypes)}
             subtitle="Distinct certificate types in use"
             icon={Layers}
             iconColor="text-admin-info"
@@ -214,7 +218,7 @@ export function CertificatesWorkspace({
       }
     >
       {loadFailed && (
-        <AdminLoadWarning message="Live certificate data could not be loaded. Showing cached or empty values." />
+        <AdminLoadWarning message="The certificates could not be loaded. Refresh the page to try again." />
       )}
 
       <AdminDataTable
@@ -240,6 +244,7 @@ export function CertificatesWorkspace({
       <CertificateDetailDrawer
         certificateId={selectedCertificateId}
         certificate={selectedCertificateDetail}
+        loadFailed={selectedCertificateFailed}
         isOpen={Boolean(selectedCertificateId)}
         onClose={handleCloseDrawer}
       />

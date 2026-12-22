@@ -32,9 +32,11 @@ export interface BuildersWorkspaceProps {
     page: number
     pageSize: number
     filters: BuildersFilters
+    /** False when this database has no Builders tables. */
+    available: boolean
     failed: boolean
   }
-  kpis: { total: number; byStatus: Record<ContributionStatus, number>; failed: boolean }
+  kpis: { total: number; byStatus: Record<ContributionStatus, number>; available: boolean; failed: boolean }
   detail: BuilderDrawerDetail | null
 }
 
@@ -108,7 +110,8 @@ export function BuildersWorkspace({ list, kpis, detail }: BuildersWorkspaceProps
   ]
 
   const totalPages = Math.max(1, Math.ceil(list.total / list.pageSize))
-  const kpiValue = (n: number) => (kpis.failed ? 'n/a' : formatNumber(n))
+  const countsMissing = kpis.failed || !kpis.available
+  const kpiValue = (n: number) => (countsMissing ? null : formatNumber(n))
 
   return (
     <AdminPageShell
@@ -122,34 +125,42 @@ export function BuildersWorkspace({ list, kpis, detail }: BuildersWorkspaceProps
           <AdminKpiCard
             title="In review"
             value={kpiValue(kpis.byStatus.under_review + kpis.byStatus.needs_info)}
-            subtitle={kpis.failed ? 'Counts unavailable' : `${formatNumber(kpis.byStatus.needs_info)} need more info`}
+            subtitle={countsMissing ? undefined : `${formatNumber(kpis.byStatus.needs_info)} need more info`}
             icon={Search}
             iconColor="text-admin-warning"
           />
           <AdminKpiCard
             title="Accepted"
             value={kpiValue(kpis.byStatus.accepted)}
-            subtitle={kpis.failed ? 'Counts unavailable' : `${formatNumber(kpis.byStatus.shipped)} shipped`}
+            subtitle={countsMissing ? undefined : `${formatNumber(kpis.byStatus.shipped)} shipped`}
             icon={CheckCircle2}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="Total"
             value={kpiValue(kpis.total)}
-            subtitle={kpis.failed ? 'Counts unavailable' : `${formatNumber(kpis.byStatus.closed)} closed`}
+            subtitle={countsMissing ? undefined : `${formatNumber(kpis.byStatus.closed)} closed`}
             icon={Rocket}
             iconColor="text-admin-accent"
           />
         </>
       }
     >
-      <BuildersFilterBar filters={list.filters} onChange={handleFilterChange} onClear={handleClear} />
+      {list.available && (
+        <BuildersFilterBar filters={list.filters} onChange={handleFilterChange} onClear={handleClear} />
+      )}
 
-      {list.failed ? (
+      {!list.available ? (
+        <AdminEmptyState
+          icon={Hammer}
+          title="Builders is not set up yet"
+          description="The database does not have the Builders tables, so there is nothing to show. Contributions appear here once they are added."
+        />
+      ) : list.failed ? (
         <AdminEmptyState
           icon={AlertTriangle}
           title="Unable to load contributions"
-          description="The contribution list could not be read. Try again, or check that the Builders migration has been applied."
+          description="The contribution list could not be read. Try again."
           action={
             <Button type="button" variant="admin" size="sm" onClick={() => router.refresh()}>
               Try again

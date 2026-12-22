@@ -57,9 +57,7 @@ vi.mock('next/cache', () => ({
 // ─── Supabase fake ───────────────────────────────────────────────────────────
 
 const failingTables = new Set<string>()
-let authError: { message: string } | null = null
 const queries: string[] = []
-let authCalls = 0
 let shellCount = 2
 
 /** Five tables whose head count feeds one attention source each. */
@@ -70,7 +68,7 @@ vi.mock('@/lib/supabase', () => ({
     from: (table: string) => {
       queries.push(table)
       const chain: any = {}
-      for (const method of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'not', 'like', 'order', 'limit', 'range', 'maybeSingle']) {
+      for (const method of ['select', 'eq', 'in', 'neq', 'gte', 'lte', 'lt', 'not', 'like', 'order', 'limit', 'range', 'maybeSingle']) {
         chain[method] = () => chain
       }
       chain.then = (resolve: any, reject: any) =>
@@ -81,24 +79,13 @@ vi.mock('@/lib/supabase', () => ({
         ).then(resolve, reject)
       return chain
     },
-    auth: {
-      admin: {
-        listUsers: () => {
-          authCalls += 1
-          return Promise.resolve({
-            data: { users: [{ id: 'user-1', email_confirmed_at: new Date().toISOString() }] },
-            error: authError,
-          })
-        },
-      },
-    },
   }),
 }))
 
 vi.mock('@/emails', () => ({ EMAIL_TEMPLATE_MAP: {}, renderEmailTemplate: vi.fn() }))
 
 const { AdminConsoleService } = await import('../admin/service')
-const { loadDashboardKpis, loadDashboardVerifiedUsers } = await import('../admin/dashboard-service')
+const { loadDashboardFunnel, loadDashboardKpis } = await import('../admin/dashboard-service')
 const { AnalyticsService } = await import('../admin/analytics-service')
 const { CommunicationsService } = await import('../admin/communications-service')
 const { ADMIN_CACHE_TAGS, revalidateAdminTag } = await import('../admin/cache-tags')
@@ -120,9 +107,7 @@ beforeEach(() => {
   cacheState.background.length = 0
   cacheState.swallowed.length = 0
   failingTables.clear()
-  authError = null
   queries.length = 0
-  authCalls = 0
   shellCount = 2
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -235,36 +220,39 @@ describe('stale admin cache — console shell context', () => {
 
 describe('stale admin cache — dashboard slice', () => {
   it('a fresh entry is served without recomputing', async () => {
-    await loadDashboardVerifiedUsers('30d')
+    await loadDashboardFunnel()
+    const reads = queries.length
     advance(60_000)
-    const slice = await loadDashboardVerifiedUsers('30d')
+    const slice = await loadDashboardFunnel()
 
-    expect(authCalls).toBe(1)
-    expect(slice).toMatchObject({ verifiedUsers: 1, failed: false })
+    expect(reads).toBeGreaterThan(0)
+    expect(queries).toHaveLength(reads)
+    expect(slice.failed).toBe(false)
   })
 
   it('reports failed when the recompute of a stale healthy entry fails', async () => {
-    expect((await loadDashboardVerifiedUsers('30d')).failed).toBe(false)
+    expect((await loadDashboardFunnel()).failed).toBe(false)
 
     advance(91_000)
-    authError = { message: 'auth down' }
-    const slice = await loadDashboardVerifiedUsers('30d')
+    failingTables.add('certificates')
+    const slice = await loadDashboardFunnel()
 
-    expect(slice).toEqual({ verifiedUsers: 0, verifiedUsersTrend: null, failed: true })
+    expect(slice).toEqual({ funnel: [], failed: true })
   })
 
   it('returns the recomputed value once after the TTL, and stores it', async () => {
-    await loadDashboardVerifiedUsers('30d')
+    await loadDashboardFunnel()
+    const reads = queries.length
 
     advance(8 * HOURS)
-    const slice = await loadDashboardVerifiedUsers('30d')
+    const slice = await loadDashboardFunnel()
     expect(slice.failed).toBe(false)
-    expect(authCalls).toBe(2)
+    expect(queries).toHaveLength(reads * 2)
 
     await settle()
     advance(1_000)
-    await loadDashboardVerifiedUsers('30d')
-    expect(authCalls).toBe(2)
+    await loadDashboardFunnel()
+    expect(queries).toHaveLength(reads * 2)
   })
 
   it('revives the range Dates on a real cache hit of a range-scoped slice', async () => {
@@ -277,7 +265,7 @@ describe('stale admin cache — dashboard slice', () => {
 
     // Served from the store: the JSON round trip turned the Dates into ISO strings.
     expect(queries).toHaveLength(computeQueries)
-    expect([...cacheState.store.values()][0].body).toMatch(/"start":"\d{4}-\d{2}-\d{2}T/)
+    expect(cacheState.store.get(JSON.stringify([ADMIN_CACHE_VERSION, 'admin-dashboard', 'kpis', 'custom', '2026-08-01', '2026-08-05']))?.body).toMatch(/"start":"\d{4}-\d{2}-\d{2}T/)
     expect(second.failed).toBe(false)
     expect(second.range.start).toBeInstanceOf(Date)
     expect(second.range.end).toBeInstanceOf(Date)
@@ -287,8 +275,8 @@ describe('stale admin cache — dashboard slice', () => {
   })
 
   it('never stores a failed slice', async () => {
-    authError = { message: 'auth down' }
-    expect((await loadDashboardVerifiedUsers('30d')).failed).toBe(true)
+    failingTables.add('certificates')
+    expect((await loadDashboardFunnel()).failed).toBe(true)
     expect(cacheState.store.size).toBe(0)
   })
 })

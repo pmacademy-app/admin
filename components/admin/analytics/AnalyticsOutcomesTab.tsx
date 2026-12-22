@@ -48,7 +48,7 @@ export function AnalyticsOutcomesTab({ data }: AnalyticsOutcomesTabProps) {
         <AdminKpiCard
           title="Badges Earned"
           value={formatNumber(badgesAwarded)}
-          subtitle="Total badges awarded all-time"
+          subtitle="In selected range"
           icon={Medal}
           iconColor="text-admin-accent"
         />

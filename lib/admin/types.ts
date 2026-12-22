@@ -30,8 +30,6 @@ export interface AdminUserOverview {
   isPortfolioVerified?: boolean
   /** Admin override for Portfolio Verification, if any (null/undefined = automatic). */
   portfolioVerificationOverride?: 'verified' | 'rejected' | null
-  isVerified: boolean
-  emailConfirmedAt?: string | null
   totalXp: number
   level: number
   streakDays: number
@@ -90,12 +88,26 @@ export interface AdminUserFilters {
   userIds?: string[]
 }
 
+/** One row of the Users workspace list. */
+export interface AdminUserListRow extends AdminUserOverview {
+  /** The address unsubscribed or bounced, so broadcasts skip this person. */
+  isEmailSuppressed: boolean
+}
+
 /** Paginated result of the Users workspace list query. */
 export interface AdminUserListResult {
-  users: AdminUserOverview[]
+  users: AdminUserListRow[]
   total: number
   /** True when the query failed and `users`/`total` are empty fallbacks. */
   failed?: boolean
+}
+
+/** The numbers at the top of the Users workspace. `null` means the number could not be read. */
+export interface AdminUsersKpis {
+  totalUsers: number | null
+  activeLearners30d: number | null
+  newSignups24h: number | null
+  avgCourseProgressPct: number | null
 }
 
 /** Per-module progress row for the Learning tab. */
@@ -138,6 +150,8 @@ export interface AdminUserCertificate {
   code: string
   type: string
   issuedAt: string
+  /** Made with the developer tool; not a real certificate and not counted. */
+  isTest: boolean
 }
 
 export interface AdminUserCapstone {
@@ -174,7 +188,6 @@ export interface AdminUserContact {
 
 export interface AdminUserDetail extends AdminUserOverview {
   lessonsCompleted: number
-  quizzesCompleted: number
   capstonesSubmitted: number
   certificatesCount: number
   hasPublicPortfolio: boolean
@@ -197,9 +210,9 @@ export interface AdminUserDetail extends AdminUserOverview {
     courseProgressPct: number
     lessonsCompleted: number
     lessonsTotal: number
-    quizAttempts: number
+    questionsAnswered: number
     quizAvgScore: number | null
-    srsReviews: number
+    flashcardsInReview: number
     modules: AdminUserModuleProgress[]
   }
   activity: AdminUserActivityItem[]
@@ -217,7 +230,8 @@ export interface AdminUserDetail extends AdminUserOverview {
   }
   account: {
     email: string
-    verified: boolean
+    /** `null` when the sign-in service could not be reached. */
+    verified: boolean | null
     emailConfirmedAt: string | null
     createdAt: string
     lastActiveAt: string | null
@@ -240,20 +254,6 @@ export interface AdminSystemHealth {
   nextVersion: string
 }
 
-export interface AdminDashboardSummary {
-  totalUsers: number
-  activeLearners7d: number
-  newSignups24h: number
-  totalLessonsCompleted: number
-  totalCapstonesSubmitted: number
-  totalCertificatesIssued: number
-  totalPublicPortfolios: number
-  totalXpAwarded: number
-  notificationsSent24h: number
-  queuePendingCount: number
-  systemHealth: AdminSystemHealth
-}
-
 export interface AdminAuditLog {
   id: string
   adminId: string
@@ -263,17 +263,6 @@ export interface AdminAuditLog {
   targetId?: string
   details?: Record<string, unknown>
   createdAt: string
-}
-
-export interface AdminContentOverview {
-  totalModules: number
-  totalLessons: number
-  publishedLessons: number
-  draftLessons: number
-  archivedLessons: number
-  totalQuizzes: number
-  totalFlashcards: number
-  totalCapstones: number
 }
 
 export interface AdminEmailQueueOverview {
@@ -325,7 +314,8 @@ export interface AdminDashboardKpis {
   totalUsers: number
   activeLearners: number
   newUsers: number
-  verifiedUsers: number
+  /** People with at least one completed lesson, since launch. */
+  startedLearners: number
   lessonsCompleted: number
   courseCompletionPct: number
   xpEarned: number
@@ -335,7 +325,7 @@ export interface AdminDashboardKpis {
     totalUsers: number | null
     activeLearners: number | null
     newUsers: number | null
-    verifiedUsers: number | null
+    startedLearners: number | null
     lessonsCompleted: number | null
     courseCompletionPct: number | null
     xpEarned: number | null
@@ -351,8 +341,11 @@ export interface AdminTimeSeriesPoint {
   activeLearners: number
   returningLearners: number
   lessonsCompleted: number
-  quizAttempts: number
+  /** Quiz questions answered. The database keeps one row per question, not per quiz. */
+  questionsAnswered: number
   capstonesSubmitted: number
+  /** Set on the current day only: its counts are still growing. */
+  inProgress?: true
 }
 
 /** One stage in the learning funnel. */
@@ -360,9 +353,7 @@ export interface AdminFunnelStage {
   key: string
   label: string
   count: number
-  /** Percentage of the previous stage (null for the first stage). */
-  pctOfPrevious: number | null
-  /** Percentage of the registered baseline. */
+  /** Percentage of the first stage. */
   pctOverall: number
 }
 
@@ -465,7 +456,8 @@ export interface AdminLessonDetail {
   types: AdminLessonType[]
   completions: number
   completionPct: number
-  quizAttempts: number
+  questionsAnswered: number
+  /** Share of the lesson's quiz answers that were correct. */
   quizAvgScore: number | null
   status: 'published'
   /** Compiled block tree — rendered by the learner-facing preview. */
@@ -569,6 +561,8 @@ export interface AdminSystemServiceDetail {
   summary: string
   metrics: Array<{ label: string; value: string }>
   recentErrors: AdminSystemRecentError[]
+  /** True when the errors could not be read: the empty list means unknown, not none. */
+  recentErrorsFailed?: boolean
   note?: string
 }
 
@@ -596,7 +590,16 @@ export interface AdminErrorGroup {
   category: string
   operation: string
   message: string
+  /** The most open state of any row: one `new` row makes the group `new`. */
   status: 'new' | 'acknowledged' | 'resolved'
+  /** What the logger suggests doing about it. Null on rows written before it existed. */
+  nextAction: string | null
+  /** How many `system_errors` rows the group has. */
+  rows: number
+  /** Id of the newest row. */
+  latestId: string
+  /** Counted in the sidebar badge and the dashboard: new, error or critical, seen in the last 7 days. */
+  needsAttention: boolean
   /** Earliest `first_seen_at` across the group's rows. */
   firstSeen: string
   /** Latest `updated_at` (last occurrence) across the group's rows, not the insert time. */
@@ -611,6 +614,17 @@ export interface AdminErrorGroup {
   regression?: boolean
   /** The fingerprint is on the monitoring ignore list. */
   ignored?: boolean
+}
+
+/** Counts of error groups that are not ignored, whatever filters the list has. */
+export interface AdminAlertSummary {
+  /** The same number as the sidebar badge and the dashboard. */
+  needsAttention: number
+  attentionWindowDays: number
+  /** Not resolved, of any age. `total` is `new` plus `acknowledged`. */
+  open: { total: number; critical: number; error: number; warning: number }
+  new: number
+  acknowledged: number
 }
 
 /** The newest `system_errors` row of a group, for the error drawer. */
@@ -644,6 +658,8 @@ export interface AdminErrorGroupResult {
   ignoredHidden?: number
   /** True when the ignore list could not be read, so nothing was hidden. */
   ignoreListUnavailable?: boolean
+  /** Counts over every group. Missing when the query failed. */
+  summary?: AdminAlertSummary
 }
 
 /** One row in the Audit Log tab (spec §47 / §7.6). */
@@ -651,7 +667,10 @@ export interface AdminAuditEntry {
   id: string
   adminId: string | null
   adminEmail: string
+  /** The stored key, for example `disable_feature_flag`. */
   action: string
+  /** What the key means in plain language (see audit-labels.ts). */
+  label: string
   targetResource: string
   targetId: string | null
   details: Record<string, unknown> | null
@@ -665,44 +684,8 @@ export interface AdminAuditLogResult {
   page: number
   pageSize: number
   totalPages: number
-  /** Next keyset cursor for stable cursor-based pagination across large audit logs. */
-  nextCursor?: string | null
   /** True when the query failed and the result is an empty fallback. */
   failed?: boolean
-}
-
-/** Complete payload for the learning analytics page (spec §4.7). */
-export interface AdminLearningAnalytics {
-  range: AdminDateRange
-  learners: {
-    dau: number
-    wau: number
-    mau: number
-    newLearners: number
-    returningLearners: number
-    activeLearners: number
-  }
-  learning: {
-    lessonsCompleted: number
-    moduleCompletionPct: number
-    courseCompletionPct: number
-    quizAttempts: number
-    quizAvgScore: number | null
-    /** Average per-module completion % across learners with progress. */
-    modules: Array<{ slug: string; title: string; completedPct: number }>
-  }
-  engagement: {
-    streakDistribution: AdminStreakBucket[]
-    xpEarned: number
-    srsReviews: number
-    activeFlashcardLearners: number
-  }
-  outcomes: {
-    certificatesIssued: number
-    capstonesSubmitted: number
-    publicPortfolios: number
-  }
-  series: AdminTimeSeriesPoint[]
 }
 
 /* ─── Phase 8 — Settings & Configuration ───────────────────────────────────── */
@@ -845,10 +828,15 @@ export interface AdminScoreBucket {
 }
 
 export interface AdminQuizPerformanceStats {
-  totalAttempts: number
-  passedAttempts: number
-  passRatePct: number
+  questionsAnswered: number
+  correctAnswers: number
+  /** Share of answers that were correct. Null when nobody answered. */
+  correctPct: number | null
+  /** One learner answering one lesson's questions in the range counts as one quiz. */
+  quizzesTaken: number
+  /** Average score per quiz. Null when nobody took one. */
   avgScorePct: number | null
+  /** Quizzes per score band. */
   scoreDistribution: AdminScoreBucket[]
 }
 
@@ -867,12 +855,16 @@ export interface AdminDailyXpPoint {
   date: string
   label: string
   xp: number
+  /** Set on the current day only: its total is still growing. */
+  inProgress?: true
 }
 
 export interface AdminDailyCertificatePoint {
   date: string
   label: string
   count: number
+  /** Set on the current day only: its total is still growing. */
+  inProgress?: true
 }
 
 export interface AdminLearnerDemographics {
@@ -883,7 +875,6 @@ export interface AdminLearnerDemographics {
   returningLearners: number
   activeLearners: number
   totalUsers: number
-  verifiedUsers: number
   levelDistribution: AdminLevelDistribution[]
   streakDistribution: AdminStreakBucket[]
   growthSeries: AdminTimeSeriesPoint[]
@@ -902,7 +893,8 @@ export interface AdminEngagementAnalytics {
   streakDistribution: AdminStreakBucket[]
   xpEarned: number
   xpBySource: AdminXpSourceDistribution[]
-  srsReviews: number
+  /** Flashcards learners are reviewing now, since launch. Not the number of reviews. */
+  flashcardsInReview: number
   activeFlashcardLearners: number
   dailyXpSeries: AdminDailyXpPoint[]
 }
@@ -911,6 +903,7 @@ export interface AdminOutcomesAnalytics {
   certificatesIssued: number
   capstonesSubmitted: number
   capstonesReviewed: number
+  /** Badges earned in the range. */
   badgesAwarded: number
   publicPortfolios: number
   certificateSeries: AdminDailyCertificatePoint[]

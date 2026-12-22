@@ -22,6 +22,8 @@
 
 import { createServiceRoleClient } from '../supabase'
 import { logAdminAction, logAdminActionStrict } from './guard'
+import { readCount } from './count-rows'
+import { isMissingTableError } from './ops-signals'
 import { normalizeModerationPaging, runCountedPage, type RangeableCountQuery } from './moderation-service'
 import { buildIlikeOrFilter } from './search-filter'
 import { BUILDERS_SORTS, type BuildersFilters, type BuildersSort, type BuildersStatusFilter } from './builders-display'
@@ -36,7 +38,7 @@ import {
 
 // ─── Narrow client typing ──────────────────────────────────────────────────────
 
-type QueryResult = { data: unknown; error: { code?: string; message?: string } | null; count?: number | null }
+type QueryResult = { data: unknown; error: { code?: string; message: string } | null; count: number | null }
 
 interface DBChain extends PromiseLike<QueryResult> {
   select(columns?: string, options?: { count?: 'exact'; head?: boolean }): DBChain
@@ -146,7 +148,9 @@ export interface BuildersPage {
   page: number
   pageSize: number
   filters: BuildersFilters
-  /** True when the read failed (for example before the migration is applied). */
+  /** False when the Builders tables do not exist in this database. */
+  available: boolean
+  /** True when the read failed. */
   failed: boolean
 }
 
@@ -172,52 +176,43 @@ export async function getBuildersPage(params: BuildersPageParams = {}): Promise<
       from,
       to
     )
-    return { items: rows, total, page, pageSize, filters, failed: false }
+    return { items: rows, total, page, pageSize, filters, available: true, failed: false }
   } catch (err) {
-    console.warn('[builders-service] getBuildersPage failed:', err)
-    return { items: [], total: 0, page, pageSize, filters, failed: true }
+    const available = !isMissingTableError(err as QueryResult['error'])
+    if (available) console.warn('[builders-service] getBuildersPage failed:', err)
+    return { items: [], total: 0, page, pageSize, filters, available, failed: available }
   }
 }
 
 export interface BuildersKpis {
   total: number
   byStatus: Record<ContributionStatus, number>
+  /** False when the Builders tables do not exist in this database. */
+  available: boolean
   failed: boolean
 }
 
-/** Exact counts per status, plus the total, one head count each. */
+/** Exact counts per status, plus the total. */
 export async function getBuildersKpis(): Promise<BuildersKpis> {
   const db = buildersDb()
   const head = { count: 'exact', head: true } as const
   const empty = Object.fromEntries(CONTRIBUTION_STATUSES.map((s) => [s, 0])) as Record<ContributionStatus, number>
   try {
     const [totalRes, ...statusRes] = await Promise.all([
-      db.from('builder_contributions').select('id', head),
+      // Not a head request: that one would not say that the table is missing.
+      db.from('builder_contributions').select('id', { count: 'exact' }).limit(1),
       ...CONTRIBUTION_STATUSES.map((status) => db.from('builder_contributions').select('id', head).eq('status', status)),
     ])
-    if ([totalRes, ...statusRes].some((r) => r.error)) throw new Error('builders count failed')
+    if (totalRes.error) throw totalRes.error
     const byStatus = { ...empty }
     CONTRIBUTION_STATUSES.forEach((status, i) => {
-      byStatus[status] = statusRes[i].count ?? 0
+      byStatus[status] = readCount(statusRes[i], status)
     })
-    return { total: totalRes.count ?? 0, byStatus, failed: false }
+    return { total: readCount(totalRes, 'builder_contributions'), byStatus, available: true, failed: false }
   } catch (err) {
-    console.warn('[builders-service] getBuildersKpis failed:', err)
-    return { total: 0, byStatus: empty, failed: true }
-  }
-}
-
-/** Contributions waiting at `new`, for the sidebar badge. 0 when the count cannot be read. */
-export async function getNewBuildersCount(): Promise<number> {
-  try {
-    const res = await buildersDb()
-      .from('builder_contributions')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'new')
-    if (res.error) return 0
-    return res.count ?? 0
-  } catch {
-    return 0
+    const available = !isMissingTableError(err as QueryResult['error'])
+    if (available) console.warn('[builders-service] getBuildersKpis failed:', err)
+    return { total: 0, byStatus: empty, available, failed: available }
   }
 }
 

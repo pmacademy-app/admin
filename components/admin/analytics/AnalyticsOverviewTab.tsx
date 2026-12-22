@@ -101,9 +101,10 @@ export function AnalyticsOverviewTab({ data }: AnalyticsOverviewTabProps) {
           iconColor="text-admin-success"
         />
         <AdminKpiCard
-          title="Verified Users"
-          value={formatNumber(kpis.verifiedUsers)}
-          subtitle={`${kpis.totalUsers > 0 ? Math.round((kpis.verifiedUsers / kpis.totalUsers) * 100) : 0}% verification rate`}
+          title="Started learning"
+          value={formatNumber(kpis.startedLearners)}
+          subtitle="Completed at least one lesson"
+          trend={formatTrend(kpis.trends.startedLearners)}
           icon={TrendingUp}
           iconColor="text-admin-info"
         />

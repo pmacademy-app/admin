@@ -19,21 +19,21 @@ export function AdminPageHeader({
   className,
 }: AdminPageHeaderProps) {
   return (
-    <div className={cn('flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-admin-border pb-5', className)}>
-      <div className="space-y-1">
-        <h1 className="text-2xl font-bold text-admin-fg tracking-tight flex items-center gap-2.5">
+    <div className={cn('flex flex-col justify-between gap-4 border-b border-admin-border pb-5 md:flex-row md:items-center', className)}>
+      <div className="min-w-0 space-y-1">
+        <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight text-admin-fg">
           {Icon && (
-            <div className="p-1.5 rounded-lg bg-admin-accent-soft border border-admin-accent/25">
-              <Icon className={cn('w-5 h-5', iconColor)} />
-            </div>
+            <span className={cn('shrink-0 rounded-md bg-current/10 p-1.5', iconColor)}>
+              <Icon aria-hidden="true" className="size-5" />
+            </span>
           )}
-          <span>{title}</span>
+          <span className="min-w-0 text-balance">{title}</span>
         </h1>
-        {description && <p className="text-sm text-admin-fg-muted">{description}</p>}
+        {description && <p className="max-w-prose text-sm text-admin-fg-muted">{description}</p>}
       </div>
 
       {actions && (
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start md:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start md:shrink-0 md:self-auto">
           {actions}
         </div>
       )}

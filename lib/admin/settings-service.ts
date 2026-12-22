@@ -1,6 +1,6 @@
 import { revalidateTag, unstable_cache } from 'next/cache'
 import { createServiceRoleClient } from '../supabase'
-import { globalFeatureFlagService } from '../notifications/feature-flags/service'
+import { revalidateLearner } from '../learner-revalidate'
 import type {
   ProductSettings,
   LearningSettings,
@@ -9,7 +9,8 @@ import type {
   OnboardingSettings,
   SettingsSectionKey,
 } from './types'
-import type { FeatureFlagRecord } from '../notifications/feature-flags/types'
+import { listFeatureFlags, type AdminFeatureFlag } from './feature-flags'
+import { UNUSED_SETTING_KEYS } from './settings-schema'
 import { normalizeReferralRewardXp, REFERRAL_REWARD_XP } from '../referral/reward'
 import {
   XP_SETTINGS_VERSION,
@@ -19,6 +20,9 @@ import {
   readRuntimeXpValuesStrict,
   type XpValuesConfig,
 } from '../xp/xp'
+
+/** What the send queue enforces when no daily limit is stored (EmailAutomationsService.getState). */
+const UNSET_DAILY_SEND_LIMIT = 100
 
 /** Upper bound for any admin XP setting; anything above keeps the current value. */
 const MAX_XP_SETTING = 10_000
@@ -47,7 +51,7 @@ const DEFAULT_PRODUCT_SETTINGS: ProductSettings = {
   contactEmail: 'support@prodily.app',
   maintenanceMode: false,
   allowSignups: true,
-  requireEmailVerification: true,
+  requireEmailVerification: false, // Owner decision: verification stays off.
   sessionTimeoutMinutes: 10080, // 7 days
 }
 
@@ -168,6 +172,8 @@ function getDefaultSettings<T>(section: SettingsSectionKey): T {
       return DEFAULT_NOTIFICATION_SETTINGS as T
     case 'onboarding':
       return DEFAULT_ONBOARDING_SETTINGS as T
+    case 'feature-flags':
+      return [] as T
     default:
       return {} as T
   }
@@ -194,7 +200,7 @@ function isMissingIncrementalCache(error: unknown): boolean {
 /** A settings section could not be read. Not the same as "no record yet", which reads as the defaults. */
 export class SettingsReadError extends Error {
   constructor(public readonly section: SettingsSectionKey) {
-    super(`Could not read the current ${section} settings`)
+    super(`The current ${section} settings could not be read, so nothing was changed. Try again in a minute.`)
     this.name = 'SettingsReadError'
   }
 }
@@ -218,10 +224,12 @@ export interface AdminWorkspaceSettings {
     email: EmailSettings
     notifications: NotificationSettings
     onboarding: OnboardingSettings
-    'feature-flags': FeatureFlagRecord[]
+    'feature-flags': AdminFeatureFlag[]
   }
   /** Sections whose `data` is placeholder defaults: never show them as an editable form. */
   failedSections: SettingsSectionKey[]
+  /** Per section, the stored settings that nothing reads. Changing one has no effect. */
+  unusedKeys: typeof UNUSED_SETTING_KEYS
 }
 
 export class SettingsService {
@@ -338,28 +346,29 @@ export class SettingsService {
       return value
     } catch (err) {
       console.warn(`[SettingsService] upsertSettings(${section}) failed:`, err)
-      throw new Error(`Failed to save ${section} settings`)
+      throw new Error(`Failed to save ${section} settings. Try again in a minute.`)
     }
   }
 
   // ─── Settings Cache & Helpers ─────────────────────────────────────────────
 
   /**
-   * Fast, resilient server-side check for email verification requirement.
-   * Returns true (require verification) if not explicitly set to false.
+   * Fast, resilient server-side check for email verification requirement. Off unless an admin
+   * has switched it on: it must not turn itself on when the settings cannot be read.
    */
   public static async isEmailVerificationRequired(): Promise<boolean> {
     try {
       const product = await this.getProductSettings()
-      return typeof product.requireEmailVerification === 'boolean' ? product.requireEmailVerification : true
+      return product.requireEmailVerification === true
     } catch {
-      return true
+      return false
     }
   }
 
   /**
-   * Drops the settings caches after a save (or in unit tests): this instance's in-memory layer at
-   * once, and the shared data-cache entries on every instance through the `system_settings` tag.
+   * Drops this app's settings caches after a save (or in unit tests): this instance's in-memory
+   * layer at once, and the shared data-cache entries on every instance through the
+   * `system_settings` tag. The learner site has its own copy, see `purgeLearnerCache`.
    *
    * `'max'` marks the entries stale: the next read anywhere still gets the old value once while
    * the refresh runs, and every read after it the new one. Best-effort: revalidateTag throws
@@ -373,10 +382,15 @@ export class SettingsService {
     } catch {
       // Non-fatal, see above.
     }
-    // Admin split: the learner site keeps its own settings cache. Fire and forget, never throws.
-    void import('@/lib/learner-revalidate')
-      .then(({ revalidateLearner }) => revalidateLearner({ tags: [{ tag: SYSTEM_SETTINGS_TAG }] }))
-      .catch(() => {})
+  }
+
+  /**
+   * Tells the learner site to drop its settings cache. Called once, after everything a save writes
+   * is stored. False when the site did not confirm: it then picks the change up within
+   * SYSTEM_SETTINGS_REVALIDATE_SECONDS on its own.
+   */
+  public static async purgeLearnerCache(): Promise<boolean> {
+    return (await revalidateLearner({ tags: [{ tag: SYSTEM_SETTINGS_TAG }] })) === 'sent'
   }
 
   // ─── Public API ────────────────────────────────────────────────────────────
@@ -443,7 +457,7 @@ export class SettingsService {
         .maybeSingle()
       if (error) throw new Error(error.message)
       const limit = Number((data as { value?: { limit?: unknown } } | null)?.value?.limit)
-      if (Number.isFinite(limit) && limit > 0) effectiveDailyLimit = limit
+      effectiveDailyLimit = Number.isFinite(limit) && limit > 0 ? limit : UNSET_DAILY_SEND_LIMIT
     } catch {
       // Fall back to the stored section value if the runtime key is unreadable. Not for the admin
       // form: saving it would write that stale number through to the enforced key.
@@ -486,12 +500,9 @@ export class SettingsService {
     }
   }
 
-  public static async getFeatureFlags(): Promise<FeatureFlagRecord[]> {
-    // Previously returned the in-memory map without reading the database, so the
-    // Settings workspace showed DEFAULT_FEATURE_FLAGS on any cold instance and a
-    // saved toggle appeared to revert on the next page load.
-    await globalFeatureFlagService.ensureHydrated()
-    return globalFeatureFlagService.getAll()
+  /** The live flags, always from the database. Throws when they cannot be read. */
+  public static async getFeatureFlags(): Promise<AdminFeatureFlag[]> {
+    return listFeatureFlags()
   }
 
   public static async updateProductSettings(
@@ -618,7 +629,7 @@ export class SettingsService {
     email: EmailSettings
     notifications: NotificationSettings
     onboarding: OnboardingSettings
-    featureFlags: FeatureFlagRecord[]
+    featureFlags: AdminFeatureFlag[]
   }> {
     const [product, learning, email, notifications, onboarding, featureFlags] = await Promise.all([
       this.getProductSettings(options),
@@ -650,11 +661,12 @@ export class SettingsService {
       // Nothing on the screen edits this section (it points to Communications), so it stays tolerant.
       this.getNotificationSettings(),
       orFailed('onboarding', this.getOnboardingSettings(STRICT)),
-      this.getFeatureFlags(),
+      orFailed('feature-flags', this.getFeatureFlags()),
     ])
     return {
       data: { product, learning, email, notifications, onboarding, 'feature-flags': featureFlags },
       failedSections,
+      unusedKeys: UNUSED_SETTING_KEYS,
     }
   }
 }

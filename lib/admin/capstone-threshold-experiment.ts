@@ -24,7 +24,6 @@
  */
 
 import {
-  getCapstoneThresholdConfig,
   getCapstoneThresholdVariant,
   getRequiredLessonsForVariant,
   type CapstoneThresholdConfig,
@@ -108,7 +107,7 @@ function finalize(acc: CohortAcc, requiredLessons: number): CapstoneThresholdCoh
  */
 export function computeCapstoneThresholdExperimentSummary(
   rows: CapstoneThresholdExperimentUserRow[],
-  config: CapstoneThresholdConfig = getCapstoneThresholdConfig()
+  config: CapstoneThresholdConfig
 ): CapstoneThresholdExperimentSummary {
   const buckets: Record<CapstoneThresholdVariant, CohortAcc> = {
     control: emptyCohort(),
@@ -116,13 +115,7 @@ export function computeCapstoneThresholdExperimentSummary(
   }
 
   for (const row of rows) {
-    // Segment the WHOLE cohort window by the treatment the learner *would* receive, so an off flag
-    // does not collapse everyone into control and hide the comparison. When the experiment is live,
-    // the same call reproduces the exact runtime assignment.
-    const variant = getCapstoneThresholdVariant(
-      { id: row.userId, createdAt: row.createdAt },
-      { ...config, enabled: true }
-    )
+    const variant = getCapstoneThresholdVariant({ id: row.userId, createdAt: row.createdAt }, config)
     const requiredLessons = getRequiredLessonsForVariant(variant, config)
     const acc = buckets[variant]
     acc.n += 1

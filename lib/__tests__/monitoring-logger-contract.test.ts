@@ -296,6 +296,53 @@ describe('D. regression', () => {
   })
 })
 
+// SYS-2: an acknowledged error used to come back as a brand new alert 15 minutes later.
+describe('acknowledged incidents', () => {
+  const HOUR = 60 * 60 * 1000
+  const DAY = 24 * HOUR
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+  const acknowledged = (insertedAgo: number, seenAgo: number) => [
+    { id: 'ack-1', status: 'acknowledged', occurrence_count: 7, timestamp: ago(insertedAgo), updated_at: ago(seenAgo) },
+  ]
+  const repeat = (severity: 'error' | 'critical') =>
+    logSystemError({ severity, category: 'admin', operation: 'test.ack', message: 'known problem' })
+
+  it('counts a repeat on the acknowledged row for 7 days after it was last seen', async () => {
+    state.latest = acknowledged(40 * DAY, 6 * DAY)
+
+    expect(await repeat('error')).toBe('ack-1')
+
+    expect(inserts()).toHaveLength(0)
+    // The status is not written, so the row stays acknowledged.
+    expect(updates()[0].payload).toEqual({ occurrence_count: 8, updated_at: expect.any(String) })
+  })
+
+  it('opens a new row once the incident has been gone for more than 7 days', async () => {
+    state.latest = acknowledged(40 * DAY, 8 * DAY)
+    await repeat('error')
+    expect(updates()).toHaveLength(0)
+    expect(insertedRow()).toMatchObject({ status: 'new', occurrence_count: 1 })
+    expect(insertedDetails().regression).toBeUndefined()
+  })
+
+  it('stays quiet about an acknowledged critical incident for its first day', async () => {
+    process.env.ALLOW_TEST_ADMIN_NOTIFICATIONS = 'true'
+    state.latest = acknowledged(23 * HOUR, 2 * HOUR)
+    await repeat('critical')
+    expect(inserts()).toHaveLength(0)
+    expect(deliverOutOfBandAlert).not.toHaveBeenCalled()
+  })
+
+  it('opens and alerts again when an acknowledged critical incident is still happening a day later', async () => {
+    process.env.ALLOW_TEST_ADMIN_NOTIFICATIONS = 'true'
+    // Recurring every minute, so the 15-minute window alone would keep it silent for good.
+    state.latest = acknowledged(25 * HOUR, 60 * 1000)
+    await repeat('critical')
+    expect(insertedRow().status).toBe('new')
+    expect(deliverOutOfBandAlert).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('E. dedup window from updated_at', () => {
   it('increments occurrence_count when the latest row was last seen inside 15 minutes, even if inserted long ago', async () => {
     const insertedLongAgo = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString()

@@ -27,7 +27,6 @@
  */
 
 import {
-  getModuleEntryUnlockConfig,
   getModuleEntryUnlockVariant,
   type ModuleEntryUnlockConfig,
   type ModuleEntryUnlockVariant,
@@ -100,7 +99,7 @@ function finalize(acc: ReturnType<typeof emptyCohort>): ModuleEntryCohortMetrics
  */
 export function computeModuleEntryExperimentSummary(
   rows: ModuleEntryExperimentUserRow[],
-  config: ModuleEntryUnlockConfig = getModuleEntryUnlockConfig()
+  config: ModuleEntryUnlockConfig
 ): ModuleEntryExperimentSummary {
   const buckets: Record<ModuleEntryUnlockVariant, ReturnType<typeof emptyCohort>> = {
     control: emptyCohort(),
@@ -108,14 +107,7 @@ export function computeModuleEntryExperimentSummary(
   }
 
   for (const row of rows) {
-    // For measurement we want to segment the WHOLE cohort window by the treatment the learner
-    // *would* receive, so we evaluate the split ignoring the enabled flag when it is off (an
-    // off flag would otherwise collapse everyone into control and hide the comparison). When the
-    // experiment is live, the same call reproduces the exact runtime assignment.
-    const variant = getModuleEntryUnlockVariant(
-      { id: row.userId, createdAt: row.createdAt },
-      { ...config, enabled: true }
-    )
+    const variant = getModuleEntryUnlockVariant({ id: row.userId, createdAt: row.createdAt }, config)
     const acc = buckets[variant]
     acc.n += 1
     acc.lessons += row.lessonsCompletedD30

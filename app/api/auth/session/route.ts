@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 
 import { withRoute } from '@/lib/api/with-route'
 import { getAuthenticatedUserFromRequest } from '@/lib/auth'
+import { revokeSession } from '@/lib/auth/revoke-session'
 import { clearSessionCookies, REFRESH_TOKEN_COOKIE } from '@/lib/auth/session-cookies'
-import { log } from '@/lib/monitoring/log'
 
 /**
  * GET /api/auth/session
@@ -82,36 +81,9 @@ export const POST = withRoute(
     summary: 'Unhandled exception signing out',
   },
   async ({ request }) => {
-    const refreshToken = request.cookies.get(REFRESH_TOKEN_COOKIE)?.value ?? null
-
-    // Revoke at the provider first. `signOut` with a scope of 'global' would end every
-    // session this user has anywhere, which is not what one browser logging out means —
-    // the local scope revokes just this refresh token family.
-    let revocation: 'revoked' | 'skipped' | 'failed' = 'skipped'
-    if (refreshToken) {
-      try {
-        const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-        const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-        if (supabaseUrl && supabaseAnonKey) {
-          const client = createClient(supabaseUrl, supabaseAnonKey, {
-            auth: { persistSession: false, autoRefreshToken: false },
-          })
-          // The refresh token is the credential; exchanging it yields an access token
-          // the provider will accept for a scoped sign-out.
-          const { data, error } = await client.auth.refreshSession({ refresh_token: refreshToken })
-          if (!error && data.session) {
-            await client.auth.signOut({ scope: 'local' })
-            revocation = 'revoked'
-          } else {
-            // An already-invalid refresh token is the desired end state, not a failure.
-            revocation = 'revoked'
-          }
-        }
-      } catch (err) {
-        revocation = 'failed'
-        log.warnException('auth.session.revoke_failed', err)
-      }
-    }
+    const revocation = await revokeSession({
+      refreshToken: request.cookies.get(REFRESH_TOKEN_COOKIE)?.value ?? null,
+    })
 
     const response = NextResponse.json(
       { message: 'Signed out successfully.', revocation },

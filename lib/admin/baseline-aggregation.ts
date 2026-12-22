@@ -363,7 +363,7 @@ export interface BaselineReturnCohorts {
 }
 
 /**
- * D1 / D7 return, defined as XP activity on a distinct UTC day after signup day.
+ * D1 / D7 return: XP activity on the UTC day after signup day, and on any of the 7 days after it.
  *
  * XP events are the only durable server-side record of "the learner did something" —
  * there is no session table. A learner who logged in and read without earning XP is
@@ -398,7 +398,6 @@ export function computeReturnCohorts(
   const activeDayCounts: number[] = []
 
   for (const user of eligible) {
-    const created = new Date(user.created_at).getTime()
     const signupDay = utcDayKey(user.created_at)
     const days = daysByUser.get(user.id)
     activeDayCounts.push(days ? days.size : 0)
@@ -408,11 +407,9 @@ export function computeReturnCohorts(
     let day1 = false
     let day7 = false
     for (const day of days) {
-      if (day === signupDay) continue
-      const delta = new Date(`${day}T00:00:00Z`).getTime() - created
-      if (delta <= 0) continue
-      if (delta <= 2 * DAY_MS) day1 = true
-      if (delta <= 8 * DAY_MS) day7 = true
+      const daysLater = (Date.parse(day) - Date.parse(signupDay)) / DAY_MS
+      if (daysLater === 1) day1 = true
+      if (daysLater >= 1 && daysLater <= 7) day7 = true
     }
     if (day1) returnedDay1++
     if (day7) returnedDay7++
@@ -498,6 +495,7 @@ export function computeQuizDistribution(
 
 export interface BaselineCapstoneReality {
   totalRows: number
+  /** Learners who handed one in. A saved draft is not a submission. */
   distinctLearners: number
   byStatus: Record<string, number>
   submittedOrReviewed: number
@@ -518,7 +516,7 @@ export function computeCapstoneReality(rows: BaselineCapstoneRow[]): BaselineCap
 
   for (const row of rows) {
     byStatus[row.status] = (byStatus[row.status] ?? 0) + 1
-    if (row.user_id) learners.add(row.user_id)
+    if (row.user_id && row.status !== 'draft') learners.add(row.user_id)
   }
 
   return {

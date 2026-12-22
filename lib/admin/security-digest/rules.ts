@@ -566,8 +566,10 @@ export const HEADLINE_MAX_PHRASES = 3
  * One plain sentence, e.g.
  * "2 high, 1 medium findings: possible credential stuffing from 1 network, 1 admin role granted".
  */
-export function buildHeadline(day: string, findings: Finding[]): string {
-  if (findings.length === 0) return `No findings for ${day}.`
+export function buildHeadline(day: string, findings: Finding[], dataGaps: readonly string[] = []): string {
+  if (findings.length === 0) {
+    return dataGaps.length > 0 ? `No findings for ${day}, but some data could not be read.` : `No findings for ${day}.`
+  }
   const counts = severityCounts(findings)
   const parts = (['high', 'medium', 'low'] as const).filter((s) => counts[s] > 0).map((s) => `${counts[s]} ${s}`)
   const noun = findings.length === 1 ? 'finding' : 'findings'
@@ -593,7 +595,7 @@ export function buildSummary(data: DayData, findings: Finding[]): DigestSummary 
   return {
     day: data.day,
     timezone: data.timezone,
-    headline: buildHeadline(data.day, findings),
+    headline: buildHeadline(data.day, findings, data.dataGaps),
     severityCounts: severityCounts(findings),
     totals: eventTotals(data, totals),
     topIpBuckets: ipEntries(groupByIp(data, FAILURE_TYPES)),

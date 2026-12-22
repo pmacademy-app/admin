@@ -7,7 +7,6 @@ import { readAdminComponent } from '@/lib/__tests__/helpers/admin-component-file
 import { describe, it, expect } from 'vitest'
 
 const toggle = readAdminComponent('UserRoleToggle.tsx')
-const dialog = readAdminComponent('AdminConfirmDialog.tsx')
 
 describe('admin role toggle step-up', () => {
   it('sends currentPassword only when promoting', () => {
@@ -22,10 +21,5 @@ describe('admin role toggle step-up', () => {
 
   it('clears the password when the dialog closes', () => {
     expect(toggle).toMatch(/setCurrentPassword\(''\)/)
-  })
-
-  it('the confirm dialog accepts extra content and a disabled confirm button', () => {
-    expect(dialog).toMatch(/children\?: React\.ReactNode/)
-    expect(dialog).toMatch(/disabled=\{confirmDisabled\}/)
   })
 })

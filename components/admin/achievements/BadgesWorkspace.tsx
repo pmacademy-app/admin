@@ -73,21 +73,21 @@ export function BadgesWorkspace({
         <>
           <AdminKpiCard
             title="Total Badges"
-            value={formatNumber(kpis.totalBadges)}
+            value={loadFailed ? null : formatNumber(kpis.totalBadges)}
             subtitle="Configured badge definitions"
             icon={Medal}
             iconColor="text-admin-accent"
           />
           <AdminKpiCard
             title="Total Awards"
-            value={formatNumber(kpis.totalAwards)}
+            value={loadFailed ? null : formatNumber(kpis.totalAwards)}
             subtitle="Badges earned by learners"
             icon={Award}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="Most Awarded"
-            value={kpis.mostAwarded ? kpis.mostAwarded.name : '-'}
+            value={loadFailed ? null : (kpis.mostAwarded?.name ?? '-')}
             subtitle={kpis.mostAwarded ? `${formatNumber(kpis.mostAwarded.count)} learners` : 'No badges earned yet'}
             icon={Trophy}
             iconColor="text-admin-warning"
@@ -134,7 +134,7 @@ export function BadgesWorkspace({
       }
     >
       {loadFailed && (
-        <AdminLoadWarning message="Live badge award counts could not be loaded. Showing definitions only." />
+        <AdminLoadWarning message="The badges could not be loaded. Refresh the page to try again." />
       )}
 
       <div className="flex items-center gap-2 text-xs text-admin-fg-subtle tabular-nums">

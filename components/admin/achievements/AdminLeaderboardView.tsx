@@ -1,10 +1,10 @@
 'use client'
 
-import React, { useState } from 'react'
+import React from 'react'
 import Link from 'next/link'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import {
   Trophy,
-  Search,
   Zap,
   AlertTriangle,
   ExternalLink,
@@ -13,7 +13,10 @@ import {
   Filter,
 } from 'lucide-react'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
+import { AdminPagination } from '@/components/admin/ui/AdminPagination'
+import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
 import { type AdminLeaderboardData } from '@/lib/admin/leaderboard-admin-service'
 import { getLeaderboardTier } from '@/lib/leaderboard'
 import { cn } from '@/lib/utils'
@@ -28,24 +31,28 @@ const TIERS = ['all', 'Elite', 'Diamond', 'Gold', 'Silver', 'Bronze']
 
 export function AdminLeaderboardView({ initialData }: AdminLeaderboardViewProps) {
   const data = initialData
-  const [search, setSearch] = useState('')
-  const [tierFilter, setTierFilter] = useState('all')
-  const [showAnomaliesOnly, setShowAnomaliesOnly] = useState(false)
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const search = searchParams.get('search') ?? ''
+  const tierFilter = searchParams.get('tier') ?? 'all'
+  const showAnomaliesOnly = searchParams.get('anomalies') === '1'
 
-  const filteredEntries = data.entries.filter((entry) => {
-    if (showAnomaliesOnly && !entry.isAnomaly) return false
-    if (tierFilter !== 'all' && entry.tier?.toLowerCase() !== tierFilter.toLowerCase()) return false
-    if (search.trim()) {
-      const q = search.trim().toLowerCase()
-      const matchName = entry.name && entry.name.toLowerCase().includes(q)
-      const matchUser = entry.username && entry.username.toLowerCase().includes(q)
-      const matchEmail = entry.email && entry.email.toLowerCase().includes(q)
-      if (!matchName && !matchUser && !matchEmail) return false
+  /** Search, filters and paging run on the server over the whole board, so they live in the URL. */
+  const pushParams = (patch: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(searchParams.toString())
+    for (const [key, value] of Object.entries({ page: undefined, ...patch })) {
+      if (value) next.set(key, value)
+      else next.delete(key)
     }
-    return true
-  })
+    router.push(`${pathname}?${next.toString()}`, { scroll: false })
+  }
 
-  const anomalyCount = data.entries.filter((e) => e.isAnomaly).length
+  if (data.failed) {
+    return <AdminErrorState title="Could not load the leaderboard" description="The numbers could not be read. Try again in a minute." />
+  }
+
+  const anomalyCount = data.anomalyCount
 
   return (
     <div className="space-y-6">
@@ -59,7 +66,7 @@ export function AdminLeaderboardView({ initialData }: AdminLeaderboardViewProps)
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <AdminKpiCard
           title="Active Learners"
-          value={formatNumber(data.totalLearners)}
+          value={formatNumber(data.activeLearners)}
           subtitle={`Week of ${data.weekStart}`}
           icon={Trophy}
         />
@@ -72,7 +79,7 @@ export function AdminLeaderboardView({ initialData }: AdminLeaderboardViewProps)
         />
         <AdminKpiCard
           title="Opted-In Learners"
-          value={formatNumber(data.entries.filter((e) => e.isOptedIn).length)}
+          value={formatNumber(data.optedInLearners)}
           subtitle="Publicly visible on leaderboard"
           icon={Eye}
           iconColor="text-admin-success"
@@ -89,22 +96,19 @@ export function AdminLeaderboardView({ initialData }: AdminLeaderboardViewProps)
       {/* Filter and Search Bar */}
       <div className="p-4 rounded-xl bg-admin-surface border border-admin-border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3 w-full sm:w-auto flex-1">
-          <div className="relative flex-1 sm:max-w-xs">
-            <Search className="w-4 h-4 text-admin-fg-muted absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, @username, email..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-admin-bg border border-admin-border rounded-lg text-admin-fg placeholder:text-admin-fg-muted focus:outline-none focus:border-admin-accent"
-            />
-          </div>
+          <AdminSearchInput
+            value={search}
+            onValueChange={(value) => pushParams({ search: value })}
+            placeholder="Search by name, username or email"
+            className="flex-1 sm:max-w-xs"
+          />
 
           <div className="flex items-center gap-1.5">
             <Filter className="w-3.5 h-3.5 text-admin-fg-muted" />
             <select
               value={tierFilter}
-              onChange={(e) => setTierFilter(e.target.value)}
+              onChange={(e) => pushParams({ tier: e.target.value === 'all' ? undefined : e.target.value })}
+              aria-label="Tier"
               className="text-xs bg-admin-bg border border-admin-border rounded-lg px-2.5 py-1.5 text-admin-fg focus:outline-none focus:border-admin-accent"
             >
               {TIERS.map((t) => (
@@ -120,7 +124,7 @@ export function AdminLeaderboardView({ initialData }: AdminLeaderboardViewProps)
           {anomalyCount > 0 && (
             <button
               type="button"
-              onClick={() => setShowAnomaliesOnly(!showAnomaliesOnly)}
+              onClick={() => pushParams({ anomalies: showAnomaliesOnly ? undefined : '1' })}
               className={cn(
                 'px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors flex items-center gap-1.5',
                 showAnomaliesOnly
@@ -153,14 +157,14 @@ export function AdminLeaderboardView({ initialData }: AdminLeaderboardViewProps)
               </tr>
             </thead>
             <tbody className="divide-y divide-admin-border/60 text-xs">
-              {filteredEntries.length === 0 ? (
+              {data.entries.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center text-admin-fg-muted">
                     No learners match the current search/filter criteria.
                   </td>
                 </tr>
               ) : (
-                filteredEntries.map((entry) => {
+                data.entries.map((entry) => {
                   const tierInfo = getLeaderboardTier(entry.level, entry.totalXp ?? entry.xpEarned)
 
                   return (
@@ -172,7 +176,7 @@ export function AdminLeaderboardView({ initialData }: AdminLeaderboardViewProps)
                       )}
                     >
                       <td className="py-3 px-4 text-center tabular-nums font-bold text-admin-fg">
-                        #{entry.rank}
+                        {entry.rank === null ? '-' : `#${entry.rank}`}
                       </td>
 
                       <td className="py-3 px-4">
@@ -261,6 +265,16 @@ export function AdminLeaderboardView({ initialData }: AdminLeaderboardViewProps)
           </table>
         </div>
       </div>
+
+      {data.totalPages > 1 && (
+        <AdminPagination
+          currentPage={data.page}
+          totalPages={data.totalPages}
+          onPageChange={(page) => pushParams({ page: String(page) })}
+          pageSize={data.pageSize}
+          totalItems={data.total}
+        />
+      )}
     </div>
   )
 }

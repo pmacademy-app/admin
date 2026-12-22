@@ -19,7 +19,6 @@
  */
 
 import {
-  getRecutExperimentConfig,
   getRecutVariant,
   type RecutExperimentConfig,
   type RecutVariant,
@@ -87,7 +86,7 @@ function finalize(acc: CohortAcc): RecutCohortMetrics {
  */
 export function computeRecutExperimentSummary(
   rows: RecutExperimentUserRow[],
-  config: RecutExperimentConfig = getRecutExperimentConfig()
+  config: RecutExperimentConfig
 ): RecutExperimentSummary {
   const buckets: Record<RecutVariant, CohortAcc> = {
     control: emptyCohort(),
@@ -95,10 +94,7 @@ export function computeRecutExperimentSummary(
   }
 
   for (const row of rows) {
-    // Segment the WHOLE cohort window by the treatment the learner *would* receive, so an off flag
-    // does not collapse everyone into control and hide the comparison. When the experiment is live,
-    // the same call reproduces the exact runtime assignment.
-    const variant = getRecutVariant(row.userId, { ...config, enabled: true })
+    const variant = getRecutVariant(row.userId, config)
     const acc = buckets[variant]
     acc.n += 1
     acc.lessons += row.lessonsCompleted

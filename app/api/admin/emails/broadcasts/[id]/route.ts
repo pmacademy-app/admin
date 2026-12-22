@@ -1,10 +1,26 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
+import { audienceFiltersSchema } from '@/lib/admin/audience-filter-schema'
+import { auditFirst } from '@/lib/admin/comms-route'
 import { logAdminAction } from '@/lib/admin/guard'
+import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
 import { RouteError, withRoute } from '@/lib/api/with-route'
 import { BroadcastService } from '@/lib/admin/broadcast-service'
 
 export const runtime = 'nodejs'
+
+const updateSchema = z.object({
+  name: z.string().trim().min(1, 'Give the broadcast a name.').max(200).optional(),
+  description: z.string().trim().max(1000).optional(),
+  template_key: z.string().trim().min(1, 'Pick a template.').max(120).optional(),
+  subject_override: z
+    .string()
+    .nullish()
+    .transform((value) => (value === null ? '' : value)),
+  batch_size: z.number().int().min(1).max(500).optional(),
+  recipient_filters: audienceFiltersSchema.optional(),
+})
 
 /** GET /api/admin/emails/broadcasts/[id]: get broadcast detail */
 export const GET = withRoute(
@@ -15,12 +31,10 @@ export const GET = withRoute(
     summary: 'Unexpected failure in GET /api/admin/emails/broadcasts/[id]',
   },
   async ({ params }) => {
-    const { id } = params
-    const broadcast = await BroadcastService.getBroadcast(id)
+    const broadcast = await BroadcastService.getBroadcast(requireUuidParam(params.id))
     if (!broadcast) {
-      throw new RouteError(404, 'NOT_FOUND', 'Broadcast not found.')
+      throw new RouteError(404, 'NOT_FOUND', 'This broadcast no longer exists. Refresh the list.')
     }
-
     return NextResponse.json({ success: true, data: broadcast })
   }
 )
@@ -32,25 +46,16 @@ export const PATCH = withRoute(
     operation: 'admin.emails.broadcasts.id.patch',
     domain: 'admin',
     summary: 'Unexpected failure in PATCH /api/admin/emails/broadcasts/[id]',
+    body: updateSchema,
   },
-  async ({ request, actor, params }) => {
+  async ({ actor, params, body }) => {
     const admin = requireAdmin(actor)
-    const { id } = params
+    const id = requireUuidParam(params.id)
+    await BroadcastService.updateBroadcast(id, body)
 
-    let body: Record<string, unknown>
-    // Targeted parse: bad JSON is a client validation error, not a server fault.
-    try {
-      body = (await request.json()) as Record<string, unknown>
-    } catch {
-      throw new RouteError(400, 'VALIDATION', 'Invalid JSON body')
-    }
-
-    const result = await BroadcastService.updateBroadcast(id, body)
-    if (!result.success) {
-      throw new RouteError(400, 'BAD_REQUEST', result.error || 'Failed to update broadcast')
-    }
-
-    await logAdminAction(admin.userId, admin.email || '', 'UPDATE_BROADCAST', 'email_broadcasts', id, body)
+    await logAdminAction(admin.userId, admin.email || '', 'UPDATE_BROADCAST', 'email_broadcasts', id, {
+      changed: Object.entries(body).flatMap(([field, value]) => (value === undefined ? [] : [field])),
+    })
     return NextResponse.json({ success: true, message: 'Broadcast updated.' })
   }
 )
@@ -64,14 +69,8 @@ export const DELETE = withRoute(
     summary: 'Unexpected failure in DELETE /api/admin/emails/broadcasts/[id]',
   },
   async ({ actor, params }) => {
-    const admin = requireAdmin(actor)
-    const { id } = params
-    const result = await BroadcastService.deleteBroadcast(id)
-    if (!result.success) {
-      throw new RouteError(400, 'BAD_REQUEST', result.error || 'Failed to delete broadcast')
-    }
-
-    await logAdminAction(admin.userId, admin.email || '', 'DELETE_BROADCAST', 'email_broadcasts', id, {})
+    const id = requireUuidParam(params.id)
+    await BroadcastService.deleteBroadcast(id, auditFirst(requireAdmin(actor), 'DELETE_BROADCAST', 'email_broadcasts', id))
     return NextResponse.json({ success: true, message: 'Broadcast deleted.' })
   }
 )

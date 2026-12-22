@@ -71,11 +71,6 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
 
       {/* Primary nested funnel. */}
       <AdminFunnelChart stages={data.stages} />
-      <p className="text-xs text-admin-fg-muted -mt-3">
-        Server-side, all-time, cookie-consent-independent (IMPLEMENTATION_PLAN §5.2).
-        {!data.verification.measured &&
-          ' Email-verified stage omitted: the auth admin API was unavailable at aggregation time.'}
-      </p>
 
       {/* Return cohort — mature cohort only, explicit denominator. */}
       <AdminSection
@@ -141,14 +136,7 @@ export function ActivationFunnelView({ data }: ActivationFunnelViewProps) {
                 <div key={stage.step} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-admin-fg">{stage.label}</span>
-                    <span className="flex items-center gap-2">
-                      {stage.pctOfPrevious !== null && (
-                        <span className="text-xs tabular-nums text-admin-fg-muted">
-                          {stage.pctOfPrevious}% of prev
-                        </span>
-                      )}
-                      <span className="tabular-nums font-bold text-admin-fg">{num(stage.reached)}</span>
-                    </span>
+                    <span className="tabular-nums font-bold text-admin-fg">{num(stage.reached)}</span>
                   </div>
                   <div className="h-2.5 rounded-full bg-admin-bg border border-admin-border overflow-hidden">
                     <div

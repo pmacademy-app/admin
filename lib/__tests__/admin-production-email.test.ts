@@ -1,369 +1,245 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { NextRequest } from 'next/server'
-import { POST as productionSendPOST } from '../../app/api/admin/emails/production-send/route'
+/** One real email to one learner, and test emails: what is sent, how often, and what the admin is told. */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-let mockAuthAdmin: {
-  authorized: boolean
-  userId?: string
-  email?: string
-  error?: string
-  statusCode?: number
-} = {
-  authorized: true,
-  userId: 'admin_123',
-  email: 'admin@prodily.me',
+import { CommsDb, uuid } from './helpers/comms-db-fake'
+import { callRoute } from './helpers/route-call'
+
+const state = vi.hoisted(() => ({ db: null as unknown, admin: '', auditWorks: true, audits: [] as unknown[][] }))
+const sendEmail = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/supabase', () => ({ createServiceRoleClient: () => state.db }))
+vi.mock('@/lib/email', () => ({ sendEmail }))
+vi.mock('@/lib/admin/guard', () => {
+  const log = async (...args: unknown[]) => {
+    state.audits.push(args)
+    return state.auditWorks
+  }
+  return {
+    requireAdminUser: async () => ({ authorized: true, userId: state.admin, email: 'admin@example.com' }),
+    logAdminAction: log,
+    logAdminActionStrict: log,
+  }
+})
+
+const { POST: productionSend } = await import('@/app/api/admin/emails/production-send/route')
+const { POST: testSend } = await import('@/app/api/admin/emails/test-send/route')
+const { POST: templateTestSend } = await import('@/app/api/admin/notifications/templates/[key]/test-send/route')
+
+const LEARNER = uuid(1)
+let db: CommsDb
+let adminNumber = 0
+/** What the learner site does with the queue when it is asked to run. */
+let learnerRun: () => Promise<Response>
+let learnerCalls: number
+
+const queue = () => db.tables.email_queue
+const variables = () => queue()[0].template_variables as Record<string, unknown>
+const send = (body: Record<string, unknown> = {}) =>
+  callRoute(productionSend, { body: { targetUserId: LEARNER, templateKey: 'auth.welcome', ...body } })
+const deliver = async () => {
+  for (const item of queue()) if (item.status === 'pending') item.status = 'delivered'
+  return Response.json({ success: true, result: { delivered: 1, failed: 0 } })
 }
 
-let mockUsers: Record<string, any> = {
-  'user-1': {
-    id: 'user-1',
-    email: 'aditya@example.com',
-    name: 'Aditya Gangwani',
-  },
-}
+beforeEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  vi.stubEnv('LEARNER_SITE_URL', 'https://learner.test')
+  vi.stubEnv('CRON_SECRET', 'test-secret')
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  learnerCalls = 0
+  learnerRun = deliver
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    learnerCalls++
+    return learnerRun()
+  })
+  sendEmail.mockReset().mockResolvedValue({ success: true, id: 'provider-1' })
+  db = new CommsDb({
+    users: [{ id: LEARNER, email: 'asha@example.com', name: 'Asha' }],
+    email_queue: [],
+    system_settings: [],
+    email_suppressions: [],
+  })
+  Object.assign(state, { db, admin: `admin-${++adminNumber}`, auditWorks: true, audits: [] })
+})
 
-let mockSystemSettings: Record<string, any> = {}
-let mockQueueItems: Record<string, any> = {}
-let mockEnqueueResult: { success: boolean; queueId?: string; reason?: string } = {
-  success: true,
-  queueId: 'q-101',
-}
-let mockProcessResult: { processed: number; delivered: number; failed: number; suppressed: number; skipped: number } = {
-  processed: 1,
-  delivered: 1,
-  failed: 0,
-  suppressed: 0,
-  skipped: 0,
-}
+describe('sending one real email', () => {
+  it('says "sent" only when the learner site delivered it', async () => {
+    const { status, body } = await send()
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ success: true, status: 'delivered', delivery: 'sent', alreadyQueued: false, queueId: queue()[0].id })
+    expect(queue()).toHaveLength(1)
+    expect(learnerCalls).toBe(1)
+  })
 
-const mockLogAdminAction = vi.fn().mockResolvedValue(undefined)
-const mockLogSystemError = vi.fn().mockResolvedValue(undefined)
-
-vi.mock('@/lib/admin/guard', () => ({
-  requireAdminUser: vi.fn(() => Promise.resolve(mockAuthAdmin)),
-  logAdminAction: (...args: any[]) => mockLogAdminAction(...args),
-}))
-
-vi.mock('@/lib/monitoring/logger', () => ({
-  logSystemError: (...args: any[]) => mockLogSystemError(...args),
-}))
-
-vi.mock('@/lib/notifications/queue/processor', () => ({
-  enqueueNotificationItem: vi.fn(() => Promise.resolve(mockEnqueueResult)),
-  processEmailQueue: vi.fn(() => Promise.resolve(mockProcessResult)),
-}))
-
-vi.mock('@/lib/supabase', () => ({
-  createServiceRoleClient: vi.fn(() => ({
-    from: vi.fn((table: string) => {
-      const chain: any = {
-        select: vi.fn(() => chain),
-        eq: vi.fn((field: string, val: any) => {
-          chain._field = field
-          chain._val = val
-          return chain
-        }),
-        maybeSingle: vi.fn(() => {
-          if (table === 'users') {
-            const found = mockUsers[chain._val] || null
-            return Promise.resolve({ data: found, error: null })
-          }
-          if (table === 'system_settings') {
-            const found = mockSystemSettings[chain._val] || null
-            return Promise.resolve({ data: found, error: null })
-          }
-          if (table === 'email_queue') {
-            const found = mockQueueItems[chain._val] || {
-              id: chain._val,
-              status: 'delivered',
-              resend_id: 're_12345',
-              attempt_count: 1,
-            }
-            return Promise.resolve({ data: found, error: null })
-          }
-          return Promise.resolve({ data: null, error: null })
-        }),
-        single: vi.fn(() => {
-          if (table === 'users') {
-            const found = mockUsers[chain._val] || null
-            return Promise.resolve({ data: found, error: null })
-          }
-          return Promise.resolve({ data: null, error: null })
-        }),
-      }
-      return chain
-    }),
-    auth: {
-      admin: {
-        getUserById: vi.fn((id: string) => {
-          const user = mockUsers[id]
-          if (user) {
-            return Promise.resolve({ data: { user: { email: user.email, user_metadata: { full_name: user.name } } }, error: null })
-          }
-          return Promise.resolve({ data: { user: null }, error: { message: 'User not found' } })
-        }),
-        generateLink: vi.fn((params: any) => {
-          return Promise.resolve({
-            data: { properties: { action_link: `https://prodily.me/verify?token=tok_123&email=${params.email}` } },
-            error: null,
-          })
-        }),
-      },
-    },
-  })),
-}))
-
-describe('Phase 3 — Admin Individual User Production Email Dispatch', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockAuthAdmin = {
-      authorized: true,
-      userId: 'admin_123',
-      email: 'admin@prodily.me',
+  it('answers success with "queued" when the learner site cannot be reached', async () => {
+    learnerRun = async () => {
+      throw new Error('offline')
     }
-    mockUsers = {
-      'user-1': {
-        id: 'user-1',
-        email: 'aditya@example.com',
-        name: 'Aditya Gangwani',
-      },
+    const { status, body } = await send()
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ success: true, delivery: 'queued', status: 'pending' })
+    expect(body.message).toContain('next run')
+    expect(body.message).not.toMatch(/\bsent to\b/i)
+  })
+
+  it('answers success with "queued" when the site address is not set up', async () => {
+    vi.stubEnv('CRON_SECRET', '')
+    expect((await send()).body).toMatchObject({ success: true, delivery: 'queued' })
+    expect(learnerCalls).toBe(0)
+  })
+
+  it('does not fail when the status cannot be read after the email was queued', async () => {
+    learnerRun = async () => {
+      db.fail('email_queue', 'select')
+      return Response.json({ success: true, result: {} })
     }
-    mockSystemSettings = {}
-    mockQueueItems = {}
-    mockEnqueueResult = {
-      success: true,
-      queueId: 'q-101',
+    expect(await send()).toMatchObject({ status: 200, body: { success: true, delivery: 'queued' } })
+  })
+
+  it('finds the first email when the same request comes again, instead of queueing a second', async () => {
+    const first = await send()
+    const second = await send()
+    expect(queue()).toHaveLength(1)
+    expect(second.body).toMatchObject({ success: true, alreadyQueued: true, queueId: first.body.queueId })
+    expect(second.body.message).toContain('not sent again')
+  })
+
+  it('treats two clicks at the same moment as one email', async () => {
+    const answers = await Promise.all([send(), send()])
+    expect(queue()).toHaveLength(1)
+    expect(answers.map(({ body }) => body.alreadyQueued).sort()).toEqual([false, true])
+  })
+
+  it('sends again when the caller names a different action', async () => {
+    await send({ idempotencyKey: 'click-0001' })
+    await send({ idempotencyKey: 'click-0002' })
+    expect(queue()).toHaveLength(2)
+  })
+
+  it('reports an email the learner site refused to send', async () => {
+    learnerRun = async () => {
+      queue()[0].status = 'suppressed'
+      return Response.json({ success: true, result: {} })
     }
-    mockProcessResult = {
-      processed: 1,
-      delivered: 1,
-      failed: 0,
-      suppressed: 0,
-      skipped: 0,
+    expect(await send()).toMatchObject({ status: 409, body: { code: 'NOT_DELIVERED', status: 'suppressed' } })
+  })
+})
+
+describe('values in the email', () => {
+  it('creates the sign-in link itself and ignores one from the request', async () => {
+    db.authUsers = [{ id: LEARNER, email: 'asha@example.com', email_confirmed_at: null }]
+    const { status } = await send({
+      templateKey: 'auth.verify_email',
+      customVariables: { verificationUrl: 'https://evil.test/x', appUrl: 'https://evil.test', userName: 'Someone else' },
+    })
+    expect(status).toBe(200)
+    expect(variables()).toMatchObject({ appUrl: 'https://learner.test', userName: 'Asha' })
+    expect(String(variables().verificationUrl)).toMatch(/^https:\/\/learner\.test\/verify/)
+  })
+
+  it('refuses a value the template does not use', async () => {
+    const answer = await send({ customVariables: { certificateCode: 'X' } })
+    expect(answer).toMatchObject({ status: 400, body: { code: 'UNKNOWN_VARIABLES', unknownVariables: ['certificateCode'] } })
+    expect(queue()).toHaveLength(0)
+  })
+
+  it('refuses a link to another site', async () => {
+    const answer = await send({
+      templateKey: 'achievement.portfolio_published',
+      customVariables: { portfolioUrl: 'https://evil.test/p/asha' },
+    })
+    expect(answer).toMatchObject({ status: 400, body: { code: 'INVALID_LINK', invalidLinks: ['portfolioUrl'] } })
+  })
+
+  it('names the values that are missing instead of sending sample text', async () => {
+    const answer = await send({ templateKey: 'learning.daily_reminder', customVariables: { dueCount: 3 } })
+    expect(answer).toMatchObject({
+      status: 409,
+      body: { code: 'MISSING_VARIABLES', missingVariables: ['currentStreak', 'longestStreak'] },
+    })
+    expect(queue()).toHaveLength(0)
+  })
+})
+
+describe('what is refused', () => {
+  it.each(['admin.direct_message', 'system.announcement', 'custom.offer'])(
+    'refuses %s, which the learner site would drop',
+    async (templateKey) => {
+      const answer = await send({ templateKey, customVariables: { subject: 'Hi', messageBody: 'Hello' } })
+      expect(answer).toMatchObject({ status: 409, body: { code: 'TEMPLATE_NOT_SENDABLE' } })
+      expect(queue()).toHaveLength(0)
     }
+  )
+
+  it('refuses while all email is paused', async () => {
+    db.tables.system_settings.push({ key: 'email_global_pause', value: { enabled: true } })
+    expect(await send()).toMatchObject({ status: 409, body: { code: 'EMAIL_PAUSED' } })
   })
 
-  it('rejects unauthorized/non-admin requests with 401/403', async () => {
-    mockAuthAdmin = {
-      authorized: false,
-      error: 'Access denied: Admin privileges required',
-      statusCode: 403,
-    }
-
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'user-1',
-        templateKey: 'auth.welcome',
-      }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(403)
-    const json = await res.json()
-    // B7-G1: the route now emits the canonical ADR-006 envelope for an actor
-    // denial, and the guard's internal reason is deliberately withheld from the
-    // client. `code` is the stable machine-readable contract. Note this affects
-    // only authorization denials — an *operational* failure still carries the
-    // underlying detail through adminErrorMessage (D-02).
-    expect(json.success).toBe(false)
-    expect(json.code).toBe('FORBIDDEN')
-    expect(JSON.stringify(json)).not.toContain('Admin privileges required')
+  it('refuses a suppressed address, whatever its capitals', async () => {
+    db.tables.users[0].email = 'Asha@Example.com'
+    db.tables.email_suppressions.push({ id: uuid(9), email: 'asha@example.com' })
+    expect(await send()).toMatchObject({ status: 409, body: { code: 'RECIPIENT_SUPPRESSED' } })
   })
 
-  it('rejects requests missing targetUserId or templateKey with 400', async () => {
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({ targetUserId: '' }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(400)
-    const json = await res.json()
-    expect(json.error).toContain('required')
+  it('does not call a failed read "account not found"', async () => {
+    db.fail('users')
+    expect((await send()).status).toBe(500)
+    db.failures.clear()
+    expect((await send({ targetUserId: uuid(99) })).status).toBe(404)
   })
 
-  it('rejects custom direct message missing subject or messageBody with 400', async () => {
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'user-1',
-        templateKey: 'admin.direct_message',
-        customVariables: { subject: '   ', messageBody: '' },
-      }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(400)
-    const json = await res.json()
-    expect(json.error).toContain('Subject is required')
+  it('sends nothing when the audit entry cannot be written', async () => {
+    state.auditWorks = false
+    expect(await send()).toMatchObject({ status: 503, body: { code: 'AUDIT_FAILED' } })
+    expect(queue()).toHaveLength(0)
   })
 
-  it('rejects non-existent target learner account with 404', async () => {
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'non-existent-user-id',
-        templateKey: 'auth.welcome',
-      }),
-    })
+  it.each([
+    [{ targetUserId: 'user-1' }, 'That id is not valid.'],
+    [{ templateKey: undefined }, 'targetUserId and templateKey are required'],
+  ])('answers 400 for %j', async (body, message) => {
+    expect(await send(body)).toMatchObject({ status: 400, body: { error: message } })
+  })
+})
 
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(404)
-    const json = await res.json()
-    expect(json.error).toContain('Target user account not found')
+describe('test emails', () => {
+  const test = (body: Record<string, unknown> = {}) =>
+    callRoute(testSend, { body: { templateKey: 'auth.welcome', toEmail: 'Admin@Example.com', ...body } })
+  const testTemplate = (body: Record<string, unknown>) =>
+    callRoute(templateTestSend, { body: { recipientEmail: 'admin@example.com', ...body }, params: { key: 'auth.welcome' } })
+
+  it('sends one with sample data', async () => {
+    expect(await test()).toMatchObject({ status: 200, body: { success: true, resendId: 'provider-1' } })
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'admin@example.com', subject: expect.stringMatching(/^\[Test\] /) }))
   })
 
-  it('successfully dispatches standard automated template (auth.welcome) and logs audit action', async () => {
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'user-1',
-        templateKey: 'auth.welcome',
-      }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(200)
-    const json = await res.json()
-    expect(json.success).toBe(true)
-    expect(json.queueId).toBe('q-101')
-    expect(json.message).toContain('auth.welcome')
-
-    expect(mockLogAdminAction).toHaveBeenCalledWith(
-      'admin_123',
-      'admin@prodily.me',
-      'SEND_PRODUCTION_EMAIL',
-      'email_queue',
-      'q-101',
-      expect.objectContaining({
-        recipientEmail: 'aditya@example.com',
-        templateKey: 'auth.welcome',
-        queueId: 'q-101',
-      })
-    )
+  it.each([
+    ['emails/test-send', test],
+    ['templates/[key]/test-send', testTemplate],
+  ])('%s cleans the HTML that is not saved yet', async (_route, run) => {
+    await run({ bodyHtml: '<p onclick="steal()">Hi {{userName}}</p><script>steal()</script>', subjectLine: 'Hello' })
+    const { html } = sendEmail.mock.calls[0][0] as { html: string }
+    expect(html).toContain('Aditya')
+    expect(html).not.toMatch(/script|onclick/i)
   })
 
-  it('successfully dispatches custom direct message (admin.direct_message)', async () => {
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'user-1',
-        templateKey: 'admin.direct_message',
-        customVariables: {
-          subject: 'Special Cohort Announcement',
-          messageBody: 'Hello Aditya,\n\nWe have scheduled our weekly PM review.',
-          actionLabel: 'View Dashboard',
-          actionUrl: 'https://prodily.me/dashboard',
-        },
-      }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(200)
-    const json = await res.json()
-    expect(json.success).toBe(true)
-    expect(json.queueId).toBe('q-101')
-
-    expect(mockLogAdminAction).toHaveBeenCalledWith(
-      'admin_123',
-      'admin@prodily.me',
-      'SEND_PRODUCTION_EMAIL',
-      'email_queue',
-      'q-101',
-      expect.objectContaining({
-        recipientEmail: 'aditya@example.com',
-        templateKey: 'admin.direct_message',
-      })
-    )
+  it('refuses a suppressed address, and refuses when that cannot be checked', async () => {
+    db.tables.email_suppressions.push({ id: uuid(9), email: 'admin@example.com' })
+    expect(await test()).toMatchObject({ status: 409, body: { code: 'RECIPIENT_SUPPRESSED' } })
+    db.fail('email_suppressions')
+    expect(await test()).toMatchObject({ status: 503, body: { code: 'CHECK_FAILED' } })
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 
-  it('blocks non-critical templates when global email pause is active', async () => {
-    mockSystemSettings['email_global_pause'] = { key: 'email_global_pause', value: true }
-
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'user-1',
-        templateKey: 'auth.welcome',
-      }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(400)
-    const json = await res.json()
-    expect(json.error).toContain('Global Email Delivery Pause is currently active')
+  it('reports a provider that refused', async () => {
+    sendEmail.mockResolvedValue({ success: false, error: 'quota' })
+    expect((await test()).status).toBe(500)
   })
 
-  it('allows critical auth template (auth.verify_email) to bypass global pause and generate verification link', async () => {
-    mockSystemSettings['email_global_pause'] = { key: 'email_global_pause', value: true }
-
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'user-1',
-        templateKey: 'auth.verify_email',
-      }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(200)
-    const json = await res.json()
-    expect(json.success).toBe(true)
-    expect(json.queueId).toBe('q-101')
-  })
-
-  it('handles immediate background race condition gracefully without false 400 when processed count is 0', async () => {
-    // Simulate background worker claiming and processing the item (processed: 0 in immediate flush)
-    mockProcessResult = {
-      processed: 0,
-      delivered: 0,
-      failed: 0,
-      suppressed: 0,
-      skipped: 0,
-    }
-    // Queue item in database is already delivered
-    mockQueueItems['q-101'] = {
-      id: 'q-101',
-      status: 'delivered',
-      resend_id: 're_already_sent_123',
-    }
-
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'user-1',
-        templateKey: 'auth.welcome',
-      }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(200)
-    const json = await res.json()
-    expect(json.success).toBe(true)
-    expect(json.status).toBe('delivered')
-  })
-
-  it('returns 400 when queue status indicates failed delivery', async () => {
-    mockQueueItems['q-101'] = {
-      id: 'q-101',
-      status: 'failed',
-      error_message: 'Invalid recipient mailbox domain',
-    }
-
-    const req = new NextRequest('http://localhost:3000/api/admin/emails/production-send', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetUserId: 'user-1',
-        templateKey: 'auth.welcome',
-      }),
-    })
-
-    const res = await productionSendPOST(req)
-    expect(res.status).toBe(400)
-    const json = await res.json()
-    expect(json.success).toBe(false)
-    expect(json.error).toContain('Invalid recipient mailbox domain')
+  it('stops after ten a minute', async () => {
+    for (let i = 0; i < 10; i++) expect((await test()).status).toBe(200)
+    expect(await test()).toMatchObject({ status: 429, body: { code: 'RATE_LIMITED' } })
   })
 })

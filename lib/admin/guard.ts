@@ -1,5 +1,6 @@
 import { createServiceRoleClient } from '../supabase'
 import { getAuthenticatedUserFromRequest } from '../auth'
+import { logAdminRouteFailure } from './route-failure'
 
 export interface AdminAuthResult {
   authorized: boolean
@@ -19,6 +20,9 @@ interface CachedAdminAuth {
   userId?: string
   userEmail?: string
 }
+
+/** PostgREST's code for `.single()` finding no row: the query worked, the account does not exist. */
+const NO_ROW_CODE = 'PGRST116'
 
 const adminGuardCache = new WeakMap<Request, CachedAdminAuth>()
 
@@ -50,7 +54,22 @@ async function resolveRequireAdminUser(
 
   const typedUserRow = userRow as unknown as { is_admin?: boolean; email: string } | null
 
-  if (error || !typedUserRow) {
+  // Refused, but not as a denial: nothing is known about this account yet.
+  if (error && error.code !== NO_ROW_CODE) {
+    console.error('[admin] is_admin lookup failed:', { userId: authUser.id, code: error.code })
+    return {
+      result: {
+        authorized: false,
+        error: 'Your access could not be checked. Try again in a minute.',
+        statusCode: 503,
+      },
+      loggedAudit: true,
+      userId: authUser.id,
+      userEmail: authUser.email || 'unknown',
+    }
+  }
+
+  if (!typedUserRow) {
     if (!options?.silent) {
       await logAdminAction(authUser.id, authUser.email || 'unknown', 'access_denied', 'system', undefined, { reason: 'User record missing' })
     }
@@ -132,40 +151,11 @@ export async function requireAdminUser(
 }
 
 /**
- * Audit log helper for administrative actions.
- * Persists record to `admin_audit_logs` table via service-role client.
- * Non-blocking: failures are logged without throwing or failing the primary mutation.
+ * Writes one `admin_audit_logs` row and says whether it was stored. Never throws, so an
+ * action that has already happened can still be reported as done; a lost row is recorded
+ * as an incident because nobody would notice it otherwise.
  */
 export async function logAdminAction(
-  adminId: string,
-  adminEmail: string,
-  action: string,
-  targetType: string,
-  targetId?: string,
-  details?: Record<string, unknown>
-): Promise<void> {
-  try {
-    const supabase = createServiceRoleClient()
-    await (supabase.from('admin_audit_logs') as unknown as { insert: (row: Record<string, unknown>) => Promise<{ error: unknown }> }).insert({
-      admin_user_id: adminId,
-      admin_email: adminEmail,
-      action,
-      target_resource: targetType,
-      target_id: targetId || null,
-      metadata: details || {},
-    })
-  } catch (error) {
-    console.error(`[AdminAuditLog] Failed to persist audit log for ${action} by ${adminEmail}:`, error)
-  }
-}
-
-
-/**
- * Audit write that fails closed (L8). `logAdminAction` swallows every error so routine
- * console actions never fail on logging; a privilege grant must not happen unrecorded, so
- * callers that change privileges use this and undo the change when it returns false.
- */
-export async function logAdminActionStrict(
   adminId: string,
   adminEmail: string,
   action: string,
@@ -176,7 +166,7 @@ export async function logAdminActionStrict(
   try {
     const supabase = createServiceRoleClient()
     const { error } = await (supabase.from('admin_audit_logs') as unknown as {
-      insert: (row: Record<string, unknown>) => Promise<{ error: unknown }>
+      insert: (row: Record<string, unknown>) => Promise<{ error: { message?: string } | null }>
     }).insert({
       admin_user_id: adminId,
       admin_email: adminEmail,
@@ -185,13 +175,30 @@ export async function logAdminActionStrict(
       target_id: targetId || null,
       metadata: details || {},
     })
-    if (error) {
-      console.error(`[AdminAuditLog] Strict audit insert failed for ${action} by ${adminEmail}:`, error)
-      return false
-    }
-    return true
+    if (!error) return true
+    await reportLostAuditRow(action, adminId, error.message ?? 'insert failed')
   } catch (error) {
-    console.error(`[AdminAuditLog] Strict audit insert failed for ${action} by ${adminEmail}:`, error)
-    return false
+    await reportLostAuditRow(action, adminId, error)
   }
+  return false
+}
+
+async function reportLostAuditRow(action: string, adminId: string, error: unknown): Promise<void> {
+  console.error(`[AdminAuditLog] Audit row not saved for ${action}:`, error)
+  await logAdminRouteFailure({
+    operation: 'admin.audit.write',
+    summary: 'An admin action was not written to the audit log',
+    error,
+    userId: adminId,
+  })
+}
+
+/**
+ * Audit write for actions that must not happen unrecorded: deleting, sending, granting a
+ * privilege. Call it before the action (or undo the action) and stop when it returns false.
+ * Never use it for cancel, pause, switch off or resolve, which must work while the audit
+ * table is unreachable.
+ */
+export async function logAdminActionStrict(...args: Parameters<typeof logAdminAction>): Promise<boolean> {
+  return logAdminAction(...args)
 }

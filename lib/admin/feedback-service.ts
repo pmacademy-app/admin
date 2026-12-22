@@ -11,10 +11,6 @@ import {
   type RangeableCountQuery,
 } from './moderation-service'
 
-interface DBChain {
-  [method: string]: (...args: unknown[]) => DBChain & Promise<{ data: unknown; error: unknown }>
-}
-
 export interface TestimonialItem {
   id: string
   userId: string | null
@@ -44,7 +40,26 @@ interface TestimonialRow {
 /** Status tabs the testimonials view offers (FeedbackModerationView). */
 export const TESTIMONIAL_STATUS_FILTERS = ['all', 'pending', 'approved', 'rejected'] as const
 /** Statuses an admin can set on private feedback (FeedbackListView). */
-export const PRIVATE_FEEDBACK_STATUS_FILTERS = ['all', 'new', 'reviewed', 'planned', 'resolved', 'dismissed'] as const
+export const FEEDBACK_STATUSES = ['new', 'reviewed', 'planned', 'resolved', 'dismissed'] as const
+export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number]
+export const PRIVATE_FEEDBACK_STATUS_FILTERS = ['all', ...FEEDBACK_STATUSES] as const
+
+export const TESTIMONIAL_ACTIONS = ['approve', 'publish', 'unpublish', 'reject', 'edit'] as const
+export type TestimonialAction = (typeof TESTIMONIAL_ACTIONS)[number]
+
+/** What each action writes. Only `publish` puts a testimonial on the site. */
+const TESTIMONIAL_CHANGES: Record<TestimonialAction, { status?: string; is_published?: boolean }> = {
+  approve: { status: 'approved' },
+  publish: { status: 'approved', is_published: true },
+  unpublish: { is_published: false },
+  reject: { status: 'rejected', is_published: false },
+  edit: {},
+}
+
+export type TestimonialOutcome =
+  | { status: 'ok'; testimonialStatus: string; isPublished: boolean; learnerCachePurged: boolean }
+  | { status: 'not_found' }
+  | { status: 'failed' }
 
 export interface AdminPrivateFeedbackItem {
   id: string
@@ -214,24 +229,6 @@ export class FeedbackAdminService {
   }
 
   /**
-   * Fetches feedback moderation queue for Admin Console.
-   */
-  public static async getModerationQueue(statusFilter?: string): Promise<TestimonialItem[]> {
-    const supabase = createServiceRoleClient()
-
-    let query = supabase.from('testimonials').select('*').order('created_at', { ascending: false })
-
-    if (statusFilter && statusFilter !== 'all') {
-      query = query.eq('status', statusFilter)
-    }
-
-    const { data, error } = await query
-    if (error || !data) return []
-
-    return this.toTestimonialItems(supabase, data as TestimonialRow[])
-  }
-
-  /**
    * One page of the testimonials queue (admin R6 B7).
    *
    * Filter (FeedbackModerationView): `status` is 'all', 'pending', 'approved' or
@@ -264,53 +261,37 @@ export class FeedbackAdminService {
     }
   }
 
-  /**
-   * Moderates a testimonial item (approve/edit/publish/reject).
-   * Logs administrative action via logAdminAction().
-   */
+  /** Applies one moderation action to a testimonial, and refreshes the learner site's copy. */
   public static async moderateTestimonial(
     adminUserId: string,
     adminEmail: string,
     testimonialId: string,
-    action: 'approve' | 'publish' | 'unpublish' | 'reject' | 'edit',
+    action: TestimonialAction,
     updatedContent?: string
-  ): Promise<boolean> {
-    const supabase = createServiceRoleClient()
-
-    const updatePayload: Record<string, unknown> = {
+  ): Promise<TestimonialOutcome> {
+    const content = updatedContent?.trim()
+    const change = {
+      ...TESTIMONIAL_CHANGES[action],
+      ...(content ? { content } : {}),
       reviewed_by: adminUserId,
       reviewed_at: new Date().toISOString(),
     }
 
-    if (action === 'approve') {
-      updatePayload.status = 'approved'
-    } else if (action === 'publish') {
-      updatePayload.status = 'approved'
-      updatePayload.is_published = true
-    } else if (action === 'unpublish') {
-      updatePayload.is_published = false
-    } else if (action === 'reject') {
-      updatePayload.status = 'rejected'
-      updatePayload.is_published = false
-    }
-
-    if (updatedContent && updatedContent.trim()) {
-      updatePayload.content = updatedContent.trim()
-    }
-
-    const { error } = await supabase
+    const { data, error } = await createServiceRoleClient()
       .from('testimonials')
-      .update(updatePayload as import('@/lib/supabase').TablesUpdate<'testimonials'>)
+      .update(change as import('@/lib/supabase').TablesUpdate<'testimonials'>)
       .eq('id', testimonialId)
-
+      .select('status, is_published')
     if (error) {
       console.error('[FeedbackAdminService] Error moderating testimonial:', error)
-      return false
+      return { status: 'failed' }
     }
+    const saved = (data ?? [])[0] as { status: string; is_published: boolean } | undefined
+    if (!saved) return { status: 'not_found' }
 
     await logAdminAction(adminUserId, adminEmail, `testimonial_${action}`, 'testimonial', testimonialId, {
       action,
-      updatedContent: updatedContent ? true : false,
+      updatedContent: Boolean(content),
     })
 
     try {
@@ -318,10 +299,14 @@ export class FeedbackAdminService {
     } catch {
       // Ignored outside request context
     }
-    // Admin split: the testimonials the marketing pages show are cached on the learner site.
-    await revalidateLearner({ tags: [{ tag: 'testimonials' }] })
-
-    return true
+    // The testimonials the marketing pages show are cached on the learner site (admin split).
+    const purge = await revalidateLearner({ tags: [{ tag: 'testimonials' }] })
+    return {
+      status: 'ok',
+      testimonialStatus: saved.status,
+      isPublished: saved.is_published,
+      learnerCachePurged: purge === 'sent',
+    }
   }
 
   /**
@@ -435,28 +420,25 @@ export class FeedbackAdminService {
     }
   }
 
-  /**
-   * Updates feedback status and records an audit log.
-   */
+  /** Sets the status of one piece of private feedback and records it in the audit log. */
   public static async updateFeedbackStatus(
     adminUserId: string,
     adminEmail: string,
     feedbackId: string,
-    status: string
-  ): Promise<{ success: boolean; error?: string }> {
-    const supabase = createServiceRoleClient()
-    const { error } = await (supabase
-      .from('user_feedback') as unknown as DBChain)
+    status: FeedbackStatus
+  ): Promise<{ status: 'ok' | 'not_found' | 'failed' }> {
+    const { data, error } = await createServiceRoleClient()
+      .from('user_feedback')
       .update({ status })
       .eq('id', feedbackId)
-
+      .select('id')
     if (error) {
       console.error('[FeedbackAdminService] Error updating feedback status:', error)
-      return { success: false, error: 'Failed to update feedback status.' }
+      return { status: 'failed' }
     }
+    if ((data ?? []).length === 0) return { status: 'not_found' }
 
     await logAdminAction(adminUserId, adminEmail, `feedback_status_${status}`, 'feedback', feedbackId, { status })
-    return { success: true }
+    return { status: 'ok' }
   }
 }
-

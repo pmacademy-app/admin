@@ -22,18 +22,18 @@ interface AdminLearningActivityChartProps {
   data: AdminTimeSeriesPoint[]
 }
 
-type MetricKey = 'all' | 'lessons' | 'quizzes' | 'capstones'
+type MetricKey = 'all' | 'lessons' | 'questions' | 'capstones'
 
 const METRICS: Array<{ key: MetricKey; label: string; bars: Array<keyof AdminTimeSeriesPoint> }> = [
-  { key: 'all', label: 'All', bars: ['lessonsCompleted', 'quizAttempts', 'capstonesSubmitted'] },
+  { key: 'all', label: 'All', bars: ['lessonsCompleted', 'questionsAnswered', 'capstonesSubmitted'] },
   { key: 'lessons', label: 'Lessons', bars: ['lessonsCompleted'] },
-  { key: 'quizzes', label: 'Quizzes', bars: ['quizAttempts'] },
+  { key: 'questions', label: 'Questions answered', bars: ['questionsAnswered'] },
   { key: 'capstones', label: 'Capstones', bars: ['capstonesSubmitted'] },
 ]
 
 const BAR_CONFIG: Record<string, { name: string; fill: string }> = {
   lessonsCompleted: { name: 'Lessons', fill: 'var(--admin-accent)' },
-  quizAttempts: { name: 'Quizzes', fill: 'var(--admin-info)' },
+  questionsAnswered: { name: 'Questions answered', fill: 'var(--admin-info)' },
   capstonesSubmitted: { name: 'Capstones', fill: 'var(--admin-success)' },
 }
 
@@ -42,7 +42,7 @@ export function AdminLearningActivityChart({ data }: AdminLearningActivityChartP
   const [metric, setMetric] = useState<MetricKey>('all')
   const active = METRICS.find((m) => m.key === metric) || METRICS[0]
 
-  const hasData = data.some((d) => d.lessonsCompleted > 0 || d.quizAttempts > 0 || d.capstonesSubmitted > 0)
+  const hasData = data.some((d) => d.lessonsCompleted > 0 || d.questionsAnswered > 0 || d.capstonesSubmitted > 0)
 
   return (
     <AdminSection
@@ -74,14 +74,14 @@ export function AdminLearningActivityChart({ data }: AdminLearningActivityChartP
         <AdminEmptyState
           icon={BookOpen}
           title="No learning activity in this range"
-          description="Lessons, quizzes and capstone submissions will appear here once learners engage with the curriculum."
+          description="Lessons, quiz answers and capstones will appear here once people start learning."
           className="py-10"
         />
       ) : (
         <div
           className="w-full h-64"
           role="img"
-          aria-label="Daily learning activity chart showing lessons, quizzes and capstone submissions over the selected range"
+          aria-label="Daily learning activity chart showing lessons, questions answered and capstone submissions over the selected range"
         >
           {mounted ? (
             <ResponsiveContainer width="100%" height="100%">

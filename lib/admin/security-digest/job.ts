@@ -17,9 +17,12 @@ import {
  * admin "Generate now" route.
  *
  * Idempotent per day: the digest row is upserted (a re-run overwrites it), and
- * the webhook and the admin notifications are sent at most once per day. The
- * row's `summary.delivery` records when each went out; a re-run sends again only
- * when `force` is set.
+ * the nightly run sends the webhook and the admin notifications at most once per
+ * day. The row's `summary.delivery` records when each went out.
+ *
+ * A run started by an admin may cover a day that is not over yet. It sends only
+ * when `force` is set, and never counts as the nightly delivery, so the alert for
+ * the full day still goes out.
  */
 
 export type WebhookOutcome =
@@ -28,8 +31,15 @@ export type WebhookOutcome =
   | 'failed'
   | 'skipped_no_findings'
   | 'skipped_already_sent'
+  | 'skipped_manual_run'
 
-export type NotifyOutcome = 'sent' | 'skipped_not_high' | 'skipped_already_sent' | 'no_admins' | 'failed'
+export type NotifyOutcome =
+  | 'sent'
+  | 'skipped_not_high'
+  | 'skipped_already_sent'
+  | 'skipped_manual_run'
+  | 'no_admins'
+  | 'failed'
 
 export type RunDigestResult =
   | {
@@ -54,8 +64,8 @@ export interface DigestJobDeps {
   now?: () => Date
   /** Sends the text out of band. Defaults to the ALERT_WEBHOOK_URL helper. */
   deliver?: (input: { day: string; severity: DigestSeverity; text: string }) => Promise<'sent' | 'not_configured' | 'failed'>
-  /** Creates in-app notifications for every admin. Returns how many were created. */
-  notifyAdmins?: (input: { db: DigestDb; day: string; headline: string }) => Promise<number>
+  /** Creates in-app notifications for every admin, once per `key`. Returns how many exist. */
+  notifyAdmins?: (input: { db: DigestDb; day: string; headline: string; key: string }) => Promise<number>
   /** Defaults to SECURITY_DIGEST_SEND_EMPTY === 'true'. */
   sendEmpty?: boolean
 }
@@ -107,7 +117,12 @@ export async function deliverDigestViaWebhook(input: {
 }
 
 /** Default notifier: the same in-app path the logger uses for critical incidents. */
-export async function notifyAdminsInApp(input: { db: DigestDb; day: string; headline: string }): Promise<number> {
+export async function notifyAdminsInApp(input: {
+  db: DigestDb
+  day: string
+  headline: string
+  key: string
+}): Promise<number> {
   const { data, error } = await input.db.from('users').select('id').eq('is_admin', true).limit(100)
   if (error || !Array.isArray(data)) return 0
   const admins = data as Array<{ id: string }>
@@ -117,7 +132,7 @@ export async function notifyAdminsInApp(input: { db: DigestDb; day: string; head
     admins.map((admin) =>
       createInAppNotification({
         userId: admin.id,
-        idempotencyKey: `security_digest:${input.day}:${admin.id}`,
+        idempotencyKey: `security_digest:${input.key}:${admin.id}`,
         category: 'security',
         title: `Security summary for ${input.day}: high severity`,
         body: input.headline,
@@ -176,21 +191,26 @@ export async function runSecurityDigest(deps: DigestJobDeps, options: RunDigestO
   const summary = buildSummary(data, findings)
   const delivery: DigestDelivery = { ...prior }
   const generatedAt = now.toISOString()
+  const isNightly = options.trigger === 'cron'
 
   // Persist first, so the digest exists even if a delivery below hangs or fails.
   await writeDigest(deps.db, { day, generated_at: generatedAt, severity, summary: { ...summary, delivery }, findings })
 
-  // Webhook: findings at low or above, or the optional once-a-day empty line.
+  // Webhook: findings at low or above, a day that could not be read in full, or the optional
+  // once-a-day empty line.
   const sendEmpty = deps.sendEmpty ?? sendEmptyDigestEnabled()
+  const allClear = severity === 'none' && summary.dataGaps.length === 0
   let webhook: WebhookOutcome
-  if (severity === 'none' && !sendEmpty) {
+  if (allClear && !sendEmpty) {
     webhook = 'skipped_no_findings'
   } else if (delivery.webhookSentAt && !options.force) {
     webhook = 'skipped_already_sent'
+  } else if (!isNightly && !options.force) {
+    webhook = 'skipped_manual_run'
   } else {
-    const text = severity === 'none' ? buildEmptyDigestText(day) : buildDigestText(summary, findings)
+    const text = allClear ? buildEmptyDigestText(day) : buildDigestText(summary, findings)
     webhook = await (deps.deliver ?? deliverDigestViaWebhook)({ day, severity, text })
-    if (webhook === 'sent') delivery.webhookSentAt = generatedAt
+    if (webhook === 'sent' && isNightly) delivery.webhookSentAt = generatedAt
   }
 
   // In-app notifications for admins: high severity only, once per day.
@@ -199,11 +219,14 @@ export async function runSecurityDigest(deps: DigestJobDeps, options: RunDigestO
     notified = 'skipped_not_high'
   } else if (delivery.notifiedAt && !options.force) {
     notified = 'skipped_already_sent'
+  } else if (!isNightly && !options.force) {
+    notified = 'skipped_manual_run'
   } else {
     try {
-      const count = await (deps.notifyAdmins ?? notifyAdminsInApp)({ db: deps.db, day, headline: summary.headline })
+      const key = isNightly ? day : `${day}:${generatedAt}`
+      const count = await (deps.notifyAdmins ?? notifyAdminsInApp)({ db: deps.db, day, headline: summary.headline, key })
       notified = count > 0 ? 'sent' : 'no_admins'
-      if (count > 0) delivery.notifiedAt = generatedAt
+      if (count > 0 && isNightly) delivery.notifiedAt = generatedAt
     } catch {
       notified = 'failed'
     }

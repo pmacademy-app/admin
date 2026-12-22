@@ -1,61 +1,40 @@
 'use client'
 
 import React from 'react'
-import { XIcon } from 'lucide-react'
+import { AdminDialogFrame } from '@/components/admin/ui/AdminDialogFrame'
 import { cn } from '@/lib/utils'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 
-interface AdminModalProps {
+const SIZES = {
+  sm: 'sm:max-w-md',
+  md: 'sm:max-w-lg',
+  lg: 'sm:max-w-2xl',
+  xl: 'sm:max-w-4xl',
+} as const
+
+export interface AdminModalProps {
   open: boolean
   onClose: () => void
   title: string
-  description?: string
+  description?: React.ReactNode
   children: React.ReactNode
+  /** Buttons, kept in view while the body scrolls. Usually Cancel and one primary action. */
+  footer?: React.ReactNode
+  size?: keyof typeof SIZES
+  /** Saving or sending: Escape, an outside press and the close button do nothing meanwhile. */
+  busy?: boolean
+  /** Gets focus on opening. Defaults to the first field. */
+  initialFocus?: React.RefObject<HTMLElement | null>
   className?: string
 }
 
-/**
- * Accessible modal dialog shared across the admin panel, built on base-ui Dialog.
- *
- * - base-ui Dialog primitive provides focus trap, Escape dismissal, and focus restoration
- * - Labelled by DialogTitle and DialogDescription
- */
-/**
- * Phones: dock to the bottom as a full-width sheet. `max-sm:` keeps these out of the
- * way of callers' own `max-w-*` / `p-*`, which still apply from 640px up.
- */
-const PHONE_SHEET =
-  'max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:translate-x-0 max-sm:translate-y-0 max-sm:max-w-none max-sm:max-h-[92dvh] max-sm:rounded-b-none max-sm:rounded-t-3xl max-sm:p-5 max-sm:pb-[calc(1.25rem+env(safe-area-inset-bottom))]'
-
-export function AdminModal({ open, onClose, title, description, children, className }: AdminModalProps) {
+/** A dialog for a form or a longer read. A full-width sheet on phones. */
+export function AdminModal({ onClose, size = 'md', className, ...frame }: AdminModalProps) {
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent
-        showCloseButton={false}
-        className={cn('bg-admin-surface border border-admin-border rounded-2xl max-w-lg w-full max-h-[calc(100dvh-2rem)] overflow-y-auto p-6 shadow-2xl space-y-5 relative', PHONE_SHEET, className)}
-      >
-        <div className="flex items-center justify-between border-b border-admin-border pb-4">
-          <div>
-            <DialogTitle className="text-base font-bold text-admin-fg">
-              {title}
-            </DialogTitle>
-            {description && (
-              <DialogDescription className="text-xs text-admin-fg-muted mt-0.5">
-                {description}
-              </DialogDescription>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="p-1.5 text-admin-fg-muted hover:text-admin-fg rounded-lg transition-colors cursor-pointer"
-          >
-            <XIcon className="w-5 h-5" />
-          </button>
-        </div>
-        {children}
-      </DialogContent>
-    </Dialog>
+    <AdminDialogFrame
+      {...frame}
+      onOpenChange={(open) => !open && onClose()}
+      className={cn(SIZES[size], className)}
+      bodyClassName="space-y-5"
+    />
   )
 }

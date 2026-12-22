@@ -1,11 +1,22 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 
 import { revalidateAdminShell } from '@/lib/admin/cache-tags'
 import { ModerationService } from '@/lib/admin/moderation-service'
+import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
 import { RouteError, withRoute } from '@/lib/api/with-route'
 import { capstoneReviewSchema, validateRubricScores } from '@/lib/capstones/rubric'
 import { createServiceRoleClient } from '@/lib/supabase'
+
+const reviewBodySchema = capstoneReviewSchema.and(
+  z.object({
+    /** The `submittedAt` of the version on screen, so a newer one is never reviewed unseen. */
+    expectedSubmittedAt: z.iso.datetime({ offset: true }).optional(),
+  })
+)
+
+const GONE = 'That capstone no longer exists. Refresh the list.'
 
 export const POST = withRoute(
   {
@@ -13,51 +24,47 @@ export const POST = withRoute(
     operation: 'admin.capstones.id.review.post',
     domain: 'admin',
     summary: 'Unexpected failure in POST /api/admin/capstones/[id]/review',
-    body: capstoneReviewSchema,
+    body: reviewBodySchema,
   },
   async ({ actor, body, params }) => {
     const admin = requireAdmin(actor)
-    const { id } = params
-    const supabase = createServiceRoleClient()
+    const id = requireUuidParam(params.id)
 
-    // 1. Fetch submission to resolve module_slug
-    const { data: current, error: readError } = await supabase
+    // The rubric depends on the module, so the module is read before the scores can be checked.
+    const { data: submission, error } = await createServiceRoleClient()
       .from('capstone_submissions')
       .select('id, module_slug')
       .eq('id', id)
       .maybeSingle()
+    if (error) throw new Error('Failed to read capstone submission.')
+    if (!submission) throw new RouteError(404, 'NOT_FOUND', GONE)
 
-    if (readError) {
-      throw new Error('Failed to read capstone submission.')
-    }
-    if (!current) {
-      throw new RouteError(404, 'NOT_FOUND', 'Capstone submission not found.')
-    }
-
-    // 2. Validate requirement IDs and scores against config/capstones.ts for that module
-    const rubricValidation = validateRubricScores(current.module_slug, body.scores)
-    if (!rubricValidation.valid) {
-      throw new RouteError(400, 'INVALID_RUBRIC_SCORES', rubricValidation.error ?? 'Invalid rubric scores.')
+    const rubric = validateRubricScores(submission.module_slug, body.scores)
+    if (!rubric.valid) {
+      throw new RouteError(400, 'INVALID_RUBRIC_SCORES', rubric.error ?? 'Invalid rubric scores.')
     }
 
-    // 3. Apply review
-    const success = await ModerationService.reviewCapstone(
-      admin.userId,
-      admin.email,
-      id,
-      body.action,
-      {
-        scores: body.scores,
-        feedback: body.feedback,
-      },
-      supabase
-    )
-
-    if (!success) {
-      throw new RouteError(500, 'INTERNAL_ERROR', 'Failed to review capstone submission.')
+    const outcome = await ModerationService.reviewCapstone(admin.userId, admin.email, id, body)
+    switch (outcome.status) {
+      case 'not_found':
+        throw new RouteError(404, 'NOT_FOUND', GONE)
+      case 'conflict':
+        throw new RouteError(
+          409,
+          'CONFLICT',
+          'This capstone changed while you were reviewing it, so your review was not saved. Reload it and review again.',
+          { current: outcome.current }
+        )
+      case 'failed':
+        throw new RouteError(500, 'INTERNAL_ERROR', 'The review could not be saved. Try again in a minute.')
+      case 'ok':
+        revalidateAdminShell()
+        return NextResponse.json({
+          success: true,
+          status: 'reviewed',
+          isPublic: outcome.isPublic,
+          learnerCachePurged: outcome.learnerCachePurged,
+        })
     }
-
-    revalidateAdminShell()
-    return NextResponse.json({ success: true })
   }
 )

@@ -1,29 +1,19 @@
 'use client'
 
-import React, { useState, useEffect, useRef } from 'react'
-import { useRouter, usePathname } from 'next/navigation'
+import React from 'react'
 import Link from 'next/link'
-import {
-  LogOut,
-  Bell,
-  Search,
-  X,
-  User,
-  BookOpen,
-  Award,
-  Mail,
-  Loader2,
-  ChevronRight,
-} from 'lucide-react'
-import { getAdminSectionLabel } from '@/lib/admin/navigation'
-import { signOutAdmin } from '@/lib/admin/session'
-import { apiGet } from '@/lib/api/client'
-import { BrandLogo } from '@/components/brand/BrandLogo'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { LogOut } from 'lucide-react'
+import { AdminAttentionBell } from '@/components/admin/shell/AdminAttentionBell'
 import type { AdminConsoleUser } from '@/components/admin/shell/AdminConsoleShell'
-import type { AdminSearchResponse } from '@/lib/api/contracts/admin'
+import { AdminQuickSearch } from '@/components/admin/shell/AdminQuickSearch'
+import { useSignOut } from '@/components/admin/shell/use-sign-out'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { ADMIN_TONES, type AdminTone } from '@/components/admin/ui/tones'
+import { BrandLogo } from '@/components/brand/BrandLogo'
+import { getAdminBreadcrumb } from '@/lib/admin/navigation'
 import type { AdminAttentionItem, AdminSystemStatus } from '@/lib/admin/types'
-import { formatNumber } from '@/lib/admin/format'
+import { cn } from '@/lib/utils'
 
 interface AdminHeaderProps {
   user?: AdminConsoleUser
@@ -33,475 +23,92 @@ interface AdminHeaderProps {
   systemStatus?: AdminSystemStatus
 }
 
-const TITLES: Record<string, string> = {
-  '/admin': 'Dashboard',
-  '/admin/users': 'Users',
-  '/admin/communications': 'Communications',
-  '/admin/feedback': 'Moderation',
-  '/admin/moderation': 'Moderation',
-  '/admin/curriculum': 'Curriculum',
-  '/admin/content': 'Curriculum',
-  '/admin/certificates': 'Certificates',
-  '/admin/achievements': 'Achievements',
-  '/admin/achievements/badges': 'Badges',
-  '/admin/achievements/certificates': 'Certificates',
-  '/admin/system': 'System',
-  '/admin/analytics': 'Analytics',
-  '/admin/settings': 'Settings',
-  '/admin/feature-flags': 'Feature Flags',
-  '/admin/emails': 'Emails',
-  '/admin/templates': 'Email Templates',
-  '/admin/notifications': 'Notifications',
-  '/admin/portfolios': 'Portfolios',
+const SYSTEM_STATUS: Record<AdminSystemStatus, { label: string; tone: AdminTone }> = {
+  healthy: { label: 'All systems normal', tone: 'success' },
+  degraded: { label: 'Needs a look', tone: 'warning' },
+  down: { label: 'Database unreachable', tone: 'danger' },
+  unknown: { label: 'Status unknown', tone: 'neutral' },
 }
 
-const SYSTEM_STATUS: Record<AdminSystemStatus, { label: string; dot: string; text: string }> = {
-  healthy: { label: 'All systems normal', dot: 'bg-admin-success', text: 'text-admin-success' },
-  degraded: { label: 'Needs a look', dot: 'bg-admin-warning', text: 'text-admin-warning' },
-  down: { label: 'Database unreachable', dot: 'bg-admin-danger', text: 'text-admin-danger' },
-  unknown: { label: 'Status unknown', dot: 'bg-admin-neutral', text: 'text-admin-fg-muted' },
+function Breadcrumb() {
+  const { title, parent } = getAdminBreadcrumb(usePathname(), useSearchParams())
+  return (
+    <nav aria-label="Breadcrumb" className="min-w-0">
+      <ol className="flex min-w-0 items-center text-sm">
+        {parent && (
+          <li className="hidden shrink-0 text-admin-fg-subtle sm:block">
+            {parent.href ? (
+              <Link href={parent.href} className="rounded-sm transition-colors hover:text-admin-fg">
+                {parent.name}
+              </Link>
+            ) : (
+              parent.name
+            )}
+            <span aria-hidden="true" className="mx-2 text-admin-border-strong">
+              /
+            </span>
+          </li>
+        )}
+        <li aria-current="page" className="truncate text-base font-semibold text-admin-fg md:text-sm">
+          {title}
+        </li>
+      </ol>
+    </nav>
+  )
 }
 
-export function AdminHeader({
-  user,
-  attentionItems = [],
-  systemStatus = 'unknown',
-}: AdminHeaderProps = {}) {
-  const router = useRouter()
-  const pathname = usePathname()
-
-  // State for popovers
-  const [bellOpen, setBellOpen] = useState(false)
-  const [searchOpen, setSearchOpen] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [searchResults, setSearchResults] = useState<AdminSearchResponse['results'] | null>(null)
-  const [searching, setSearching] = useState(false)
-
-  const bellRef = useRef<HTMLDivElement>(null)
-  const searchInputRef = useRef<HTMLInputElement>(null)
-
-  let title = TITLES[pathname]
-  if (!title) {
-    if (pathname.startsWith('/admin/users/')) {
-      title = 'User Profile'
-    } else if (pathname.startsWith('/admin/curriculum/')) {
-      const parts = pathname.split('/').filter(Boolean)
-      title = parts.length >= 4 ? 'Lesson Detail' : 'Module Detail'
-    } else if (pathname.startsWith('/admin/communications/templates/')) {
-      title = 'Template Editor'
-    } else {
-      title = 'Admin'
-    }
-  }
-  const section = getAdminSectionLabel(pathname)
-
-  const handleSignOut = () => signOutAdmin(router)
+export function AdminHeader({ user, attentionItems = [], systemStatus = 'unknown' }: AdminHeaderProps) {
+  const { signOut, signingOut } = useSignOut()
   const displayName = user?.name || user?.email.split('@')[0] || 'Admin'
-  const attentionTotal = attentionItems.reduce((sum, item) => sum + item.count, 0)
-  const hasAttention = attentionTotal > 0
   const status = SYSTEM_STATUS[systemStatus]
 
-  const handleOpenSearch = () => {
-    setSearchOpen(true)
-    setTimeout(() => searchInputRef.current?.focus(), 50)
-  }
-
-  const handleCloseSearch = () => {
-    setSearchOpen(false)
-    setSearchQuery('')
-    setSearchResults(null)
-  }
-
-  // Keyboard shortcut Cmd+K or Ctrl+K for search
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault()
-        setSearchOpen((prev) => {
-          if (!prev) {
-            setTimeout(() => searchInputRef.current?.focus(), 50)
-            return true
-          } else {
-            setSearchQuery('')
-            setSearchResults(null)
-            return false
-          }
-        })
-      } else if (e.key === 'Escape') {
-        setSearchOpen(false)
-        setSearchQuery('')
-        setSearchResults(null)
-        setBellOpen(false)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
-
-  // Close bell on click outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (bellRef.current && !bellRef.current.contains(e.target as Node)) {
-        setBellOpen(false)
-      }
-    }
-    if (bellOpen) {
-      document.addEventListener('mousedown', handleClickOutside)
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [bellOpen])
-
-  // Debounced search query
-  useEffect(() => {
-    const trimmed = searchQuery.trim()
-    if (!trimmed || trimmed.length < 2) {
-      return
-    }
-
-    const timer = setTimeout(async () => {
-      setSearching(true)
-      try {
-        const result = await apiGet<AdminSearchResponse>(`/api/admin/search?q=${encodeURIComponent(trimmed)}`)
-        if (result.ok && result.data.success) {
-          setSearchResults(result.data.results)
-        }
-      } catch (err) {
-        console.error('Search failed:', err)
-      } finally {
-        setSearching(false)
-      }
-    }, 200)
-
-    return () => clearTimeout(timer)
-  }, [searchQuery])
-
-  const handleSearchInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value
-    setSearchQuery(val)
-    if (!val.trim() || val.trim().length < 2) {
-      setSearchResults(null)
-    }
-  }
-
   return (
-    <>
-      <header className="no-print h-14 md:h-16 bg-admin-surface/95 backdrop-blur md:bg-admin-surface border-b border-admin-border px-4 sm:px-6 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0 flex items-center justify-between gap-3 sticky top-0 z-30">
-        <div className="flex items-center gap-3 min-w-0">
-          {/* Phones: the brand mark stands in for the sidebar, like an app bar. */}
-          <Link href="/admin" aria-label="Admin home" className="md:hidden shrink-0 rounded-lg">
-            <BrandLogo variant="mark" size="sm" />
-          </Link>
+    <header className="no-print sticky top-0 z-30 box-content flex h-(--admin-header-height) items-center justify-between gap-3 border-b border-admin-border bg-admin-surface/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur sm:px-6 md:box-border md:bg-admin-surface md:pt-0">
+      <div className="flex min-w-0 items-center gap-2">
+        {/* Phones: the brand mark stands in for the sidebar, like an app bar. */}
+        <Link href="/admin" aria-label="Prodily admin, go to the dashboard" className="-ml-1 flex size-10 shrink-0 items-center justify-center rounded-md md:hidden">
+          <BrandLogo variant="mark" size="sm" />
+        </Link>
+        <Breadcrumb />
+      </div>
 
-          {/* Breadcrumbs */}
-          <div className="flex items-center gap-1.5 text-sm min-w-0">
-            {section && (
-              <span className="hidden sm:inline text-admin-fg-subtle">
-                {section}
-                <span className="mx-1.5 text-admin-fg-subtle/60">/</span>
-              </span>
-            )}
-            <span className="font-semibold text-base md:text-sm text-admin-fg truncate">{title}</span>
-          </div>
-        </div>
+      <div className="flex shrink-0 items-center gap-1 md:gap-2.5">
+        <AdminQuickSearch />
+        <AdminAttentionBell items={attentionItems} />
 
-        <div className="flex items-center gap-1 sm:gap-3 shrink-0">
-          {/* Quick Search Button */}
-          <button
-            type="button"
-            onClick={handleOpenSearch}
-            aria-label="Search Admin Console"
-            className="size-10 justify-center sm:size-auto sm:justify-start flex items-center gap-2 sm:px-3 sm:py-1.5 rounded-lg sm:border border-admin-border bg-admin-surface text-admin-fg-muted hover:text-admin-fg hover:border-admin-border-strong transition-colors text-xs font-medium cursor-pointer"
-          >
-            <Search className="w-5 h-5 sm:w-3.5 sm:h-3.5 text-admin-fg-muted sm:text-admin-accent" />
-            <span className="hidden md:inline">Quick Search...</span>
-            <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-admin-surface-raised border border-admin-border text-xs tabular-nums text-admin-fg-subtle">
-              ⌘K
-            </kbd>
-          </button>
-
-          {/* Alerts Bell Popover */}
-          <div className="relative" ref={bellRef}>
-            <button
-              type="button"
-              onClick={() => setBellOpen((prev) => !prev)}
-              aria-label={hasAttention ? `${attentionTotal} items need attention` : 'No items need attention'}
-              className="relative size-10 sm:size-auto sm:p-2 inline-flex items-center justify-center rounded-lg text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised transition-colors cursor-pointer"
-            >
-              <Bell className="w-5 h-5 sm:w-4 sm:h-4" />
-              {hasAttention && (
-                <span className="absolute top-2.5 right-2.5 sm:top-1.5 sm:right-1.5 h-2 w-2 rounded-full bg-admin-danger ring-2 ring-admin-surface" aria-hidden="true" />
-              )}
-            </button>
-
-            {bellOpen && (
-              <div className="fixed inset-x-4 top-[calc(3.5rem+env(safe-area-inset-top))] mt-2 w-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:w-96 rounded-2xl bg-admin-surface border border-admin-border shadow-2xl p-4 z-50 animate-in fade-in-0 zoom-in-95 space-y-3">
-                <div className="flex items-center justify-between border-b border-admin-border pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-admin-fg">Needs attention</span>
-                    {hasAttention && (
-                      <span className="px-1.5 py-0.2 rounded text-xs tabular-nums font-bold bg-admin-warning-soft text-admin-warning border border-admin-warning/20">
-                        {formatNumber(attentionTotal)}
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setBellOpen(false)}
-                    className="p-1 rounded-md text-admin-fg-subtle hover:text-admin-fg cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {!hasAttention ? (
-                  <div className="py-6 text-center space-y-1">
-                    <p className="text-sm font-semibold text-admin-fg">Nothing is waiting</p>
-                    <p className="text-xs text-admin-fg-muted">New messages, reviews and errors show up here.</p>
-                  </div>
-                ) : (
-                  <ul className="max-h-80 overflow-y-auto -mx-1">
-                    {attentionItems.map((item) => (
-                      <li key={item.id}>
-                        <Link
-                          href={item.href}
-                          onClick={() => setBellOpen(false)}
-                          className="flex items-center justify-between gap-3 px-2 py-2.5 rounded-lg hover:bg-admin-surface-raised text-sm text-admin-fg transition-colors"
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className={`h-2 w-2 shrink-0 rounded-full ${item.severity === 'critical' ? 'bg-admin-danger' : 'bg-admin-warning'}`}
-                              aria-hidden="true"
-                            />
-                            <span className="truncate">{item.label}</span>
-                          </span>
-                          <span className="tabular-nums font-semibold">{formatNumber(item.count)}</span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Platform status, linked to the page that explains it */}
-          <Link
-            href="/admin/system"
-            className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-admin-surface border border-admin-border text-xs hover:border-admin-border-strong transition-colors"
-          >
-            <span className={`h-2 w-2 rounded-full ${status.dot}`} aria-hidden="true" />
-            <span className={`font-semibold ${status.text}`}>{status.label}</span>
-          </Link>
-
-          {/* Admin profile chip */}
-          {user && (
-            <div
-              className="hidden lg:flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-lg bg-admin-surface border border-admin-border"
-              title={user.email}
-            >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-admin-accent-soft text-admin-accent text-xs font-bold uppercase">
-                {displayName.slice(0, 2)}
-              </span>
-              <span className="text-xs font-semibold text-admin-fg max-w-[120px] truncate">{displayName}</span>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={handleSignOut}
-            aria-label="Sign out of Admin Console"
-            className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-admin-surface border border-admin-border text-xs font-semibold text-admin-danger hover:text-admin-fg hover:bg-admin-danger-soft transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Sign Out</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Global Search Dialog Modal */}
-      <Dialog open={searchOpen} onOpenChange={(open) => !open && handleCloseSearch()}>
-        <DialogContent
-          showCloseButton={false}
-          className="top-4 translate-y-0 sm:top-1/2 sm:-translate-y-1/2 w-[calc(100%-2rem)] sm:w-full max-w-2xl rounded-2xl bg-admin-surface border border-admin-border shadow-2xl p-4 sm:p-5 space-y-4"
+        {/* Platform status, linked to the page that explains it */}
+        <Link
+          href="/admin/system"
+          className="hidden h-9 items-center gap-2 rounded-lg border border-admin-border bg-admin-surface px-3 text-xs font-semibold transition-colors hover:border-admin-border-strong lg:flex"
         >
-          <DialogTitle className="sr-only">Admin Global Search</DialogTitle>
-          <DialogDescription className="sr-only">Search learners, curriculum lessons, certificates, or communications</DialogDescription>
-          {/* Search Input Bar */}
-            <div className="flex items-center gap-3 border-b border-admin-border pb-3">
-              <Search className="w-5 h-5 text-admin-accent shrink-0" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={handleSearchInputChange}
-                placeholder="Search learners, curriculum lessons, certificates, or communications..."
-                className="w-full bg-transparent text-sm sm:text-base text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none"
-              />
-              {searching ? (
-                <Loader2 className="w-4 h-4 animate-spin text-admin-accent shrink-0" />
-              ) : searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('')
-                    setSearchResults(null)
-                  }}
-                  className="p-1 rounded text-admin-fg-subtle hover:text-admin-fg cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              ) : (
-                <kbd className="px-2 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-xs tabular-nums text-admin-fg-subtle">
-                  ESC
-                </kbd>
-              )}
-            </div>
+          <span aria-hidden="true" className={cn('size-2 rounded-full', ADMIN_TONES[status.tone].dot)} />
+          <span className={ADMIN_TONES[status.tone].text}>{status.label}</span>
+        </Link>
 
-            {/* Results Display */}
-            <div className="max-h-[60dvh] sm:max-h-96 overflow-y-auto space-y-4 pr-1">
-              {!searchQuery.trim() || searchQuery.trim().length < 2 ? (
-                <div className="py-8 text-center text-xs text-admin-fg-muted space-y-1">
-                  <p className="font-semibold text-admin-fg">Search anything in Prodily</p>
-                  <p className="text-xs text-admin-fg-subtle">
-                    Type at least 2 characters to search across users, lessons, certificates, and inquiries.
-                  </p>
-                </div>
-              ) : searchResults &&
-                searchResults.users.length === 0 &&
-                searchResults.curriculum.length === 0 &&
-                searchResults.certificates.length === 0 &&
-                searchResults.communications.length === 0 ? (
-                <div className="py-8 text-center text-xs text-admin-fg-muted">
-                  No matching results for &ldquo;{searchQuery}&rdquo;.
-                </div>
-              ) : searchResults ? (
-                <div className="space-y-4">
-                  {/* Users Group */}
-                  {searchResults.users.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-admin-accent px-1">
-                        <User className="w-3.5 h-3.5" /> Users ({searchResults.users.length})
-                      </div>
-                      <div className="space-y-1">
-                        {searchResults.users.map((item) => (
-                          <Link
-                            key={item.id}
-                            href={item.href}
-                            onClick={handleCloseSearch}
-                            className="flex items-center justify-between p-2.5 rounded-xl border border-admin-border bg-admin-surface-raised/40 hover:bg-admin-surface-raised hover:border-admin-border-strong text-xs text-admin-fg transition-colors group"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-semibold text-admin-fg truncate">{item.title}</p>
-                              <p className="text-xs text-admin-fg-muted truncate">{item.subtitle}</p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              {item.badge && (
-                                <span className="px-1.5 py-0.2 rounded text-xs tabular-nums bg-admin-accent-soft text-admin-accent font-semibold">
-                                  {item.badge}
-                                </span>
-                              )}
-                              <ChevronRight className="w-3.5 h-3.5 text-admin-fg-subtle group-hover:text-admin-fg transition-colors" />
-                            </div>
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+        {user && (
+          <div
+            title={user.email}
+            className="hidden h-9 items-center gap-2 rounded-lg border border-admin-border bg-admin-surface pl-1.5 pr-3 xl:flex"
+          >
+            <span
+              aria-hidden="true"
+              className="flex size-6 items-center justify-center rounded-full bg-admin-accent-soft text-xs font-bold uppercase text-admin-accent"
+            >
+              {displayName.slice(0, 2)}
+            </span>
+            <span className="max-w-[120px] truncate text-xs font-semibold text-admin-fg">{displayName}</span>
+          </div>
+        )}
 
-                  {/* Curriculum Group */}
-                  {searchResults.curriculum.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-admin-accent px-1">
-                        <BookOpen className="w-3.5 h-3.5" /> Curriculum ({searchResults.curriculum.length})
-                      </div>
-                      <div className="space-y-1">
-                        {searchResults.curriculum.map((item) => (
-                          <Link
-                            key={item.id}
-                            href={item.href}
-                            onClick={handleCloseSearch}
-                            className="flex items-center justify-between p-2.5 rounded-xl border border-admin-border bg-admin-surface-raised/40 hover:bg-admin-surface-raised hover:border-admin-border-strong text-xs text-admin-fg transition-colors group"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-semibold text-admin-fg truncate">{item.title}</p>
-                              <p className="text-xs text-admin-fg-muted truncate">{item.subtitle}</p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="px-1.5 py-0.2 rounded text-xs tabular-nums bg-admin-info-soft text-admin-info font-semibold">
-                                {item.badge}
-                              </span>
-                              <ChevronRight className="w-3.5 h-3.5 text-admin-fg-subtle group-hover:text-admin-fg transition-colors" />
-                            </div>
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Certificates Group */}
-                  {searchResults.certificates.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-admin-accent px-1">
-                        <Award className="w-3.5 h-3.5" /> Certificates ({searchResults.certificates.length})
-                      </div>
-                      <div className="space-y-1">
-                        {searchResults.certificates.map((item) => (
-                          <Link
-                            key={item.id}
-                            href={item.href}
-                            onClick={handleCloseSearch}
-                            className="flex items-center justify-between p-2.5 rounded-xl border border-admin-border bg-admin-surface-raised/40 hover:bg-admin-surface-raised hover:border-admin-border-strong text-xs text-admin-fg transition-colors group"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-semibold text-admin-fg truncate">{item.title}</p>
-                              <p className="text-xs text-admin-fg-muted truncate">{item.subtitle}</p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="px-1.5 py-0.2 rounded text-xs tabular-nums bg-admin-warning-soft text-admin-warning font-semibold">
-                                {item.badge}
-                              </span>
-                              <ChevronRight className="w-3.5 h-3.5 text-admin-fg-subtle group-hover:text-admin-fg transition-colors" />
-                            </div>
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Communications Group */}
-                  {searchResults.communications.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-admin-accent px-1">
-                        <Mail className="w-3.5 h-3.5" /> Communications ({searchResults.communications.length})
-                      </div>
-                      <div className="space-y-1">
-                        {searchResults.communications.map((item) => (
-                          <Link
-                            key={item.id}
-                            href={item.href}
-                            onClick={handleCloseSearch}
-                            className="flex items-center justify-between p-2.5 rounded-xl border border-admin-border bg-admin-surface-raised/40 hover:bg-admin-surface-raised hover:border-admin-border-strong text-xs text-admin-fg transition-colors group"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-semibold text-admin-fg truncate">{item.title}</p>
-                              <p className="text-xs text-admin-fg-muted truncate">{item.subtitle}</p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="px-1.5 py-0.2 rounded text-xs tabular-nums bg-admin-surface-raised text-admin-fg-muted font-semibold">
-                                {item.badge}
-                              </span>
-                              <ChevronRight className="w-3.5 h-3.5 text-admin-fg-subtle group-hover:text-admin-fg transition-colors" />
-                            </div>
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : null}
-            </div>
-        </DialogContent>
-      </Dialog>
-    </>
+        <AdminButton
+          icon={LogOut}
+          busy={signingOut}
+          onClick={signOut}
+          className="hidden px-3 text-xs text-admin-danger hover:bg-admin-danger-soft md:inline-flex"
+        >
+          Sign out
+        </AdminButton>
+      </div>
+    </header>
   )
 }

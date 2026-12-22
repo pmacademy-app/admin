@@ -4,10 +4,8 @@ import React, { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Activity,
-  ArrowRight,
   Eye,
   EyeOff,
-  Loader2,
   Lock,
   Mail,
   MessagesSquare,
@@ -15,6 +13,8 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminInput } from '@/components/admin/ui/AdminControls'
 import { apiPost } from '@/lib/api/client'
 import { BrandMarkProdily } from '@/components/brand/BrandLogo'
 import { classifyAuthError, resolveApiAuthError } from '@/lib/auth/errors'
@@ -30,7 +30,7 @@ import { recordAuthTelemetry } from '@/lib/auth/telemetry'
  *   - authorized  -> /admin
  *   - unauthorized-> /admin/access-denied
  *
- * ## B13-A — the browser no longer authenticates
+ * ## B13-A: the browser no longer authenticates
  *
  * This page used to call `supabase.auth.signInWithPassword()` on the browser client and
  * then POST the resulting session to `/api/auth/session` so the server could mirror it
@@ -69,6 +69,7 @@ export default function AdminLoginPage() {
 
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (loading) return
     setLoading(true)
     setError(null)
 
@@ -110,11 +111,10 @@ export default function AdminLoginPage() {
     setCapsLock(e.getModifierState?.('CapsLock') ?? false)
   }
 
-  const fieldClass =
-    'h-12 w-full rounded-xl border bg-admin-surface pl-11 text-base text-admin-fg placeholder:text-admin-fg-subtle shadow-xs transition-[border-color,box-shadow] focus:outline-none focus:border-admin-accent focus:ring-4 focus:ring-admin-accent/15 disabled:opacity-60 sm:text-sm'
+  const fieldClass = 'h-12 rounded-xl pl-11 max-sm:h-12'
 
   return (
-    <div className="admin-console grid min-h-[100dvh] bg-admin-bg text-admin-fg antialiased selection:bg-admin-accent/30 selection:text-admin-accent lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)]">
+    <div className="admin-console grid min-h-dvh bg-admin-bg text-admin-fg antialiased selection:bg-admin-accent/30 selection:text-admin-accent lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)]">
       {/* Brand panel: wide screens only. Decorative shapes are aria-hidden. */}
       <aside className="relative hidden overflow-hidden bg-admin-accent text-white lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-16">
         <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-white/[0.07]" />
@@ -127,9 +127,9 @@ export default function AdminLoginPage() {
         <div className="relative max-w-md space-y-8">
           <div className="space-y-3">
             <p className="text-xs font-semibold text-white/85">Admin console</p>
-            <h2 className="text-3xl font-bold leading-tight tracking-tight text-balance xl:text-4xl">
+            <p className="text-3xl font-bold leading-tight tracking-tight text-balance xl:text-4xl">
               Run Prodily from your desk or your phone.
-            </h2>
+            </p>
           </div>
           <ul className="space-y-5">
             {CAPABILITIES.map(({ icon: Icon, title, body }) => (
@@ -174,7 +174,7 @@ export default function AdminLoginPage() {
               </label>
               <div className="relative">
                 <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-admin-fg-subtle" aria-hidden="true" />
-                <input
+                <AdminInput
                   id="admin-email"
                   name="email"
                   type="email"
@@ -183,13 +183,13 @@ export default function AdminLoginPage() {
                   autoCapitalize="none"
                   spellCheck={false}
                   required
-                  disabled={loading}
+                  readOnly={loading}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@prodily.app"
                   aria-invalid={error ? true : undefined}
                   aria-describedby={error ? 'admin-login-error' : undefined}
-                  className={`${fieldClass} pr-4 ${error ? 'border-admin-danger/60' : 'border-admin-border'}`}
+                  className={`${fieldClass} pr-4`}
                 />
               </div>
             </div>
@@ -201,20 +201,20 @@ export default function AdminLoginPage() {
                 </label>
                 <a
                   href={RESET_PASSWORD_URL}
-                  className="rounded text-sm font-medium text-admin-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/40"
+                  className="rounded-sm text-sm font-medium text-admin-accent hover:underline"
                 >
                   Forgot password?
                 </a>
               </div>
               <div className="relative">
                 <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-admin-fg-subtle" aria-hidden="true" />
-                <input
+                <AdminInput
                   id="admin-password"
                   name="password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   required
-                  disabled={loading}
+                  readOnly={loading}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   onKeyUp={onPasswordKey}
@@ -224,55 +224,43 @@ export default function AdminLoginPage() {
                   aria-describedby={
                     [error ? 'admin-login-error' : '', capsLock ? 'admin-caps-lock' : ''].filter(Boolean).join(' ') || undefined
                   }
-                  className={`${fieldClass} pr-12 ${error ? 'border-admin-danger/60' : 'border-admin-border'}`}
+                  className={`${fieldClass} pr-12`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
                   aria-controls="admin-password"
-                  className="absolute right-1.5 top-1/2 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-lg text-admin-fg-subtle transition-colors hover:bg-admin-surface-raised hover:text-admin-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/40 cursor-pointer"
+                  className="absolute right-1.5 top-1/2 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-lg text-admin-fg-subtle transition-colors hover:bg-admin-surface-raised hover:text-admin-fg cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                 </button>
               </div>
               {capsLock && (
-                <p id="admin-caps-lock" className="text-xs font-medium text-admin-warning">
+                <p id="admin-caps-lock" role="status" className="text-xs font-medium text-admin-warning">
                   Caps Lock is on.
                 </p>
               )}
             </div>
 
-            <div aria-live="polite">
-              {error && (
-                <p
-                  id="admin-login-error"
-                  role="alert"
-                  className="rounded-xl border border-admin-danger/25 bg-admin-danger-soft px-4 py-3 text-sm font-medium text-admin-danger"
-                >
-                  {error}
-                </p>
-              )}
-            </div>
+            {error && (
+              <p
+                id="admin-login-error"
+                role="alert"
+                className="rounded-xl border border-admin-danger-border bg-admin-danger-soft px-4 py-3 text-sm font-medium text-admin-danger"
+              >
+                {error}
+              </p>
+            )}
 
-            <button
+            <AdminButton
               type="submit"
-              disabled={loading}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-admin-accent px-4 text-base font-semibold text-admin-accent-fg shadow-sm transition-[background-color,transform] hover:bg-admin-accent/90 active:translate-y-px focus:outline-none focus-visible:ring-4 focus-visible:ring-admin-accent/30 disabled:cursor-not-allowed disabled:opacity-70 sm:text-sm cursor-pointer"
+              variant="primary"
+              busy={loading}
+              className="h-12 w-full rounded-xl text-base max-sm:h-12 sm:text-sm"
             >
-              {loading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Signing in...
-                </>
-              ) : (
-                <>
-                  Sign in
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </>
-              )}
-            </button>
+              {loading ? 'Signing in…' : 'Sign in'}
+            </AdminButton>
           </form>
 
           <div className="mt-8 flex items-center justify-between gap-4 border-t border-admin-border pt-5 text-sm text-admin-fg-muted">
@@ -282,7 +270,7 @@ export default function AdminLoginPage() {
             </span>
             <a
               href="https://prodily.app"
-              className="rounded font-medium text-admin-fg hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/40"
+              className="rounded-sm font-medium text-admin-fg hover:underline"
             >
               Go to prodily.app
             </a>

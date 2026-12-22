@@ -79,8 +79,6 @@ export interface OnboardingStepFunnelStage {
   reached: number
   /** Share of the instrumented cohort that reached this step. */
   pctOfCohort: number
-  /** Share of the previous step that reached this step (null for step 1). */
-  pctOfPrevious: number | null
 }
 
 export interface OnboardingStepFunnel {
@@ -130,15 +128,7 @@ export function computeOnboardingStepFunnel(
   const steps: OnboardingStepFunnelStage[] = ONBOARDING_STEP_LABELS.map((label, idx) => {
     const step = idx + 1
     const reached = reachedAtLeast(step)
-    // idx (= step - 1) is the previous step's number for k ≥ 2.
-    const previousReached = idx === 0 ? null : reachedAtLeast(idx)
-    return {
-      step,
-      label,
-      reached,
-      pctOfCohort: pct(reached, cohort),
-      pctOfPrevious: previousReached === null ? null : pct(reached, previousReached),
-    }
+    return { step, label, reached, pctOfCohort: pct(reached, cohort) }
   })
 
   const completed = instrumented.filter((u) => u.onboarding_completed).length
@@ -260,25 +250,14 @@ export function computeDeepDiveEngagement(
 
 // ─── The assembled activation funnel view ────────────────────────────────────
 
-export interface VerificationStage {
-  /** False when the auth admin API could not be read; the stage is then omitted. */
-  measured: boolean
-  confirmed: number
-  total: number
-  pct: number
-}
-
 export interface ActivationFunnelView {
   generatedAt: string
   registered: number
   /**
-   * The primary nested funnel, most-inclusive stage first. Only genuinely nested stages
-   * appear here (registered ⊇ verified ⊇ onboarded ⊇ opened ⊇ theory ⊇ completed); review
-   * and capstone are reported separately because they are not strictly downstream of
-   * completion and presenting them as funnel stages would produce misleading ratios.
+   * The primary funnel, each stage a share of the people who signed up. Review and capstone
+   * are reported separately because they are not strictly downstream of completion.
    */
   stages: AdminFunnelStage[]
-  verification: VerificationStage
   /** The decision split from IMPLEMENTATION_PLAN.md §0.B.3. */
   neverOpenedLesson: number
   openedButNeverCompleted: number
@@ -296,33 +275,18 @@ export interface ActivationFunnelView {
   failed?: boolean
 }
 
-/**
- * Composes the Phase 0.B baseline results into the primary nested funnel stages.
- *
- * Email verification is included only when it was measurable (the auth admin API is a
- * separate source that can fail); when it is not, the stage is dropped from the nested
- * chain rather than shown as a zero, which would read as "nobody verified".
- */
-export function assembleActivationFunnelStages(
-  funnel: BaselineActivationFunnel,
-  verification: VerificationStage
-): AdminFunnelStage[] {
-  const raw: Array<{ key: string; label: string; count: number }> = [
-    { key: 'registered', label: 'Registered', count: funnel.registered },
-  ]
-  if (verification.measured) {
-    raw.push({ key: 'verified', label: 'Email verified', count: verification.confirmed })
-  }
-  raw.push(
-    { key: 'onboarded', label: 'Onboarding completed', count: funnel.onboardingCompleted },
-    { key: 'opened', label: 'Opened ≥1 lesson', count: funnel.everOpenedLesson },
-    { key: 'theory', label: 'Recorded theory read', count: funnel.everReadTheory },
-    { key: 'completed', label: 'Completed ≥1 lesson', count: funnel.everCompletedLesson }
-  )
-  return buildFunnel(raw)
+/** Composes the Phase 0.B baseline results into the primary funnel stages. */
+export function assembleActivationFunnelStages(funnel: BaselineActivationFunnel): AdminFunnelStage[] {
+  return buildFunnel([
+    { key: 'registered', label: 'Signed up', count: funnel.registered },
+    { key: 'onboarded', label: 'Finished onboarding', count: funnel.onboardingCompleted },
+    { key: 'opened', label: 'Opened a lesson', count: funnel.everOpenedLesson },
+    { key: 'theory', label: 'Read a lesson', count: funnel.everReadTheory },
+    { key: 'completed', label: 'Completed a lesson', count: funnel.everCompletedLesson },
+  ])
 }
 
-/** Share of lesson-openers who have ever reviewed a card (an honest, nested ratio). */
+/** Share of lesson-openers who have ever reviewed a card. `review` must cover lesson-openers only. */
 export function computeReviewPctOfOpeners(
   funnel: BaselineActivationFunnel,
   review: BaselineReviewUsage

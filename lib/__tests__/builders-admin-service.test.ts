@@ -30,7 +30,6 @@ import {
   getBuilderDetail,
   getBuildersKpis,
   getBuildersPage,
-  getNewBuildersCount,
   normalizeBuildersFilters,
   setBuilderStatus,
 } from '@/lib/admin/builders-service'
@@ -152,9 +151,16 @@ describe('getBuildersPage', () => {
   })
 
   it('reports a failed read instead of throwing', async () => {
-    responder = () => ({ error: { message: 'relation does not exist', code: '42P01' } })
+    responder = () => ({ error: { message: 'connection reset' } })
     const page = await getBuildersPage({})
-    expect(page).toMatchObject({ items: [], total: 0, failed: true })
+    expect(page).toMatchObject({ items: [], total: 0, available: true, failed: true })
+  })
+
+  it.each(['42P01', 'PGRST205'])('says Builders is not available when the table is missing (%s)', async (code) => {
+    // As the real client does it: a head request for a missing table gives no error and no count.
+    responder = (q) => (q.head ? { count: null } : { error: { message: 'no such table', code } })
+    expect(await getBuildersPage({})).toMatchObject({ items: [], available: false, failed: false })
+    expect(await getBuildersKpis()).toMatchObject({ available: false, failed: false })
   })
 })
 
@@ -166,20 +172,12 @@ describe('counts', () => {
       return { count: status ? counts[status] : 21 }
     }
     const kpis = await getBuildersKpis()
-    expect(kpis).toEqual({ total: 21, byStatus: counts, failed: false })
+    expect(kpis).toEqual({ total: 21, byStatus: counts, available: true, failed: false })
   })
 
   it('marks KPIs failed when a count errors', async () => {
     responder = () => ({ error: { message: 'boom' } })
-    expect((await getBuildersKpis()).failed).toBe(true)
-  })
-
-  it('counts new contributions for the sidebar badge, 0 on error', async () => {
-    responder = () => ({ count: 7 })
-    expect(await getNewBuildersCount()).toBe(7)
-    expect(eqValue(calls[0], 'status')).toBe('new')
-    responder = () => ({ error: { message: 'missing table' } })
-    expect(await getNewBuildersCount()).toBe(0)
+    expect(await getBuildersKpis()).toMatchObject({ available: true, failed: true })
   })
 })
 

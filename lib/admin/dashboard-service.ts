@@ -1,19 +1,22 @@
-import nextPackage from 'next/package.json'
+import { getCapstoneDefinition } from '@/config/capstones'
+import { TEST_CERTIFICATE_PREFIX } from '@/lib/certificates'
+import { fetchAllRows } from '@/lib/db/pagination'
 import { createServiceRoleClient } from '../supabase'
 import { fetchCurriculumData } from '../lesson-loader'
 import {
-  buildFunnel,
   buildLearnerSeries,
   buildLearningSeries,
   computeTrend,
   mergeSeries,
+  previousRange,
   resolveRange,
 } from './dashboard-aggregation'
-import { AdminConsoleService } from './service'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
-import { fetchAllRows } from '@/lib/db/pagination'
-import { fetchActiveUsers, fetchFunnelDistinctUsers } from './analytics-rpc'
+import { readCount } from './count-rows'
+import { fetchActiveUsers } from './analytics-rpc'
+import { buildLearnerFunnel, courseCompletionPct, loadLearnerMilestones, startedLearnersIn } from './learner-funnel'
+import type { LearnerMilestones } from './learner-funnel'
 import {
   buildAttentionItems,
   databaseHealth,
@@ -29,7 +32,6 @@ import type {
   AdminAttentionItem,
   AdminDashboardData,
   AdminDashboardKpis,
-  AdminDashboardSummary,
   AdminDateRange,
   AdminDateRangeKey,
   AdminFunnelStage,
@@ -44,155 +46,6 @@ import type {
  */
 export class DashboardService {
   /**
-   * Fetches up to limit rows matching a query, preventing runaway memory scans.
-   */
-  private static async fetchBoundedRows<T>(
-    buildPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-    maxRows = 5000
-  ): Promise<T[]> {
-    const pageSize = 1000
-    const rows: T[] = []
-    let start = 0
-    while (start < maxRows) {
-      const { data, error } = await buildPage(start, start + pageSize - 1)
-      if (error) throw new Error(error.message)
-      if (!data || data.length === 0) break
-      rows.push(...data)
-      if (data.length < pageSize) break
-      start += pageSize
-    }
-    return rows
-  }
-
-  /**
-   * Aggregates real-time platform overview metrics for the summary API with SQL RPC.
-   */
-  public static async getDashboardSummary(): Promise<AdminDashboardSummary> {
-    const fetcher = async (): Promise<AdminDashboardSummary> => {
-      try {
-        const supabase = createServiceRoleClient()
-
-        // Attempt PostgreSQL RPC aggregation first
-        try {
-          const { data: rpcData, error: rpcError } = (await (supabase as unknown as {
-            rpc: (fn: string) => Promise<{ data: Record<string, unknown> | null; error: unknown }>
-          }).rpc('get_admin_dashboard_summary'))
-
-          if (!rpcError && rpcData) {
-            const systemHealth = await AdminConsoleService.getSystemHealth()
-            return {
-              totalUsers: Number(rpcData.totalUsers || 0),
-              activeLearners7d: Number(rpcData.activeLearners7d || 0),
-              newSignups24h: Number(rpcData.newSignups24h || 0),
-              totalLessonsCompleted: Number(rpcData.totalLessonsCompleted || 0),
-              totalCapstonesSubmitted: Number(rpcData.totalCapstonesSubmitted || 0),
-              totalCertificatesIssued: Number(rpcData.totalCertificatesIssued || 0),
-              totalPublicPortfolios: Number(rpcData.totalPublicPortfolios || 0),
-              totalXpAwarded: Number(rpcData.totalXpAwarded || 0),
-              notificationsSent24h: 0,
-              queuePendingCount: systemHealth.queuePendingItemsCount,
-              systemHealth,
-            }
-          }
-        } catch {
-          // Fall back to direct queries if RPC is not yet created
-        }
-
-        // Fast fallback using direct count queries and users table total_xp
-        const now = new Date()
-        const past24h = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-        const past7d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-
-        const [
-          totalUsersRes,
-          newSignups24hRes,
-          lessonsRes,
-          capstonesRes,
-          certsRes,
-          portfoliosRes,
-          usersXpRes,
-          active7dRows,
-          systemHealth,
-        ] = await Promise.all([
-          supabase.from('users').select('id', { count: 'exact', head: true }),
-          supabase.from('users').select('id', { count: 'exact', head: true }).gte('created_at', past24h.toISOString()),
-          supabase.from('user_lesson_progress').select('user_id', { count: 'exact', head: true }).eq('status', 'completed'),
-          supabase.from('capstone_submissions').select('id', { count: 'exact', head: true }),
-          supabase.from('certificates').select('id', { count: 'exact', head: true }),
-          supabase.from('users').select('id', { count: 'exact', head: true }).eq('is_portfolio_public', true),
-          // Both of these feed an aggregate (a sum and a distinct count), so a
-          // truncated page produces a confidently wrong number with no error. Paged to
-          // completion rather than capped, and ordered so pages cannot overlap or skip. F-COR-4.
-          fetchAllRows<{ total_xp: number | null }>((from, to) =>
-            supabase.from('users').select('total_xp').order('id').range(from, to)
-          ).then((data) => ({ data })),
-          fetchAllRows<{ user_id: string | null }>((from, to) =>
-            supabase
-              .from('xp_events')
-              .select('user_id')
-              .gte('created_at', past7d.toISOString())
-              .order('created_at')
-              .order('id')
-              .range(from, to)
-          ).then((data) => ({ data })),
-          AdminConsoleService.getSystemHealth(),
-        ])
-
-        const totalUsers = totalUsersRes?.count ?? 0
-        const newSignups24h = newSignups24hRes?.count ?? 0
-        const totalXpAwarded = (usersXpRes.data || []).reduce(
-          (acc: number, u: { total_xp?: number | null }) => acc + (u.total_xp || 0),
-          0
-        )
-
-        const activeLearners7d = new Set(
-          (active7dRows.data || []).map((r: { user_id: string | null }) => r.user_id).filter((id): id is string => Boolean(id))
-        ).size
-
-        return {
-          totalUsers,
-          activeLearners7d,
-          newSignups24h,
-          totalLessonsCompleted: lessonsRes?.count ?? 0,
-          totalCapstonesSubmitted: capstonesRes?.count ?? 0,
-          totalCertificatesIssued: certsRes?.count ?? 0,
-          totalPublicPortfolios: portfoliosRes?.count ?? 0,
-          totalXpAwarded,
-          notificationsSent24h: 0,
-          queuePendingCount: systemHealth.queuePendingItemsCount,
-          systemHealth,
-        }
-      } catch (err) {
-        console.warn('[DashboardService] getDashboardSummary failed:', err)
-        const systemHealth = await AdminConsoleService.getSystemHealth().catch(() => ({
-          status: 'down' as const,
-          databaseLatencyMs: -1,
-          queuePendingItemsCount: 0,
-          failedNotifications24h: 0,
-          lastCheckedAt: new Date().toISOString(),
-          environment: process.env.NODE_ENV || 'development',
-          nextVersion: `Next.js ${nextPackage.version} (Turbopack)`,
-        }))
-        return {
-          totalUsers: 0,
-          activeLearners7d: 0,
-          newSignups24h: 0,
-          totalLessonsCompleted: 0,
-          totalCapstonesSubmitted: 0,
-          totalCertificatesIssued: 0,
-          totalPublicPortfolios: 0,
-          totalXpAwarded: 0,
-          notificationsSent24h: 0,
-          queuePendingCount: systemHealth.queuePendingItemsCount,
-          systemHealth,
-        }
-      }
-    }
-
-    return fetcher()
-  }
-
-  /**
    * The complete dashboard payload for a date range, composed from the independent
    * section loaders below. Each section degrades on its own: a failing section comes back
    * empty and sets `failed`, and the rest of the page still renders live numbers.
@@ -202,9 +55,9 @@ export class DashboardService {
     from?: string | null,
     to?: string | null
   ): Promise<AdminDashboardData> {
-    const [kpis, verified, series, funnel, attention, recentActivity, systemSnapshot] = await Promise.all([
+    const [kpis, started, series, funnel, attention, recentActivity, systemSnapshot] = await Promise.all([
       loadDashboardKpis(rangeKey, from, to),
-      loadDashboardVerifiedUsers(rangeKey, from, to),
+      loadDashboardStartedLearners(rangeKey, from, to),
       loadDashboardSeries(rangeKey, from, to),
       loadDashboardFunnel(),
       loadDashboardAttention(),
@@ -212,14 +65,14 @@ export class DashboardService {
       loadDashboardSystemSnapshot(),
     ])
 
-    const failed = [kpis, verified, series, funnel, attention, recentActivity, systemSnapshot].some((slice) => slice.failed)
+    const failed = [kpis, started, series, funnel, attention, recentActivity, systemSnapshot].some((slice) => slice.failed)
 
     return {
       range: kpis.range,
       kpis: {
         ...kpis.kpis,
-        verifiedUsers: verified.verifiedUsers,
-        trends: { ...kpis.kpis.trends, verifiedUsers: verified.verifiedUsersTrend },
+        startedLearners: started.startedLearners,
+        trends: { ...kpis.kpis.trends, startedLearners: started.startedLearnersTrend },
       },
       attention: attention.attention,
       series: series.series,
@@ -250,8 +103,6 @@ export class DashboardService {
  *     it, so the page shows the partial data with `failed: true`, uncached.
  */
 
-type ServiceClient = ReturnType<typeof createServiceRoleClient>
-
 const DASHBOARD_CACHE_SECONDS = 90
 const RECENT_ACTIVITY_LIMIT = 12
 const RANGE_KEYS: ReadonlySet<AdminDateRangeKey> = new Set(['today', '7d', '30d', '90d', 'custom'])
@@ -261,10 +112,10 @@ export interface DashboardKpisSlice {
   kpis: AdminDashboardKpis
   failed: boolean
 }
-/** The Verified Users KPI card, loaded apart from the grid because it waits on the Auth admin API. */
-export interface DashboardVerifiedUsersSlice {
-  verifiedUsers: number
-  verifiedUsersTrend: number | null
+/** The "started learning" card: people with at least one completed lesson, and their growth in the range. */
+export interface DashboardStartedLearnersSlice {
+  startedLearners: number
+  startedLearnersTrend: number | null
   failed: boolean
 }
 export interface DashboardSeriesSlice {
@@ -354,24 +205,36 @@ async function loadSlice<T extends object>(
   }
 }
 
-/** Reads a head count, turning a PostgREST error into a thrown error so the section fails visibly. */
-function countOf(res: { count: number | null; error: { message: string } | null }, label: string): number {
-  if (res.error) throw new Error(`${label}: ${res.error.message}`)
-  return res.count ?? 0
+/** A section derived from the learner milestones, which carry their own cache entry. */
+async function fromMilestones<T extends object>(
+  name: string,
+  derive: (milestones: LearnerMilestones) => T,
+  fallback: T
+): Promise<T & { failed: boolean }> {
+  try {
+    return { ...derive(await loadLearnerMilestones()), failed: false }
+  } catch (err) {
+    console.warn(`[DashboardService] ${name} loader failed:`, err)
+    return { ...fallback, failed: true }
+  }
 }
 
-/** The previous window of equal length, ending 1ms before the current one starts. */
+/** The range and the window it is compared with, as query bounds. */
 function rangeIsos(range: AdminDateRange) {
-  const rangeMs = range.end.getTime() - range.start.getTime()
-  const previousEnd = new Date(range.start.getTime() - 1)
-  const previousStart = new Date(previousEnd.getTime() - rangeMs)
+  const previous = previousRange(range)
   return {
     startIso: range.start.toISOString(),
     endIso: range.end.toISOString(),
-    prevStartIso: previousStart.toISOString(),
-    prevEndIso: previousEnd.toISOString(),
+    prevStartIso: previous.start.toISOString(),
+    prevEndIso: previous.end.toISOString(),
   }
 }
+
+/** XP handed out. A progress reset is stored as a negative amount and is not "earned". */
+const earnedXp = (rows: Array<{ xp_amount: number }>): number =>
+  rows.reduce((sum, row) => sum + Math.max(0, row.xp_amount || 0), 0)
+
+const TEST_CERTIFICATE_PATTERN = `${TEST_CERTIFICATE_PREFIX}%`
 
 function distinctUserCount(rows: Array<{ user_id: string | null }>): number {
   return new Set(rows.map((r) => r.user_id).filter((id): id is string => Boolean(id))).size
@@ -381,7 +244,7 @@ const EMPTY_KPIS: AdminDashboardKpis = {
   totalUsers: 0,
   activeLearners: 0,
   newUsers: 0,
-  verifiedUsers: 0,
+  startedLearners: 0,
   lessonsCompleted: 0,
   courseCompletionPct: 0,
   xpEarned: 0,
@@ -390,7 +253,7 @@ const EMPTY_KPIS: AdminDashboardKpis = {
     totalUsers: null,
     activeLearners: null,
     newUsers: null,
-    verifiedUsers: null,
+    startedLearners: null,
     lessonsCompleted: null,
     courseCompletionPct: null,
     xpEarned: null,
@@ -400,8 +263,8 @@ const EMPTY_KPIS: AdminDashboardKpis = {
 
 /**
  * KPI grid values and prior-period trends for the range. Also returns the resolved range.
- * `verifiedUsers` and its trend are always 0/null here: that card comes from
- * `loadDashboardVerifiedUsers`, so the grid does not wait on the Auth admin API.
+ * `startedLearners` and its trend are always 0/null here: that card comes from
+ * `loadDashboardStartedLearners`.
  */
 export function loadDashboardKpis(
   rangeKey: AdminDateRangeKey = '30d',
@@ -417,17 +280,16 @@ export function loadDashboardKpis(
   )
 }
 
-/** The Verified Users card: all-time verified accounts and the in-range trend, from the Auth admin API. */
-export function loadDashboardVerifiedUsers(
+/** People who completed at least one lesson: the total since launch and its growth in the range. */
+export function loadDashboardStartedLearners(
   rangeKey: AdminDateRangeKey = '30d',
   from?: string | null,
   to?: string | null
-): Promise<DashboardVerifiedUsersSlice> {
-  return loadSlice(
-    'verified-users',
-    rangeKeyParts(rangeKey, from, to),
-    () => computeVerifiedUsers(rangeKey, from, to),
-    () => ({ verifiedUsers: 0, verifiedUsersTrend: null })
+): Promise<DashboardStartedLearnersSlice> {
+  return fromMilestones(
+    'started-learners',
+    (milestones) => startedLearnersIn(milestones, resolveDashboardRange(rangeKey, from, to)),
+    { startedLearners: 0, startedLearnersTrend: null }
   )
 }
 
@@ -442,9 +304,9 @@ export function loadDashboardSeries(
   }))
 }
 
-/** All-time learning funnel. Not range-scoped, so one cache entry serves every range. */
+/** The learner funnel since launch, the same one analytics shows. Not range-scoped. */
 export function loadDashboardFunnel(): Promise<DashboardFunnelSlice> {
-  return loadSlice('funnel', [], computeFunnel, () => ({ funnel: [] }))
+  return fromMilestones('funnel', (milestones) => ({ funnel: buildLearnerFunnel(milestones) }), { funnel: [] })
 }
 
 /**
@@ -490,7 +352,7 @@ async function computeKpis(
     lessonsPreviousRes,
     certsRes,
     certsPreviousRes,
-    courseCompletionUsers,
+    milestones,
   ] = await Promise.all([
     supabase.from('users').select('id', { count: 'exact', head: true }),
     supabase.from('users').select('id', { count: 'exact', head: true }).gte('created_at', startIso).lte('created_at', endIso),
@@ -531,23 +393,33 @@ async function computeKpis(
       .eq('status', 'completed')
       .gte('completed_at', prevStartIso)
       .lte('completed_at', prevEndIso),
-    supabase.from('certificates').select('id', { count: 'exact', head: true }).gte('issued_at', startIso).lte('issued_at', endIso),
-    supabase.from('certificates').select('id', { count: 'exact', head: true }).gte('issued_at', prevStartIso).lte('issued_at', prevEndIso),
-    countCourseCompletionUsers(supabase),
+    supabase
+      .from('certificates')
+      .select('id', { count: 'exact', head: true })
+      .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
+      .gte('issued_at', startIso)
+      .lte('issued_at', endIso),
+    supabase
+      .from('certificates')
+      .select('id', { count: 'exact', head: true })
+      .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
+      .gte('issued_at', prevStartIso)
+      .lte('issued_at', prevEndIso),
+    loadLearnerMilestones(),
   ])
 
-  const totalUsers = countOf(totalUsersRes, 'users total')
-  const newUsers = countOf(newUsersRes, 'users in range')
-  const newUsersPrevious = countOf(newUsersPreviousRes, 'users in previous range')
-  const lessonsCompleted = countOf(lessonsRes, 'lessons in range')
-  const lessonsPrevious = countOf(lessonsPreviousRes, 'lessons in previous range')
-  const certificatesIssued = countOf(certsRes, 'certificates in range')
-  const certificatesPrevious = countOf(certsPreviousRes, 'certificates in previous range')
+  const totalUsers = readCount(totalUsersRes, 'users total')
+  const newUsers = readCount(newUsersRes, 'users in range')
+  const newUsersPrevious = readCount(newUsersPreviousRes, 'users in previous range')
+  const lessonsCompleted = readCount(lessonsRes, 'lessons in range')
+  const lessonsPrevious = readCount(lessonsPreviousRes, 'lessons in previous range')
+  const certificatesIssued = readCount(certsRes, 'certificates in range')
+  const certificatesPrevious = readCount(certsPreviousRes, 'certificates in previous range')
 
   const activeLearners = distinctUserCount(xpCurrent)
   const activeLearnersPrevious = distinctUserCount(xpPrevious)
-  const xpEarned = xpCurrent.reduce((sum, e) => sum + (e.xp_amount || 0), 0)
-  const xpEarnedPrevious = xpPrevious.reduce((sum, e) => sum + (e.xp_amount || 0), 0)
+  const xpEarned = earnedXp(xpCurrent)
+  const xpEarnedPrevious = earnedXp(xpPrevious)
 
   return {
     range,
@@ -555,35 +427,22 @@ async function computeKpis(
       totalUsers,
       activeLearners,
       newUsers,
-      verifiedUsers: 0,
+      startedLearners: 0,
       lessonsCompleted,
-      courseCompletionPct: totalUsers === 0 ? 0 : Math.round((courseCompletionUsers / totalUsers) * 1000) / 10,
+      courseCompletionPct: courseCompletionPct(milestones),
       xpEarned,
       certificatesIssued,
       trends: {
         totalUsers: computeTrend(totalUsers, totalUsers - newUsers),
         activeLearners: computeTrend(activeLearners, activeLearnersPrevious),
         newUsers: computeTrend(newUsers, newUsersPrevious),
-        verifiedUsers: null,
+        startedLearners: null,
         lessonsCompleted: computeTrend(lessonsCompleted, lessonsPrevious),
         courseCompletionPct: null,
         xpEarned: computeTrend(xpEarned, xpEarnedPrevious),
         certificatesIssued: computeTrend(certificatesIssued, certificatesPrevious),
       },
     },
-  }
-}
-
-async function computeVerifiedUsers(
-  rangeKey: AdminDateRangeKey,
-  from?: string | null,
-  to?: string | null
-): Promise<Omit<DashboardVerifiedUsersSlice, 'failed'>> {
-  const { startIso, endIso } = rangeIsos(resolveDashboardRange(rangeKey, from, to))
-  const verified = await countVerifiedUsers(createServiceRoleClient(), startIso, endIso)
-  return {
-    verifiedUsers: verified.total,
-    verifiedUsersTrend: computeTrend(verified.total, verified.total - verified.inRange),
   }
 }
 
@@ -597,7 +456,7 @@ async function computeSeries(
   const supabase = createServiceRoleClient()
 
   // Each paged read is ordered by its range column, then its primary key (see computeKpis).
-  const [newUsers, xpCurrent, activeUsers, lessons, quizzes, capstones] = await Promise.all([
+  const [newUsers, xpCurrent, activeUsers, lessons, answers, capstones] = await Promise.all([
     fetchAllRows<{ id: string; created_at: string }>((f, t) =>
       supabase
         .from('users')
@@ -648,6 +507,8 @@ async function computeSeries(
       supabase
         .from('capstone_submissions')
         .select('user_id, submitted_at')
+        // Saving a draft also sets submitted_at.
+        .neq('status', 'draft')
         .gte('submitted_at', startIso)
         .lte('submitted_at', endIso)
         .order('submitted_at')
@@ -666,39 +527,11 @@ async function computeSeries(
   const learningSeries = buildLearningSeries({
     range,
     lessonsCompleted: lessons.filter((l): l is { user_id: string; completed_at: string } => l.completed_at !== null),
-    quizAttempts: quizzes,
+    answers,
     capstonesSubmitted: capstones.filter((c): c is { user_id: string; submitted_at: string } => c.submitted_at !== null),
   })
 
   return { series: mergeSeries(learnerSeries, learningSeries) }
-}
-
-async function computeFunnel(): Promise<Omit<DashboardFunnelSlice, 'failed'>> {
-  const supabase = createServiceRoleClient()
-
-  // The three activity steps are learners, not rows: a head count of completed lessons,
-  // quiz answers or submissions grows with every row a learner adds and overtakes
-  // "Registered". The RPC returns distinct users per step (20261013000001).
-  const [totalUsersRes, usersWithGoalRes, distinctUsers, certificateRes, courseCompletionUsers] = await Promise.all([
-    supabase.from('users').select('id', { count: 'exact', head: true }),
-    supabase.from('users').select('id', { count: 'exact', head: true }).not('goal', 'is', null),
-    fetchFunnelDistinctUsers(supabase),
-    supabase.from('certificates').select('user_id', { count: 'exact', head: true }),
-    countCourseCompletionUsers(supabase),
-  ])
-  if (!distinctUsers) throw new Error('admin_funnel_distinct_users RPC failed')
-
-  return {
-    funnel: buildFunnel([
-      { key: 'registered', label: 'Registered', count: countOf(totalUsersRes, 'funnel registered') },
-      { key: 'onboarding', label: 'Onboarding', count: countOf(usersWithGoalRes, 'funnel onboarding') },
-      { key: 'first_lesson', label: 'First Lesson', count: distinctUsers.firstLesson },
-      { key: 'first_quiz', label: 'First Quiz', count: distinctUsers.firstQuiz },
-      { key: 'module_completion', label: 'Module Completion', count: distinctUsers.moduleCompletion },
-      { key: 'course_completion', label: 'Course Completion', count: courseCompletionUsers },
-      { key: 'certificate', label: 'Certificate', count: countOf(certificateRes, 'funnel certificate') },
-    ]),
-  }
 }
 
 async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlice, 'failed'>> {
@@ -710,6 +543,7 @@ async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlic
     supabase
       .from('certificates')
       .select('id, user_id, learner_name, issued_at, certificate_code')
+      .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
       .order('issued_at', { ascending: false })
       .limit(limit),
     supabase.from('users').select('id, name, email, created_at').order('created_at', { ascending: false }).limit(limit),
@@ -723,6 +557,7 @@ async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlic
     supabase
       .from('capstone_submissions')
       .select('id, user_id, module_slug, submitted_at')
+      .neq('status', 'draft')
       .order('submitted_at', { ascending: false })
       .limit(limit),
     fetchCurriculumData().catch((curriculumErr) => {
@@ -754,7 +589,7 @@ async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlic
       userName: row.learner_name || 'Learner',
       activity: 'earned a certificate',
       entity: row.certificate_code,
-      href: `/admin/certificates`,
+      href: '/admin/achievements/certificates',
       timestamp: row.issued_at,
     })
   }
@@ -804,7 +639,7 @@ async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlic
       userId: row.user_id,
       userName: nameMap.get(row.user_id) || 'Learner',
       activity: 'submitted a capstone',
-      entity: row.module_slug,
+      entity: getCapstoneDefinition(row.module_slug)?.title ?? row.module_slug,
       href: `/admin/users?userId=${row.user_id}`,
       timestamp: row.submitted_at,
     })
@@ -820,38 +655,6 @@ async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlic
     throw new DegradedSliceError('curriculum unavailable', { recentActivity })
   }
   return { recentActivity }
-}
-
-/* ─── Shared helpers ───────────────────────────────────────────────────────── */
-
-/** Users holding a full-curriculum completion badge. Throws on a query error so the section fails. */
-async function countCourseCompletionUsers(supabase: ServiceClient): Promise<number> {
-  const { data, error } = await supabase.from('badges').select('id').eq('key', 'cpo_completion')
-  if (error) throw new Error(`completion badges: ${error.message}`)
-  const badgeIds = ((data || []) as unknown as Array<{ id: string }>).map((b) => b.id)
-  if (badgeIds.length === 0) return 0
-  return countOf(
-    await supabase.from('user_badges').select('user_id', { count: 'exact', head: true }).in('badge_id', badgeIds),
-    'course completion users'
-  )
-}
-
-/**
- * Verified-account totals from the Auth admin API (first 1000 users, as before). Throws
- * when Auth errors, so the card shows a load warning instead of a cached zero.
- */
-async function countVerifiedUsers(
-  supabase: ServiceClient,
-  startIso: string,
-  endIso: string
-): Promise<{ total: number; inRange: number }> {
-  const { data, error } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 })
-  if (error) throw new Error(`auth listUsers: ${error.message}`)
-  const authUsers = data?.users || []
-  return {
-    total: authUsers.filter((u) => Boolean(u.email_confirmed_at)).length,
-    inRange: authUsers.filter((u) => u.email_confirmed_at && u.email_confirmed_at >= startIso && u.email_confirmed_at <= endIso).length,
-  }
 }
 
 /**

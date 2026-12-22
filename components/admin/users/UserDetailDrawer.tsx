@@ -28,6 +28,8 @@ interface UserDetailDrawerProps {
   userId: string | null
   /** Server-fetched detail payload. May lag behind `userId` during navigation. */
   user: AdminUserDetail | null
+  /** The details could not be read. Without this, a null `user` means there is no such person. */
+  loadFailed?: boolean
   /**
    * Server-loaded proof state (Admin R6 / C3), loaded separately from `user`. `null` means the
    * load failed and the panel shows an inline note; `undefined` means it was not provided.
@@ -60,7 +62,7 @@ function DrawerSkeleton() {
   )
 }
 
-export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserDetailDrawerProps) {
+export function UserDetailDrawer({ userId, user, loadFailed = false, proof, isOpen, onClose }: UserDetailDrawerProps) {
   const { toast } = useAdminToast()
   const router = useRouter()
   const [pendingAction, setPendingAction] = useState<ConfirmAction>(null)
@@ -85,9 +87,12 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
     try {
       const result =
         action === 'delete'
-          ? await apiDelete<{ success: boolean; error?: string }>(`/api/admin/users/${user.id}`)
+          ? await apiDelete<{ success: boolean; error?: string }>(`/api/admin/users/${user.id}`, {
+              body: { confirmEmail: user.email },
+            })
           : await apiPost<{ success: boolean; error?: string }>(`/api/admin/users/${user.id}`, {
               action: 'reset_progress',
+              confirmEmail: user.email,
             })
 
       if (result.ok && result.data.success) {
@@ -142,6 +147,7 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
       const result = await apiPost<{ success: boolean; error?: string }>(`/api/admin/users/${user.id}`, {
         action: 'reset_module',
         moduleSlug,
+        confirmEmail: user.email,
       })
       if (result.ok && result.data.success) {
         toast(`Reset progress for module "${moduleSlug}" for ${user.email}.`, 'success')
@@ -170,7 +176,13 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
         size="lg"
       >
         {!dataReady ? (
-          notFound ? (
+          loadFailed ? (
+            <AdminEmptyState
+              icon={UserX}
+              title="Could not load this person"
+              description="Their details could not be read just now. Close this panel and open it again."
+            />
+          ) : notFound ? (
             <AdminEmptyState
               icon={UserX}
               title="User not found"
@@ -188,10 +200,6 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-admin-fg truncate">{user!.fullName}</p>
                   <div className="flex items-center gap-2 mt-0.5">
-                    <AdminStatusBadge
-                      status={user!.isVerified ? 'published' : 'archived'}
-                      label={user!.isVerified ? 'Verified' : 'Unverified'}
-                    />
                     <AdminStatusBadge status={user!.isAdmin ? 'admin' : 'learner'} />
                   </div>
                 </div>
@@ -360,6 +368,7 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
         title="Reset module progress?"
         description={`This will reset lesson progress, quiz attempts, and reflections for "${resetModuleTarget?.title}" for ${user?.email}.`}
         confirmLabel="Reset Module"
+        confirmText={user?.email}
         destructive
         onConfirm={() => resetModuleTarget && handleResetModule(resetModuleTarget.slug)}
         onCancel={() => setResetModuleTarget(null)}
@@ -374,6 +383,7 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
         title="Reset user progress?"
         description={`This will reset all curriculum progress, XP, and streak data for ${user?.email}. This action cannot be undone.`}
         confirmLabel="Reset Progress"
+        confirmText={user?.email}
         destructive
         onConfirm={() => runAction('reset')}
         onCancel={() => setPendingAction(null)}
@@ -388,6 +398,7 @@ export function UserDetailDrawer({ userId, user, proof, isOpen, onClose }: UserD
         title="Delete user account?"
         description={`DANGER: This will permanently remove all account data, progress, and certificates for ${user?.email}.`}
         confirmLabel="Delete Account"
+        confirmText={user?.email}
         destructive
         onConfirm={() => runAction('delete')}
         onCancel={() => setPendingAction(null)}

@@ -1,3 +1,11 @@
+import { fetchAllRows, type Db, type Selected } from '@/lib/db'
+import {
+  selectOptedOutUserIds,
+  selectWeeklyLessonProgress,
+  selectWeeklyXpEvents,
+  type WeeklyLessonRow,
+  type WeeklyXpRow,
+} from '@/lib/db/leaderboard'
 import { createServiceRoleClient } from '../supabase'
 import { calculateLevel } from '../xp'
 import {
@@ -7,177 +15,201 @@ import {
   type RawLeaderboardUserMetric,
 } from '../leaderboard'
 
-export interface AdminLeaderboardUser extends LeaderboardEntry {
-  email?: string | null
+/**
+ * The weekly leaderboard as admins see it: the same week (Monday, UTC), the same people
+ * (anyone with XP) and the same order as `lib/leaderboard-db.ts` builds for learners.
+ * Learners who hid themselves are listed too, but without a rank, because the learner site
+ * leaves them out before it ranks anyone.
+ *
+ * The `get_weekly_leaderboard` RPC is not used: it is not applied to production, and it drops
+ * hidden learners, whom admins need to see.
+ */
+
+export const LEADERBOARD_PAGE_SIZE = 50
+const MAX_PAGE_SIZE = 100
+
+/** More weekly XP than this with no study day, or more lessons than this in a week, is flagged. */
+const SUSPICIOUS_WEEKLY_XP = 3000
+const SUSPICIOUS_WEEKLY_LESSONS = 45
+
+export interface AdminLeaderboardUser extends Omit<LeaderboardEntry, 'rank'> {
+  /** The rank learners see, or null for a learner who hid themselves from the board. */
+  rank: number | null
+  email: string | null
   isOptedIn: boolean
-  isAnomaly?: boolean
-  anomalyReason?: string | null
+  isAnomaly: boolean
+  anomalyReason: string | null
+}
+
+export interface AdminLeaderboardQuery {
+  /** Monday of the week as YYYY-MM-DD. Defaults to the week learners see now. */
+  weekStart?: string
+  search?: string
+  tier?: string
+  anomaliesOnly?: boolean
+  page?: number
+  pageSize?: number
 }
 
 export interface AdminLeaderboardData {
+  /** True when the board could not be read. Every number is then meaningless: do not show it. */
+  failed: boolean
   weekStart: string
+  /** Learners with any XP, across the whole board. */
   totalLearners: number
+  /** Learners who earned XP or finished a lesson this week. */
+  activeLearners: number
+  optedInLearners: number
   totalWeeklyXp: number
+  anomalyCount: number
+  /** Learners that match the search and filters, across all pages. */
+  total: number
+  page: number
+  pageSize: number
+  totalPages: number
   entries: AdminLeaderboardUser[]
 }
 
-interface DBChain {
-  [method: string]: (...args: unknown[]) => DBChain & Promise<{ data: unknown; error: unknown }>
+type RosterRow = Selected<
+  'users',
+  'id' | 'username' | 'name' | 'email' | 'avatar_url' | 'total_xp' | 'current_streak'
+>
+
+function selectRoster(db: Db): Promise<RosterRow[]> {
+  return fetchAllRows<RosterRow>((from, to) =>
+    db
+      .from('users')
+      .select('id, username, name, email, avatar_url, total_xp, current_streak')
+      .gt('total_xp', 0)
+      .order('id', { ascending: true })
+      .range(from, to)
+  )
 }
 
-export class LeaderboardAdminService {
-  /**
-   * Fetches full leaderboard administrative data with privacy flags and anomaly detection.
-   */
-  public static async getLeaderboardData(
-    targetWeekStart?: string,
-    search?: string,
-    tierFilter?: string
-  ): Promise<AdminLeaderboardData> {
-    const supabase = createServiceRoleClient()
-    const weekStart = targetWeekStart || calculateWeekStart()
-    const weekStartDate = new Date(weekStart)
+function sumXpByUser(events: WeeklyXpRow[]): Map<string, number> {
+  const totals = new Map<string, number>()
+  for (const { user_id, xp_amount } of events) {
+    if (user_id) totals.set(user_id, (totals.get(user_id) ?? 0) + (xp_amount || 0))
+  }
+  return totals
+}
 
-    // 1. Fetch all learners with total_xp > 0
-    const { data: usersData } = (await (supabase
-      .from('users') as unknown as DBChain)
-      .select('id, username, name, email, avatar_url, total_xp, current_streak, level')
-      .gt('total_xp', 0)
-      .limit(2000)) as unknown as {
-      data: Array<{
-        id: string
-        username: string | null
-        name: string | null
-        email: string | null
-        avatar_url: string | null
-        total_xp: number | null
-        current_streak: number | null
-        level: number | null
-      }> | null
-    }
+function groupLessonsByUser(rows: WeeklyLessonRow[]): Map<string, { count: number; days: Set<string> }> {
+  const byUser = new Map<string, { count: number; days: Set<string> }>()
+  for (const { user_id, completed_at } of rows) {
+    if (!user_id) continue
+    const entry = byUser.get(user_id) ?? { count: 0, days: new Set<string>() }
+    entry.count += 1
+    // UTC days, as on the learner site.
+    if (completed_at) entry.days.add(new Date(completed_at).toISOString().slice(0, 10))
+    byUser.set(user_id, entry)
+  }
+  return byUser
+}
 
-    const users = usersData || []
-    if (users.length === 0) {
-      return {
-        weekStart,
-        totalLearners: 0,
-        totalWeeklyXp: 0,
-        entries: [],
-      }
-    }
+function anomalyReason({ xpEarned, daysStudied, lessonsCompleted }: RawLeaderboardUserMetric): string | null {
+  if (xpEarned > SUSPICIOUS_WEEKLY_XP && daysStudied === 0) return 'High XP without any study day'
+  if (lessonsCompleted > SUSPICIOUS_WEEKLY_LESSONS) return `More than ${SUSPICIOUS_WEEKLY_LESSONS} lessons in one week`
+  return null
+}
 
-    const userIds = users.map((u) => u.id)
+async function buildBoard(db: Db, weekStart: string): Promise<AdminLeaderboardUser[]> {
+  const weekStartIso = new Date(weekStart).toISOString()
+  const [roster, optOuts, lessons, events] = await Promise.all([
+    selectRoster(db),
+    selectOptedOutUserIds(db),
+    selectWeeklyLessonProgress(db, weekStartIso),
+    selectWeeklyXpEvents(db, weekStartIso),
+  ])
+  const hidden = new Set(optOuts.map((row) => row.user_id))
+  const xpByUser = sumXpByUser(events)
+  const lessonsByUser = groupLessonsByUser(lessons)
+  const emails = new Map(roster.map((user) => [user.id, user.email]))
 
-    // 2. Fetch opt-out settings
-    const { data: optedOutRows } = (await (supabase
-      .from('user_leaderboard_settings') as unknown as DBChain)
-      .select('user_id')
-      .eq('is_opted_in', false)) as unknown as { data: { user_id: string }[] | null }
-
-    const optedOutUserIds = new Set<string>((optedOutRows || []).map((r) => r.user_id))
-
-    // 3. Fetch weekly lesson completions
-    const { data: lessonProgress } = (await (supabase
-      .from('user_lesson_progress') as unknown as DBChain)
-      .select('user_id, status, completed_at')
-      .in('user_id', userIds)
-      .eq('status', 'completed')
-      .gte('completed_at', weekStartDate.toISOString())) as unknown as {
-      data: Array<{ user_id: string; status: string; completed_at: string | null }> | null
-    }
-
-    // 4. Fetch weekly XP events
-    const { data: xpEvents } = (await (supabase
-      .from('xp_events') as unknown as DBChain)
-      .select('user_id, amount, created_at')
-      .in('user_id', userIds)
-      .gte('created_at', weekStartDate.toISOString())) as unknown as {
-      data: Array<{ user_id: string; amount: number | null; created_at: string }> | null
-    }
-
-    // Aggregate user metrics
-    const rawMetrics: RawLeaderboardUserMetric[] = users.map((u) => {
-      const userLessons = (lessonProgress || []).filter((lp) => lp.user_id === u.id)
-      const lessonsCompleted = userLessons.length
-
-      const studyDays = new Set<string>()
-      for (const lp of userLessons) {
-        if (lp.completed_at) {
-          studyDays.add(lp.completed_at.split('T')[0])
-        }
-      }
-      const daysStudied = studyDays.size
-
-      const userXpEvents = (xpEvents || []).filter((xe) => xe.user_id === u.id)
-      const xpEarned = userXpEvents.reduce((acc, curr) => acc + (curr.amount || 0), 0)
-
-      const levelInfo = calculateLevel(u.total_xp || 0)
-
-      return {
-        userId: u.id,
-        username: u.username ?? null,
-        name: u.name ?? null,
-        avatarUrl: u.avatar_url ?? null,
-        levelTitle: levelInfo.title,
-        level: levelInfo.level,
-        daysStudied,
-        lessonsCompleted,
-        xpEarned,
-        currentStreak: u.current_streak || 0,
-        totalXp: u.total_xp || 0,
-      }
-    })
-
-    const ranked = calculateRankings(rawMetrics)
-    const userMap = new Map(users.map((u) => [u.id, u]))
-
-    let totalWeeklyXp = 0
-    let enrichedEntries: AdminLeaderboardUser[] = ranked.map((entry) => {
-      totalWeeklyXp += entry.xpEarned
-      const user = userMap.get(entry.userId)
-      const isOptedIn = !optedOutUserIds.has(entry.userId)
-
-      // Anomaly detection: weekly XP > 3000 with 0 study days, or lessons > 40 in a single week
-      let isAnomaly = false
-      let anomalyReason: string | null = null
-      if (entry.xpEarned > 3000 && entry.daysStudied === 0) {
-        isAnomaly = true
-        anomalyReason = 'High XP without recorded study days'
-      } else if (entry.lessonsCompleted > 45) {
-        isAnomaly = true
-        anomalyReason = 'Abnormal lesson completion speed (>45 in 1 week)'
-      }
-
-      return {
-        ...entry,
-        email: user?.email || null,
-        isOptedIn,
-        isAnomaly,
-        anomalyReason,
-      }
-    })
-
-    // Search filter
-    if (search && search.trim().length > 0) {
-      const q = search.trim().toLowerCase()
-      enrichedEntries = enrichedEntries.filter(
-        (e) =>
-          (e.name && e.name.toLowerCase().includes(q)) ||
-          (e.username && e.username.toLowerCase().includes(q)) ||
-          (e.email && e.email.toLowerCase().includes(q))
-      )
-    }
-
-    // Tier filter
-    if (tierFilter && tierFilter !== 'all') {
-      enrichedEntries = enrichedEntries.filter((e) => e.tier?.toLowerCase() === tierFilter.toLowerCase())
-    }
-
+  const metrics: RawLeaderboardUserMetric[] = roster.map((user) => {
+    const level = calculateLevel(user.total_xp || 0)
+    const week = lessonsByUser.get(user.id)
     return {
-      weekStart,
-      totalLearners: ranked.length,
-      totalWeeklyXp,
-      entries: enrichedEntries,
+      userId: user.id,
+      username: user.username ?? null,
+      name: user.name ?? null,
+      avatarUrl: user.avatar_url ?? null,
+      levelTitle: level.title,
+      level: level.level,
+      daysStudied: week?.days.size ?? 0,
+      lessonsCompleted: week?.count ?? 0,
+      xpEarned: xpByUser.get(user.id) ?? 0,
+      currentStreak: user.current_streak || 0,
+      totalXp: user.total_xp || 0,
+    }
+  })
+
+  let publicRank = 0
+  return calculateRankings(metrics).map((entry) => {
+    const isOptedIn = !hidden.has(entry.userId)
+    if (isOptedIn) publicRank += 1
+    const reason = anomalyReason(entry)
+    return {
+      ...entry,
+      rank: isOptedIn ? publicRank : null,
+      email: emails.get(entry.userId) ?? null,
+      isOptedIn,
+      isAnomaly: reason !== null,
+      anomalyReason: reason,
+    }
+  })
+}
+
+function matches(entry: AdminLeaderboardUser, { search, tier, anomaliesOnly }: AdminLeaderboardQuery): boolean {
+  if (anomaliesOnly && !entry.isAnomaly) return false
+  if (tier && tier !== 'all' && entry.tier?.toLowerCase() !== tier.toLowerCase()) return false
+  const term = search?.trim().toLowerCase()
+  if (!term) return true
+  return [entry.name, entry.username, entry.email].some((value) => value?.toLowerCase().includes(term))
+}
+
+const emptyBoard = (weekStart: string, pageSize: number): AdminLeaderboardData => ({
+  failed: true,
+  weekStart,
+  totalLearners: 0,
+  activeLearners: 0,
+  optedInLearners: 0,
+  totalWeeklyXp: 0,
+  anomalyCount: 0,
+  total: 0,
+  page: 1,
+  pageSize,
+  totalPages: 1,
+  entries: [],
+})
+
+export class LeaderboardAdminService {
+  /** One page of the board plus totals for all of it. Never throws; a failed read sets `failed`. */
+  public static async getLeaderboardData(query: AdminLeaderboardQuery = {}): Promise<AdminLeaderboardData> {
+    const weekStart = query.weekStart || calculateWeekStart()
+    const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, query.pageSize ?? LEADERBOARD_PAGE_SIZE))
+    try {
+      const board = await buildBoard(createServiceRoleClient(), weekStart)
+      const found = board.filter((entry) => matches(entry, query))
+      const totalPages = Math.max(1, Math.ceil(found.length / pageSize))
+      const page = Math.min(totalPages, Math.max(1, query.page ?? 1))
+      return {
+        failed: false,
+        weekStart,
+        totalLearners: board.length,
+        activeLearners: board.filter((e) => e.xpEarned > 0 || e.lessonsCompleted > 0).length,
+        optedInLearners: board.filter((e) => e.isOptedIn).length,
+        totalWeeklyXp: board.reduce((sum, e) => sum + e.xpEarned, 0),
+        anomalyCount: board.filter((e) => e.isAnomaly).length,
+        total: found.length,
+        page,
+        pageSize,
+        totalPages,
+        entries: found.slice((page - 1) * pageSize, page * pageSize),
+      }
+    } catch (error) {
+      console.error('[admin-leaderboard] The board could not be read:', error)
+      return emptyBoard(weekStart, pageSize)
     }
   }
 }

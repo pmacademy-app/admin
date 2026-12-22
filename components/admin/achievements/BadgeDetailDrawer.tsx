@@ -48,7 +48,7 @@ export function BadgeDetailDrawer({ badgeKey, badge, isOpen, onClose }: BadgeDet
               <span className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5">
                 <Award className="w-3.5 h-3.5 text-admin-accent" /> Earned By
               </span>
-              <p className="text-2xl font-bold text-admin-fg">{formatNumber(badge.awardCount)}</p>
+              <p className="text-2xl font-bold text-admin-fg">{badge.failed ? '-' : formatNumber(badge.awardCount)}</p>
               <span className="text-xs text-admin-fg-muted">learners</span>
             </div>
             <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 space-y-1">
@@ -65,7 +65,13 @@ export function BadgeDetailDrawer({ badgeKey, badge, isOpen, onClose }: BadgeDet
             <h3 className="text-xs font-medium text-admin-fg-muted flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5" /> Recent Earners
             </h3>
-            {badge.earners.length === 0 ? (
+            {badge.failed ? (
+              <AdminEmptyState
+                icon={Award}
+                title="Could not load who earned this badge"
+                description="Close this panel and open it again."
+              />
+            ) : badge.earners.length === 0 ? (
               <AdminEmptyState
                 icon={Award}
                 title="No earners yet"

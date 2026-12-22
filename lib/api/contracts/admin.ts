@@ -6,8 +6,7 @@
  * Node built-ins, or Next.js server runtime utilities.
  */
 
-import type { SystemErrorAlert } from '@/components/admin/system/AdminSystemAlertsView'
-import type { AdminErrorGroupResult, AdminAuditLogResult, AdminAuditEntry } from '@/lib/admin/types'
+import type { AdminAlertSummary, AdminErrorGroupResult, AdminAuditLogResult, AdminAuditEntry } from '@/lib/admin/types'
 import type { SystemAnnouncementItem } from '@/lib/admin/announcements-service'
 import type { BroadcastListResult } from '@/lib/admin/broadcast-service'
 import type { BuilderContributionRow, ContributionStatusChange } from '@/lib/builders/contribution-schema'
@@ -21,10 +20,20 @@ export interface AdminApiResponse<T = unknown> {
   message?: string
 }
 
-export interface AdminSystemAlertsResponse {
+/** GET /api/admin/system/alerts: one page of error groups, plus counts over every group. */
+export interface AdminSystemAlertsResponse extends AdminErrorGroupResult {
   success: boolean
-  alerts: SystemErrorAlert[]
-  unacknowledgedCriticalCount: number
+  summary: AdminAlertSummary
+  error?: string
+}
+
+/** PATCH /api/admin/system/alerts and /api/admin/system/errors. Numbers are what really changed. */
+export interface AdminErrorStatusChangeResponse {
+  success: boolean
+  status: 'new' | 'acknowledged' | 'resolved'
+  matchedGroups: number
+  changedGroups: number
+  changedRows: number
   error?: string
 }
 

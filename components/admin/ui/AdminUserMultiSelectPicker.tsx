@@ -1,10 +1,12 @@
 'use client'
 
-import React, { useState, useEffect, useRef } from 'react'
-import { Search, X, User, Check, Loader2 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import * as React from 'react'
+import { Check, Loader2, Search, X } from 'lucide-react'
+import { AdminInput } from '@/components/admin/ui/AdminControls'
+import { useRemoteSearch } from '@/components/admin/ui/use-remote-search'
 import { apiGet } from '@/lib/api/client'
 import type { AdminUsersQueryResponse } from '@/lib/api/contracts/admin'
+import { cn } from '@/lib/utils'
 
 export interface SelectedUser {
   id: string
@@ -13,173 +15,217 @@ export interface SelectedUser {
   username?: string | null
 }
 
-interface AdminUserMultiSelectPickerProps {
+export interface AdminUserMultiSelectPickerProps {
   selectedUsers: SelectedUser[]
   onChange: (users: SelectedUser[]) => void
+  /** Choosing someone replaces the current choice and closes the list. */
   singleSelect?: boolean
   placeholder?: string
+  disabled?: boolean
+  /** Not needed inside an AdminField. */
+  'aria-label'?: string
 }
 
+const displayName = (user: SelectedUser) => user.name || user.email || user.username || 'Unnamed learner'
+
+async function searchUsers(query: string, signal: AbortSignal): Promise<SelectedUser[] | null> {
+  const result = await apiGet<AdminUsersQueryResponse>(
+    `/api/admin/users?search=${encodeURIComponent(query)}&limit=8`,
+    { signal }
+  )
+  if (!result.ok || !result.data.success || !Array.isArray(result.data.users)) return null
+  return result.data.users.map((user) => ({
+    id: user.id,
+    name: user.fullName || null,
+    email: user.email || null,
+    username: user.username || null,
+  }))
+}
+
+function SelectedChip({ user, onRemove, disabled }: { user: SelectedUser; onRemove: () => void; disabled?: boolean }) {
+  return (
+    <li className="inline-flex max-w-full items-center rounded-md border border-admin-accent-border bg-admin-accent-soft pl-2 text-xs font-medium text-admin-accent">
+      <span className="truncate">{displayName(user)}</span>
+      <button
+        type="button"
+        onClick={onRemove}
+        disabled={disabled}
+        aria-label={`Remove ${displayName(user)}`}
+        className="focus-inset inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:text-admin-danger disabled:cursor-not-allowed max-sm:size-9"
+      >
+        <X aria-hidden="true" className="size-3.5" />
+      </button>
+    </li>
+  )
+}
+
+/** Finds learners by name, email or username and collects the chosen ones. */
 export function AdminUserMultiSelectPicker({
   selectedUsers,
   onChange,
   singleSelect = false,
-  placeholder = 'Search by name, email, or username...',
+  placeholder = 'Search by name, email or username…',
+  disabled,
+  'aria-label': ariaLabel,
 }: AdminUserMultiSelectPickerProps) {
-  const [query, setQuery] = useState('')
-  const [results, setResults] = useState<SelectedUser[]>([])
-  const [loading, setLoading] = useState(false)
-  const [isOpen, setIsOpen] = useState(false)
-  const containerRef = useRef<HTMLDivElement>(null)
+  const listId = React.useId()
+  const [query, setQuery] = React.useState('')
+  const [isOpen, setIsOpen] = React.useState(false)
+  const [activeIndex, setActiveIndex] = React.useState(0)
+  const { status, data, retry } = useRemoteSearch(query, searchUsers)
 
-  // Debounced search
-  useEffect(() => {
-    if (!query.trim()) {
-      // Deferred (not synchronous-in-effect) so React doesn't flag a
-      // cascading render — the empty state only ever renders once the
-      // dropdown itself is hidden anyway (see the `query.trim().length > 0`
-      // gate below), this just avoids stale results flashing for the next query.
-      const clearTimer = setTimeout(() => setResults([]), 0)
-      return () => clearTimeout(clearTimer)
-    }
+  const options = data ?? []
+  const showList = isOpen && status !== 'idle'
+  const active = showList && status === 'done' ? options[activeIndex] : undefined
+  const optionId = (user: SelectedUser) => `${listId}-${user.id}`
+  const isSelected = (user: SelectedUser) => selectedUsers.some((selected) => selected.id === user.id)
+  const remove = (user: SelectedUser) => onChange(selectedUsers.filter((selected) => selected.id !== user.id))
 
-    const timer = setTimeout(async () => {
-      setLoading(true)
-      try {
-        const result = await apiGet<AdminUsersQueryResponse>(
-          `/api/admin/users?search=${encodeURIComponent(query.trim())}&limit=8`
-        )
-        if (result.ok && result.data.success && Array.isArray(result.data.users)) {
-          setResults(
-            result.data.users.map((u) => ({
-              id: u.id,
-              name: u.fullName || null,
-              email: u.email || null,
-              username: u.username || null,
-            }))
-          )
-        }
-      } catch (err) {
-        console.error('Error fetching users for picker:', err)
-      } finally {
-        setLoading(false)
-      }
-    }, 250)
-
-    return () => clearTimeout(timer)
-  }, [query])
-
-  // Click outside listener
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
-
-  const handleSelect = (user: SelectedUser) => {
+  const choose = (user: SelectedUser) => {
     if (singleSelect) {
       onChange([user])
-      setIsOpen(false)
       setQuery('')
+      setIsOpen(false)
+    } else if (isSelected(user)) {
+      remove(user)
     } else {
-      const exists = selectedUsers.some((u) => u.id === user.id)
-      if (exists) {
-        onChange(selectedUsers.filter((u) => u.id !== user.id))
-      } else {
-        onChange([...selectedUsers, user])
-      }
+      onChange([...selectedUsers, user])
     }
   }
 
-  const handleRemove = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    onChange(selectedUsers.filter((u) => u.id !== id))
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (!showList) return
+    if (event.key === 'Escape') {
+      // Marks the press as used, so it does not close the dialog around the picker as well.
+      event.preventDefault()
+      setIsOpen(false)
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      if (active) choose(active)
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && options.length > 0) {
+      event.preventDefault()
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      const next = (activeIndex + step + options.length) % options.length
+      setActiveIndex(next)
+      document.getElementById(optionId(options[next]))?.scrollIntoView?.({ block: 'nearest' })
+    }
   }
 
   return (
-    <div ref={containerRef} className="relative space-y-2">
-      {/* Selected chips (multi-select mode) */}
-      {!singleSelect && selectedUsers.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 p-2 bg-admin-surface rounded-lg border border-admin-border max-h-28 overflow-y-auto">
+    <div
+      className="space-y-2"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setIsOpen(false)
+      }}
+    >
+      {selectedUsers.length > 0 && (
+        <ul aria-label="Selected learners" className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
           {selectedUsers.map((user) => (
-            <span
-              key={user.id}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-admin-accent-soft text-admin-accent text-xs font-medium border border-admin-accent/20"
-            >
-              <User className="w-3 h-3 opacity-70" />
-              <span className="truncate max-w-[140px]">{user.name || user.email || user.id.slice(0, 8)}</span>
-              <button
-                type="button"
-                onClick={(e) => handleRemove(user.id, e)}
-                className="hover:text-admin-danger ml-0.5 rounded p-0.5 cursor-pointer transition-colors"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </span>
+            <SelectedChip key={user.id} user={user} disabled={disabled} onRemove={() => remove(user)} />
           ))}
-        </div>
+        </ul>
       )}
 
-      {/* Input bar */}
       <div className="relative">
-        <Search className="w-3.5 h-3.5 text-admin-fg-muted absolute left-3 top-1/2 -translate-y-1/2" />
-        <input
+        <Search
+          aria-hidden="true"
+          className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-admin-fg-subtle"
+        />
+        <AdminInput
           type="text"
+          role="combobox"
+          aria-label={ariaLabel}
+          aria-autocomplete="list"
+          aria-expanded={showList}
+          aria-controls={showList ? listId : undefined}
+          aria-activedescendant={active ? optionId(active) : undefined}
+          autoComplete="off"
+          disabled={disabled}
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value)
+          placeholder={placeholder}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setActiveIndex(0)
             setIsOpen(true)
           }}
           onFocus={() => setIsOpen(true)}
-          placeholder={singleSelect && selectedUsers.length > 0 ? (selectedUsers[0].name || selectedUsers[0].email || '1 user selected') : placeholder}
-          className="w-full pl-8.5 pr-8 py-2 text-xs bg-admin-surface-raised border border-admin-border rounded-lg text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:border-admin-accent font-sans"
+          onKeyDown={handleKeyDown}
+          className="pl-9 pr-10"
         />
-        {loading ? (
-          <Loader2 className="w-3.5 h-3.5 text-admin-accent animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
-        ) : query ? (
+        {status === 'loading' && (
+          <Loader2
+            aria-hidden="true"
+            className="absolute right-3 top-1/2 -mt-2 size-4 animate-spin text-admin-accent"
+          />
+        )}
+        {status !== 'loading' && query && (
           <button
             type="button"
             onClick={() => setQuery('')}
-            className="text-admin-fg-muted hover:text-admin-fg absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+            aria-label="Clear search"
+            className="focus-inset absolute inset-y-0 right-0 inline-flex w-10 cursor-pointer items-center justify-center rounded-lg text-admin-fg-subtle transition-colors hover:text-admin-fg"
           >
-            <X className="w-3.5 h-3.5" />
+            <X aria-hidden="true" className="size-4" />
           </button>
-        ) : null}
+        )}
       </div>
 
-      {/* Dropdown Menu */}
-      {isOpen && query.trim().length > 0 && (
-        <div className="absolute top-full left-0 right-0 mt-1 z-50 rounded-lg border border-admin-border bg-admin-surface shadow-2xl max-h-56 overflow-y-auto divide-y divide-admin-border/50">
-          {results.length === 0 && !loading ? (
-            <div className="p-3 text-center text-xs text-admin-fg-muted">No learners found matching &ldquo;{query}&rdquo;</div>
-          ) : (
-            results.map((user) => {
-              const isSelected = selectedUsers.some((u) => u.id === user.id)
-              return (
+      {/* In the flow, not floating: this sits in dialogs, whose scrolling body would cut it off. */}
+      {showList && (
+        <div className="max-h-60 overflow-y-auto rounded-xl border border-admin-border bg-admin-surface p-1 text-xs shadow-card">
+          <ul
+            id={listId}
+            role="listbox"
+            aria-label="Matching learners"
+            aria-multiselectable={!singleSelect || undefined}
+            className={cn(status === 'loading' && 'opacity-60')}
+          >
+            {options.map((user, index) => (
+              <li
+                key={user.id}
+                id={optionId(user)}
+                role="option"
+                aria-selected={isSelected(user)}
+                // Keeps focus in the field, so typing can go on after a click.
+                onPointerDown={(event) => event.preventDefault()}
+                onPointerMove={() => setActiveIndex(index)}
+                onClick={() => choose(user)}
+                className={cn(
+                  'flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5',
+                  index === activeIndex && 'bg-admin-surface-raised'
+                )}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold text-admin-fg">
+                    {user.name || 'Unnamed learner'}
+                  </span>
+                  <span className="block truncate text-admin-fg-muted">
+                    {[user.email, user.username && `@${user.username}`].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+                {isSelected(user) && <Check aria-hidden="true" className="size-4 shrink-0 text-admin-accent" />}
+              </li>
+            ))}
+          </ul>
+
+          <div role="status" className="px-2.5 text-admin-fg-muted">
+            {status === 'loading' && options.length === 0 && <p className="py-2.5">Searching…</p>}
+            {status === 'done' && options.length === 0 && (
+              <p className="py-2.5 [overflow-wrap:anywhere]">No learners match “{query.trim()}”.</p>
+            )}
+            {status === 'failed' && (
+              <p className="flex items-center justify-between gap-2 py-1 text-admin-danger">
+                Search failed. Check your connection.
                 <button
-                  key={user.id}
                   type="button"
-                  onClick={() => handleSelect(user)}
-                  className={cn(
-                    'w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 hover:bg-admin-surface-raised transition-colors cursor-pointer',
-                    isSelected && 'bg-admin-accent-soft/40'
-                  )}
+                  onClick={retry}
+                  className="focus-inset h-8 shrink-0 cursor-pointer rounded-md px-2 font-semibold underline underline-offset-2"
                 >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-admin-fg truncate">{user.name || 'Unnamed Learner'}</div>
-                    <div className="text-xs text-admin-fg-muted tabular-nums truncate">
-                      {user.email} {user.username ? `(@${user.username})` : ''}
-                    </div>
-                  </div>
-                  {isSelected && <Check className="w-4 h-4 text-admin-accent shrink-0" />}
+                  Try again
                 </button>
-              )
-            })
-          )}
+              </p>
+            )}
+          </div>
         </div>
       )}
     </div>

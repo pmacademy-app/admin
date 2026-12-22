@@ -23,7 +23,7 @@ interface AnalyticsEngagementTabProps {
 }
 
 export function AnalyticsEngagementTab({ data }: AnalyticsEngagementTabProps) {
-  const { streakDistribution, xpEarned, xpBySource, srsReviews, activeFlashcardLearners, dailyXpSeries } = data
+  const { streakDistribution, xpEarned, xpBySource, flashcardsInReview, activeFlashcardLearners, dailyXpSeries } = data
   const hasXpData = dailyXpSeries.some((d) => d.xp > 0)
 
   return (
@@ -38,16 +38,16 @@ export function AnalyticsEngagementTab({ data }: AnalyticsEngagementTabProps) {
           iconColor="text-admin-warning"
         />
         <AdminKpiCard
-          title="Flashcard Reviews"
-          value={formatNumber(srsReviews)}
-          subtitle="All-time SRS review events"
+          title="Flashcards in review"
+          value={formatNumber(flashcardsInReview)}
+          subtitle="Cards learners are practising now"
           icon={Brain}
           iconColor="text-admin-accent"
         />
         <AdminKpiCard
-          title="SRS Active Learners"
+          title="Flashcard learners"
           value={formatNumber(activeFlashcardLearners)}
-          subtitle="Learners with active flashcard decks"
+          subtitle="People with cards in review"
           icon={BookOpen}
           iconColor="text-admin-info"
         />

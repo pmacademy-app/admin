@@ -1,156 +1,130 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
+
+import { revalidateAdminShell } from '@/lib/admin/cache-tags'
+import {
+  ERROR_SEVERITIES,
+  ERROR_STATUSES,
+  FINGERPRINT_PATTERN,
+  listErrorGroups,
+  setErrorGroupStatus,
+} from '@/lib/admin/error-groups'
 import { logAdminAction } from '@/lib/admin/guard'
+import { logAdminRouteFailure } from '@/lib/admin/route-failure'
+import { listFilter, pageQuery, uuidSchema } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
 import { RouteError, withRoute } from '@/lib/api/with-route'
-import { createServiceRoleClient } from '@/lib/supabase'
-import { sanitizeErrorMessage } from '@/lib/monitoring/redaction'
-import { clampPagination, paginated, toRange } from '@/lib/api/pagination'
-import { logAdminRouteFailure } from '@/lib/admin/route-failure'
+import type { AdminErrorStatusChangeResponse } from '@/lib/api/contracts/admin'
 
 export const runtime = 'nodejs'
 
+const listSchema = z.object({
+  // `new` when the caller does not say, `all` for no status filter.
+  status: z.enum([...ERROR_STATUSES, 'open', 'all']).default('new'),
+  severity: listFilter(z.enum(ERROR_SEVERITIES)),
+  category: listFilter(z.string().max(60)),
+  app: listFilter(z.enum(['web', 'admin'])),
+  q: listFilter(z.string().trim().max(100)),
+  showIgnored: z.enum(['true', 'false']).default('false'),
+  ...pageQuery,
+})
+
+/**
+ * GET /api/admin/system/alerts
+ *
+ * Error groups (one per fingerprint), most recently seen first, plus counts of everything
+ * that is open. `summary.needsAttention` is the number the sidebar badge shows.
+ */
 export const GET = withRoute(
   {
     actor: { allow: ['admin'] },
     operation: 'admin.system.alerts.get',
     domain: 'admin',
     summary: 'Unexpected failure in GET /api/admin/system/alerts',
+    query: listSchema,
   },
-  async ({ request }) => {
-  try {
-    const { searchParams } = new URL(request.url)
-    const severity = searchParams.get('severity')
-    const category = searchParams.get('category')
-    const app = searchParams.get('app')
-    const status = searchParams.get('status') || 'new'
-    // B13-B: `limit` with no `offset` meant an operator could widen the page but never
-    // page past it — older alerts were simply unreachable.
-    const page = clampPagination({
-      limit: searchParams.get('limit'),
-      offset: searchParams.get('offset'),
-    })
-    const { from, to } = toRange(page)
-
-    const supabase = createServiceRoleClient()
-
-    let query = supabase.from('system_errors')
-      .select('*', { count: 'exact' })
-      .order('timestamp', { ascending: false })
-      .range(from, to)
-
-    if (status && status !== 'all') {
-      query = query.eq('status', status)
+  async ({ query, actor, requestId }) => {
+    const { status, showIgnored, ...filters } = query
+    try {
+      const result = await listErrorGroups({
+        ...filters,
+        status: status === 'all' ? undefined : status,
+        showIgnored: showIgnored === 'true',
+      })
+      return NextResponse.json({ success: true, ...result })
+    } catch (error) {
+      // Never an empty success: that would show a broken read as "no alerts".
+      await logAdminRouteFailure({
+        operation: 'admin.alerts_query',
+        summary: 'System alerts could not be read from the database',
+        error,
+        requestId,
+        userId: requireAdmin(actor).userId,
+      })
+      throw new RouteError(500, 'ALERTS_QUERY_FAILED', 'Alerts could not be loaded. Try again in a minute.')
     }
-    if (severity && severity !== 'all') {
-      query = query.eq('severity', severity)
-    }
-    if (category && category !== 'all') {
-      query = query.eq('category', category)
-    }
-    // Both apps write to this table; `details.app` says which one ('web' or 'admin').
-    if (app === 'web' || app === 'admin') {
-      query = query.eq('details->>app', app)
-    }
-
-    const { data: errors, error: queryErr, count } = await query
-
-    if (queryErr) {
-      // A failed alerts query must NEVER be rendered as "no alerts". Returning an
-      // empty success made a broken monitoring pipeline indistinguishable from a
-      // healthy system — the console showed a green all-clear while the query that
-      // feeds it was erroring.
-      try {
-        const { logErrorReport } = await import('@/lib/monitoring/logger')
-        void logErrorReport({
-          domain: 'admin',
-          kind: 'db_unavailable',
-          operation: 'admin.alerts_query',
-          summary: 'System alerts could not be read from the database',
-          nextAction:
-            'The alerts console cannot show incidents while this fails. Check Supabase availability before trusting an empty alert list.',
-          details: { error: sanitizeErrorMessage(queryErr.message) },
-        })
-      } catch {
-        // Non-fatal logger fallback
-      }
-      throw new RouteError(
-        500,
-        'ALERTS_QUERY_FAILED',
-        `Unable to load system alerts: ${sanitizeErrorMessage(queryErr.message)}`
-      )
-    }
-
-    // Also get unacknowledged critical alert count
-    const { count: unackCritical } = await supabase.from('system_errors')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'new')
-      .eq('severity', 'critical')
-
-    // `alerts` is kept alongside the contract envelope so AdminSystemAlertsView keeps
-    // reading the key it already reads; `items` is the contract, `alerts` is the alias.
-    const body = paginated(errors || [], page, count)
-    return NextResponse.json({
-      success: true,
-      ...body,
-      alerts: body.items,
-      unacknowledgedCriticalCount: unackCritical || 0,
-    })
-  } catch (err) {
-    if (err instanceof RouteError) throw err
-    throw err
-  }
   }
 )
 
+const changeSchema = z.union(
+  [
+    z
+      .object({
+        fingerprints: z.array(z.string().regex(FINGERPRINT_PATTERN)).min(1).max(100),
+        status: z.enum(ERROR_STATUSES),
+      })
+      .strict(),
+    z.object({ id: uuidSchema, status: z.enum(ERROR_STATUSES) }).strict(),
+    z.object({ olderThanDays: z.number().int().min(1).max(3650), status: z.literal('resolved') }).strict(),
+  ],
+  { error: 'Choose 1 to 100 alerts, or a number of days, and the status to set.' }
+)
+
+/**
+ * PATCH /api/admin/system/alerts
+ *
+ * Sets the status of whole groups: the ones named, the one a row id belongs to, or every
+ * open group not seen for `olderThanDays` days. The audit row is written afterwards and
+ * cannot stop the change, so alerts can be closed while the audit table is unreachable.
+ */
 export const PATCH = withRoute(
   {
     actor: { allow: ['admin'] },
     operation: 'admin.system.alerts.patch',
     domain: 'admin',
     summary: 'Unexpected failure in PATCH /api/admin/system/alerts',
+    body: changeSchema,
   },
-  async ({ request, actor, requestId }) => {
-  const admin = requireAdmin(actor)
-  try {
-    const body = await request.json()
-    const { alertId, fingerprint, newStatus } = body
+  async ({ body, actor, requestId }) => {
+    const admin = requireAdmin(actor)
+    const { status, ...target } = body
 
-    if ((!alertId && !fingerprint) || !['new', 'acknowledged', 'resolved'].includes(newStatus)) {
-      throw new RouteError(400, 'INVALID_INPUT', 'Valid alertId or fingerprint and newStatus are required.')
-    }
-
-    const supabase = createServiceRoleClient()
-    // `updated_at` is the incident's last-seen time (dedup window, Errors tab), so a
-    // status change leaves it alone.
-    let query = supabase.from('system_errors')
-      .update({ status: newStatus })
-
-    if (alertId) {
-      query = query.eq('id', alertId)
-    } else if (fingerprint) {
-      query = query.eq('fingerprint', fingerprint)
-    }
-
-    const { error: updateErr } = await query
-
-    if (updateErr) {
+    const result = await setErrorGroupStatus(target, status).catch(async (error: unknown) => {
       await logAdminRouteFailure({
         operation: 'admin.system.alerts.patch',
         summary: 'System alert status could not be updated',
-        error: updateErr,
+        error,
         requestId,
         userId: admin.userId,
       })
-      throw new RouteError(400, 'ALERT_UPDATE_FAILED', sanitizeErrorMessage(updateErr.message))
+      throw new RouteError(500, 'ALERT_UPDATE_FAILED', 'Not every alert could be updated. Refresh the list and try again.')
+    })
+
+    if (result.matchedGroups === 0 && !('olderThanDays' in target)) {
+      throw new RouteError(404, 'NOT_FOUND', 'That alert no longer exists. Refresh the list.')
     }
-
-    const targetId = alertId || fingerprint || 'group'
-    await logAdminAction(admin.userId, admin.email, `system_alert_${newStatus}`, 'system_error', targetId, { newStatus, alertId, fingerprint })
-
-    return NextResponse.json({ success: true, message: `Alert status updated to ${newStatus}` })
-  } catch (err) {
-    if (err instanceof RouteError) throw err
-    throw err
-  }
+    if (result.changedRows > 0) {
+      const named = 'fingerprints' in target ? target.fingerprints : []
+      await logAdminAction(
+        admin.userId,
+        admin.email,
+        `system_alert_${status}`,
+        'system_error',
+        'id' in target ? target.id : named.length === 1 ? named[0] : undefined,
+        { ...target, status, changedGroups: result.changedGroups, changedRows: result.changedRows }
+      )
+      revalidateAdminShell()
+    }
+    return NextResponse.json({ success: true, status, ...result } satisfies AdminErrorStatusChangeResponse)
   }
 )

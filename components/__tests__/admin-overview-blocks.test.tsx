@@ -12,7 +12,7 @@ import path from 'node:path'
 const { loaders, apiPost, refresh, toast } = vi.hoisted(() => ({
   loaders: {
     loadDashboardKpis: vi.fn(),
-    loadDashboardVerifiedUsers: vi.fn(),
+    loadDashboardStartedLearners: vi.fn(),
     loadDashboardSeries: vi.fn(),
     loadDashboardFunnel: vi.fn(),
     loadDashboardAttention: vi.fn(),
@@ -51,7 +51,7 @@ vi.mock('@/components/admin/ui/AdminLoadWarning', () => ({
 }))
 
 import { OverviewAttention } from '@/components/admin/dashboard/OverviewAttention'
-import { OverviewKpis, OverviewVerifiedUsersKpi } from '@/components/admin/dashboard/OverviewKpis'
+import { OverviewKpis, OverviewStartedLearnersKpi } from '@/components/admin/dashboard/OverviewKpis'
 import { OverviewCharts } from '@/components/admin/dashboard/OverviewCharts'
 import { OverviewFunnel } from '@/components/admin/dashboard/OverviewFunnel'
 import { OverviewRecentActivity } from '@/components/admin/dashboard/OverviewRecentActivity'
@@ -63,7 +63,7 @@ const KPIS = {
   totalUsers: 1234,
   activeLearners: 5,
   newUsers: 3,
-  verifiedUsers: 2,
+  startedLearners: 2,
   lessonsCompleted: 9,
   courseCompletionPct: 12,
   xpEarned: 400,
@@ -72,7 +72,7 @@ const KPIS = {
     totalUsers: 10,
     activeLearners: null,
     newUsers: -5,
-    verifiedUsers: null,
+    startedLearners: null,
     lessonsCompleted: null,
     courseCompletionPct: null,
     xpEarned: null,
@@ -105,10 +105,10 @@ async function renderBlock(element: Promise<React.ReactElement>) {
 }
 
 describe('overview blocks', () => {
-  it('KPI block passes the range to its loader and renders the other 7 cards without waiting on Auth', async () => {
+  it('KPI block passes the range to its loader and renders the other 7 cards without waiting for the started learners', async () => {
     loaders.loadDashboardKpis.mockResolvedValue({ range: {}, kpis: KPIS, failed: false })
-    // The verified-users loader never settles: the rest of the grid must still paint.
-    loaders.loadDashboardVerifiedUsers.mockReturnValue(new Promise(() => {}))
+    // The started-learners loader never settles: the rest of the grid must still paint.
+    loaders.loadDashboardStartedLearners.mockReturnValue(new Promise(() => {}))
     await renderBlock(OverviewKpis(RANGE))
 
     expect(loaders.loadDashboardKpis).toHaveBeenCalledWith('7d', null, null)
@@ -117,64 +117,64 @@ describe('overview blocks', () => {
     expect(container.textContent).toContain('+10%')
     expect(container.textContent).toContain('Certificates Issued')
     expect(container.querySelector('[role="alert"]')).toBeNull()
-    // The verified card's slot holds a card-sized skeleton until its own loader resolves.
-    expect(container.querySelector('[aria-label="Loading verified users"]')).not.toBeNull()
-    expect(container.textContent).not.toContain('Verified Users')
+    // The card's slot holds a card-sized skeleton until its own loader resolves.
+    expect(container.querySelector('[aria-label="Loading started learners"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('Started learning')
   })
 
-  it('starts the verified-users load before the other KPIs resolve, and only once', async () => {
+  it('starts the started-learners load before the other KPIs resolve, and only once', async () => {
     let resolveKpis!: (value: unknown) => void
     loaders.loadDashboardKpis.mockReturnValue(new Promise((resolve) => (resolveKpis = resolve)))
-    loaders.loadDashboardVerifiedUsers.mockReturnValue(new Promise(() => {}))
+    loaders.loadDashboardStartedLearners.mockReturnValue(new Promise(() => {}))
     const block = OverviewKpis(RANGE)
 
-    // Still waiting on the KPIs: the slow Auth call is already running alongside them.
-    expect(loaders.loadDashboardVerifiedUsers).toHaveBeenCalledWith('7d', null, null)
+    // Still waiting on the KPIs: this load is already running alongside them.
+    expect(loaders.loadDashboardStartedLearners).toHaveBeenCalledWith('7d', null, null)
 
     resolveKpis({ range: {}, kpis: KPIS, failed: false })
     await renderBlock(block)
     // The card awaits the promise it was handed instead of loading again.
-    expect(loaders.loadDashboardVerifiedUsers).toHaveBeenCalledTimes(1)
-    expect(container.querySelector('[aria-label="Loading verified users"]')).not.toBeNull()
+    expect(loaders.loadDashboardStartedLearners).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[aria-label="Loading started learners"]')).not.toBeNull()
   })
 
-  it('verified-users card uses a load handed to it, keeping its failed state', async () => {
+  it('started-learners card uses a load handed to it, keeping its failed state', async () => {
     await renderBlock(
-      OverviewVerifiedUsersKpi({
+      OverviewStartedLearnersKpi({
         ...RANGE,
-        slice: Promise.resolve({ verifiedUsers: 77, verifiedUsersTrend: null, failed: false }),
+        slice: Promise.resolve({ startedLearners: 77, startedLearnersTrend: null, failed: false }),
       })
     )
-    expect(loaders.loadDashboardVerifiedUsers).not.toHaveBeenCalled()
+    expect(loaders.loadDashboardStartedLearners).not.toHaveBeenCalled()
     expect(container.textContent).toContain('77')
 
     await renderBlock(
-      OverviewVerifiedUsersKpi({
+      OverviewStartedLearnersKpi({
         ...RANGE,
-        slice: Promise.resolve({ verifiedUsers: 0, verifiedUsersTrend: null, failed: true }),
+        slice: Promise.resolve({ startedLearners: 0, startedLearnersTrend: null, failed: true }),
       })
     )
     expect(container.textContent).toContain('Unavailable')
   })
 
-  it('verified-users card renders its own slice, and says so when Auth failed', async () => {
-    loaders.loadDashboardVerifiedUsers.mockResolvedValue({ verifiedUsers: 4321, verifiedUsersTrend: 25, failed: false })
-    await renderBlock(OverviewVerifiedUsersKpi(RANGE))
+  it('started-learners card renders its own slice, and says so when it failed', async () => {
+    loaders.loadDashboardStartedLearners.mockResolvedValue({ startedLearners: 4321, startedLearnersTrend: 25, failed: false })
+    await renderBlock(OverviewStartedLearnersKpi(RANGE))
 
-    expect(loaders.loadDashboardVerifiedUsers).toHaveBeenCalledWith('7d', null, null)
-    expect(container.textContent).toContain('Verified Users')
+    expect(loaders.loadDashboardStartedLearners).toHaveBeenCalledWith('7d', null, null)
+    expect(container.textContent).toContain('Started learning')
     expect(container.textContent).toContain((4321).toLocaleString())
     expect(container.textContent).toContain('+25%')
 
-    loaders.loadDashboardVerifiedUsers.mockResolvedValue({ verifiedUsers: 0, verifiedUsersTrend: null, failed: true })
-    await renderBlock(OverviewVerifiedUsersKpi(RANGE))
+    loaders.loadDashboardStartedLearners.mockResolvedValue({ startedLearners: 0, startedLearnersTrend: null, failed: true })
+    await renderBlock(OverviewStartedLearnersKpi(RANGE))
     expect(container.textContent).toContain('Unavailable')
-    expect(container.textContent).not.toMatch(/Verified Users\s*0/)
+    expect(container.textContent).not.toMatch(/Started learning\s*0/)
   })
 
   it('a failed block shows its own warning and still renders its content', async () => {
     loaders.loadDashboardKpis.mockResolvedValue({ range: {}, kpis: KPIS, failed: true })
-    loaders.loadDashboardVerifiedUsers.mockReturnValue(new Promise(() => {}))
+    loaders.loadDashboardStartedLearners.mockReturnValue(new Promise(() => {}))
     await renderBlock(OverviewKpis(RANGE))
 
     expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/Key metrics could not be loaded/)
@@ -249,7 +249,12 @@ describe('AdminDashboardRefreshButton', () => {
     expect(apiPost).toHaveBeenCalledWith('/api/admin/cache/revalidate', { tag: 'admin-dashboard' })
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(apiPost.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0])
-    expect(button.disabled).toBe(true)
+    // Not `disabled`: that would drop keyboard focus from the button that was just pressed.
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => {
+      button.click()
+    })
+    expect(apiPost).toHaveBeenCalledTimes(1)
     expect(container.querySelector('svg')?.getAttribute('class')).toContain('animate-spin')
     expect(container.querySelector('[role="status"]')?.textContent).toBe('Refreshing')
     expect(toast).not.toHaveBeenCalled()
@@ -281,7 +286,7 @@ describe('AdminDashboardRefreshButton', () => {
 
   it.each([
     [429, 'rate_limited', /Too many refreshes/],
-    [500, 'internal_error', /Could not clear the cached numbers/],
+    [500, 'internal_error', /could not be refreshed/],
   ])('shows an error toast and announces the failure on a %i', async (status, code, message) => {
     vi.useFakeTimers()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

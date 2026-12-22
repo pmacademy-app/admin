@@ -50,8 +50,8 @@ function OverviewTab({ user }: { user: AdminUserDetail }) {
             <p className="text-xs text-admin-fg-muted font-medium">Lessons</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-bold text-admin-fg">{user.learning.quizAttempts}</p>
-            <p className="text-xs text-admin-fg-muted font-medium">Quizzes</p>
+            <p className="text-lg font-bold text-admin-fg">{user.learning.questionsAnswered}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Quiz questions</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
             <p className="text-lg font-bold text-admin-fg">{user.achievements.badges.length}</p>
@@ -136,8 +136,8 @@ function LearningTab({ user, onResetModule }: { user: AdminUserDetail; onResetMo
             <p className="text-xs text-admin-fg-muted font-medium">Lessons</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-bold text-admin-fg">{user.learning.quizAttempts}</p>
-            <p className="text-xs text-admin-fg-muted font-medium">Quiz attempts</p>
+            <p className="text-lg font-bold text-admin-fg">{user.learning.questionsAnswered}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Quiz questions</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
             <p className="text-lg font-bold text-admin-fg">
@@ -146,8 +146,8 @@ function LearningTab({ user, onResetModule }: { user: AdminUserDetail; onResetMo
             <p className="text-xs text-admin-fg-muted font-medium">Avg score</p>
           </div>
           <div className="p-3 rounded-lg bg-admin-surface-raised border border-admin-border text-center">
-            <p className="text-lg font-bold text-admin-fg">{user.learning.srsReviews}</p>
-            <p className="text-xs text-admin-fg-muted font-medium">SRS reviews</p>
+            <p className="text-lg font-bold text-admin-fg">{user.learning.flashcardsInReview}</p>
+            <p className="text-xs text-admin-fg-muted font-medium">Flashcards in review</p>
           </div>
         </div>
       </AdminSection>
@@ -394,7 +394,7 @@ function AccountTab({ user }: { user: AdminUserDetail }) {
       value: (
         <AdminStatusBadge
           status={user.account.verified ? 'published' : 'archived'}
-          label={user.account.verified ? 'Verified' : 'Unverified'}
+          label={user.account.verified === null ? 'Unknown' : user.account.verified ? 'Confirmed' : 'Not confirmed'}
         />
       ),
     },

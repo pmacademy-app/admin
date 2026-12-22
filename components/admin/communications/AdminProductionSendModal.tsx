@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useCallback, useState } from 'react'
-import { Search, Loader2, UserCheck, UserX, AlertTriangle } from 'lucide-react'
+import { Search, Loader2, UserX, AlertTriangle } from 'lucide-react'
 import { AdminModal } from '@/components/admin/ui/AdminModal'
 import { SendProductionEmailModal, type TargetUser } from '@/components/admin/communications/SendProductionEmailModal'
 import { apiGet } from '@/lib/api/client'
@@ -15,8 +15,7 @@ interface UserSearchResult {
   id: string
   email: string
   fullName: string | null
-  emailConfirmedAt: string | null
-  isVerified?: boolean
+  isEmailSuppressed: boolean
 }
 
 /**
@@ -66,7 +65,6 @@ export function AdminProductionSendModal({ open, onClose }: AdminProductionSendM
       id: user.id,
       name: user.fullName || user.email.split('@')[0],
       email: user.email,
-      email_confirmed_at: user.emailConfirmedAt || undefined,
     })
   }
 
@@ -129,13 +127,9 @@ export function AdminProductionSendModal({ open, onClose }: AdminProductionSendM
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-admin-fg truncate">{user.fullName || user.email}</span>
-                      {user.isVerified ? (
-                        <span className="flex items-center gap-1 text-xs font-semibold text-admin-success shrink-0">
-                          <UserCheck className="w-3 h-3" /> Verified
-                        </span>
-                      ) : (
+                      {user.isEmailSuppressed && (
                         <span className="flex items-center gap-1 text-xs font-semibold text-admin-warning shrink-0">
-                          <UserX className="w-3 h-3" /> Unverified
+                          <UserX className="w-3 h-3" /> Unsubscribed or bounced
                         </span>
                       )}
                     </div>

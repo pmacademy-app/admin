@@ -3,7 +3,7 @@ import { FlaskConical, Scissors, DoorOpen, Trophy } from 'lucide-react'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import {
-  NO_EXPERIMENT_RUNNING_LABEL,
+  NOT_RUNNING_LABEL,
   type ExperimentReadout,
   type ExperimentRunState,
 } from '@/lib/admin/experiment-readout-service'
@@ -116,11 +116,13 @@ function ExperimentPanel<M extends ArmMeta>({
   )
 }
 
-/**
- * Shown in place of the arm table when a flag has no live control-vs-treatment comparison. Per
- * owner decision D5 this is the normal state for the recut and module-entry unlock: they are on
- * for every learner behind a kill switch, so there is nothing to compare.
- */
+const STATE_LABEL: Record<Exclude<ExperimentRunState, 'running'>, string> = {
+  off: 'Off',
+  rolled_out: 'On for everyone',
+  unknown: 'Setting not visible here',
+}
+
+/** Shown in place of the comparison table when an experiment is not running. */
 function NotRunningPanel({
   title,
   icon,
@@ -134,11 +136,19 @@ function NotRunningPanel({
   rolledOutText: string
   offText: string
 }) {
+  const detail = {
+    off: offText,
+    rolled_out: rolledOutText,
+    running: '',
+    unknown: 'This is switched on or off on the learner site, and the admin panel cannot see the setting.',
+  }[state]
   return (
-    <AdminSection title={title} icon={icon} meta={state === 'off' ? 'Off' : 'On for everyone'}>
+    <AdminSection title={title} icon={icon} meta={state === 'running' ? undefined : STATE_LABEL[state]}>
       <div className="rounded-xl bg-admin-surface-raised border border-admin-border px-4 py-6 text-center">
-        <p className="text-sm font-semibold text-admin-fg">{NO_EXPERIMENT_RUNNING_LABEL}</p>
-        <p className="text-xs text-admin-fg-muted mt-1">{state === 'off' ? offText : rolledOutText}</p>
+        <p className="text-sm font-semibold text-admin-fg">
+          {state === 'unknown' ? 'No comparison to show' : NOT_RUNNING_LABEL}
+        </p>
+        <p className="text-xs text-admin-fg-muted mt-1">{detail}</p>
       </div>
     </AdminSection>
   )
@@ -195,35 +205,25 @@ export function ExperimentReadoutView({ data }: ExperimentReadoutViewProps) {
   return (
     <div className="space-y-6">
       {data.failed && (
-        <AdminLoadWarning message="The experiment readout could not be aggregated from the database. Showing an empty structure. Retry shortly." />
+        <AdminLoadWarning message="The experiments could not be loaded. Try again in a minute." />
       )}
 
-      <div className="rounded-xl bg-admin-surface-raised border border-admin-border px-4 py-3">
-        {!data.status.anyRunning && (
-          <p className="text-sm font-semibold text-admin-fg mb-1">{NO_EXPERIMENT_RUNNING_LABEL}</p>
-        )}
-        <p className="text-xs text-admin-fg-muted">
-          The Core lesson recut and module-entry unlock are on for every learner (owner decision
-          D5). They are features behind a kill switch, not experiments, so they have no arm
-          comparison. The capstone-threshold arms are reconstructed from each learner&apos;s
-          deterministic variant, so they are readable even while its flag is off. Readouts are
-          assembled server-side from tables the app already writes (no GA4, no persisted
-          assignment) and show raw rates only: no statistical-significance or causal claim is made
-          or implied.
-        </p>
-      </div>
+      <p className="text-xs text-admin-fg-muted">
+        An experiment shows its two groups only while it is running. The numbers are plain rates, not proof
+        that one group did better.
+      </p>
 
-      {!data.status.recut.running ? (
+      {!data.recut ? (
         <NotRunningPanel
-          title="Phase 4: Recut (unit of work)"
+          title="Shorter lessons"
           icon={Scissors}
           state={data.status.recut.state}
-          rolledOutText="The Core lesson recut is on for every learner. Set RECUT_EXPERIMENT_ENABLED=false to turn it off."
-          offText="Turned off by the kill switch (RECUT_EXPERIMENT_ENABLED=false): every learner sees the full lesson and quiz."
+          rolledOutText="Every learner gets the shorter lesson with an optional deep dive."
+          offText="Every learner gets the full lesson and quiz."
         />
       ) : (
         <ExperimentPanel
-          title="Phase 4: Recut (unit of work)"
+          title="Shorter lessons"
           icon={Scissors}
           description="Does splitting the lesson into a shorter Core path plus an optional Deep dive (and a trimmed quiz) increase throughput without hollowing out depth?"
           control={data.recut.control}
@@ -237,17 +237,17 @@ export function ExperimentReadoutView({ data }: ExperimentReadoutViewProps) {
         />
       )}
 
-      {!data.status.moduleEntry.running ? (
+      {!data.moduleEntry ? (
         <NotRunningPanel
-          title="Phase 6: Module-entry unlock"
+          title="Start any module"
           icon={DoorOpen}
           state={data.status.moduleEntry.state}
-          rolledOutText="Module-entry unlock is on for every learner. Set MODULE_ENTRY_UNLOCK_ENABLED=false to turn it off."
-          offText="Turned off by the kill switch (MODULE_ENTRY_UNLOCK_ENABLED=false): every learner has the global sequential lock."
+          rolledOutText="Every learner can start any module."
+          offText="Every learner takes the modules in order."
         />
       ) : (
         <ExperimentPanel
-          title="Phase 6: Module-entry unlock"
+          title="Start any module"
           icon={DoorOpen}
           description="Does letting learners enter any module (vs sequential gating) increase learning without scattering effort?"
           control={data.moduleEntry.control}
@@ -262,26 +262,37 @@ export function ExperimentReadoutView({ data }: ExperimentReadoutViewProps) {
         />
       )}
 
-      <ExperimentPanel
-        title="Phase 7: Capstone threshold (8 → 4)"
-        icon={Trophy}
-        description="Does lowering the eligibility gate from 8 to 4 module lessons cause more learners to actually produce a capstone artifact, and stay engaged?"
-        control={data.capstoneThreshold.control}
-        treatment={data.capstoneThreshold.treatment}
-        metrics={[
-          { label: 'Eligibility rate', get: (m) => m.eligibilityRate, format: pct, hint: `Under this arm's gate` },
-          { label: 'Started capstone-1', get: (m) => m.capstone1StartRate, format: pct },
-          { label: 'Submitted capstone-1', get: (m) => m.capstone1SubmissionRate, format: pct, primary: true },
-          { label: 'Capstone-1 reviewed', get: (m) => m.capstone1ReviewRate, format: pct },
-          { label: 'Submitted any capstone', get: (m) => m.anyCapstoneSubmissionRate, format: pct },
-          { label: 'Mean lessons completed @ D30', get: (m) => m.meanLessonsCompletedD30, format: dec, hint: 'Retention proxy' },
-        ]}
-        extraNote={`Required lessons. Control: ${data.capstoneThreshold.control.requiredLessons}, treatment: ${data.capstoneThreshold.treatment.requiredLessons}.`}
-      />
+      {!data.capstoneThreshold ? (
+        <NotRunningPanel
+          title="Earlier capstone"
+          icon={Trophy}
+          state={data.status.capstoneThreshold.state}
+          rolledOutText="Every new learner can submit a capstone earlier than 8 lessons into a module."
+          offText="Every learner needs 8 lessons of a module before its capstone."
+        />
+      ) : (
+        <ExperimentPanel
+          title="Earlier capstone"
+          icon={Trophy}
+          description="Does lowering the eligibility gate from 8 to 4 module lessons cause more learners to actually produce a capstone artifact, and stay engaged?"
+          control={data.capstoneThreshold.control}
+          treatment={data.capstoneThreshold.treatment}
+          metrics={[
+            { label: 'Eligibility rate', get: (m) => m.eligibilityRate, format: pct, hint: `Under this arm's gate` },
+            { label: 'Started capstone-1', get: (m) => m.capstone1StartRate, format: pct },
+            { label: 'Submitted capstone-1', get: (m) => m.capstone1SubmissionRate, format: pct, primary: true },
+            { label: 'Capstone-1 reviewed', get: (m) => m.capstone1ReviewRate, format: pct },
+            { label: 'Submitted any capstone', get: (m) => m.anyCapstoneSubmissionRate, format: pct },
+            { label: 'Mean lessons completed @ D30', get: (m) => m.meanLessonsCompletedD30, format: dec, hint: 'Retention proxy' },
+          ]}
+          extraNote={`Required lessons. Control: ${data.capstoneThreshold.control.requiredLessons}, treatment: ${data.capstoneThreshold.treatment.requiredLessons}.`}
+        />
+      )}
 
       <p className="text-xs text-admin-fg-muted flex items-center gap-1.5">
         <FlaskConical className="w-3 h-3 shrink-0" />
-        Generated {formatDateTime(data.generatedAt)} · population {formatNumber(data.populationSize)} learners · cached ~5 min.
+        Updated {formatDateTime(data.generatedAt)}
+        {data.populationSize !== null && ` from ${formatNumber(data.populationSize)} learners`}. Refreshes every 5 minutes.
       </p>
     </div>
   )

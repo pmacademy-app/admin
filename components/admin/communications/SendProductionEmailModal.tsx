@@ -8,7 +8,6 @@ export interface TargetUser {
   id: string
   name: string | null
   email: string
-  email_confirmed_at?: string | null
 }
 
 interface SendProductionEmailModalProps {
@@ -47,7 +46,6 @@ export function SendProductionEmailModal({
 
   if (!isOpen) return null
 
-  const isVerified = Boolean(targetUser.email_confirmed_at)
   const selectedTemplateObj = PRODUCTION_TEMPLATES.find((t) => t.key === selectedTemplate)
   const isDirectMessage = selectedTemplate === 'admin.direct_message'
   const isDirectMessageValid = !isDirectMessage || (Boolean(customSubject.trim()) && Boolean(customMessageBody.trim()))
@@ -130,12 +128,6 @@ export function SendProductionEmailModal({
           <div className="flex justify-between">
             <span className="text-admin-fg-muted">Recipient Email:</span>
             <span className="font-semibold text-admin-fg tabular-nums">{targetUser.email}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-admin-fg-muted">Verification Status:</span>
-            <span className={`font-semibold ${isVerified ? 'text-admin-success' : 'text-admin-warning'}`}>
-              {isVerified ? 'Verified Account' : 'Unverified Account'}
-            </span>
           </div>
         </div>
 

@@ -1,10 +1,17 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 
+import { FEATURE_FLAG_KEYS, listFeatureFlags, setFeatureFlag } from '@/lib/admin/feature-flags'
 import { logAdminAction } from '@/lib/admin/guard'
 import { requireAdmin } from '@/lib/api/actor'
 import { withRoute } from '@/lib/api/with-route'
-import { adminErrorMessage } from '@/lib/errors/api-response'
-import { globalFeatureFlagService } from '@/lib/notifications/feature-flags/service'
+
+const changeSchema = z
+  .object({
+    key: z.enum(FEATURE_FLAG_KEYS, { error: 'That feature flag does not exist.' }),
+    enabled: z.boolean({ error: 'Say whether the flag is on or off.' }),
+  })
+  .strict()
 
 export const GET = withRoute(
   {
@@ -12,14 +19,9 @@ export const GET = withRoute(
     operation: 'admin.feature_flags.get',
     domain: 'admin',
     summary: 'Unexpected failure in GET /api/admin/feature-flags',
+    errorMessage: 'The feature flags could not be read. Try again in a minute.',
   },
-  async () => {
-    // Read through to the persisted set so the console never renders this instance's
-    // in-memory defaults as if they were the saved configuration.
-    await globalFeatureFlagService.ensureHydrated()
-    const flags = globalFeatureFlagService.getAll()
-    return NextResponse.json({ success: true, flags })
-  }
+  async () => NextResponse.json({ success: true, flags: await listFeatureFlags() })
 )
 
 export const PATCH = withRoute(
@@ -28,31 +30,20 @@ export const PATCH = withRoute(
     operation: 'admin.feature_flags.patch',
     domain: 'admin',
     summary: 'Unexpected failure in PATCH /api/admin/feature-flags',
+    errorMessage: 'The change could not be confirmed. Reload the page to see the current state, then try again.',
+    body: changeSchema,
   },
-  async ({ request, actor }) => {
+  async ({ actor, body }) => {
     const admin = requireAdmin(actor)
-    try {
-      const body = await request.json()
-      const { key, enabled } = body as { key: string; enabled: boolean }
+    const flag = await setFeatureFlag(body.key, body.enabled)
 
-      if (!key || typeof enabled !== 'boolean') {
-        return NextResponse.json({ error: 'Missing key or enabled state' }, { status: 400 })
-      }
-
-      const updated = await globalFeatureFlagService.setFlag(key, enabled)
-
-      await logAdminAction(
-        admin.userId,
-        admin.email,
-        enabled ? 'enable_feature_flag' : 'disable_feature_flag',
-        'feature_flag',
-        key
-      )
-
-      return NextResponse.json({ success: true, flag: updated })
-    } catch (err) {
-      const message = adminErrorMessage(err, 'Failed to toggle feature flag')
-      return NextResponse.json({ success: false, error: message }, { status: 500 })
-    }
+    await logAdminAction(
+      admin.userId,
+      admin.email,
+      body.enabled ? 'enable_feature_flag' : 'disable_feature_flag',
+      'feature_flag',
+      body.key
+    )
+    return NextResponse.json({ success: true, flag })
   }
 )

@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
  *
  * B9-B put a correlation id on every request and handed it to the route handler.
  * That works while the id is one parameter away, but the paths this batch converts
- * are not: `processEmailQueue` is four calls below the cron handler and logs a
+ * are not: a queue write is several calls below its route handler and logs a
  * dozen times, and threading an id through every signature to reach it would be a
  * worse change than the one it enables.
  *

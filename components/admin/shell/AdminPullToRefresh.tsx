@@ -34,7 +34,7 @@ export function AdminPullToRefresh() {
 
     const onStart = (e: TouchEvent) => {
       // Only from the very top, and not while a sheet or dialog is open.
-      if (window.scrollY > 0 || document.querySelector('[role="dialog"]')) {
+      if (window.scrollY > 0 || document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         startY.current = null
         return
       }
@@ -84,9 +84,9 @@ export function AdminPullToRefresh() {
         'no-print md:hidden pointer-events-none fixed inset-x-0 z-40 flex justify-center transition-opacity',
         visible ? 'opacity-100' : 'opacity-0'
       )}
-      style={{ top: `calc(3.5rem + env(safe-area-inset-top) + ${isPending ? 16 : pull / 2}px)` }}
+      style={{ top: `calc(var(--admin-header-height) + env(safe-area-inset-top) + ${isPending ? 16 : pull / 2}px)` }}
     >
-      <span className="flex h-10 w-10 items-center justify-center rounded-full border border-admin-border bg-admin-surface text-admin-accent shadow-lg">
+      <span className="flex h-10 w-10 items-center justify-center rounded-full border border-admin-border bg-admin-surface text-admin-accent shadow-popover">
         {isPending ? (
           <>
             <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />

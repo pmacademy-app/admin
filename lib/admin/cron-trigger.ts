@@ -43,7 +43,14 @@ export function learnerCronUrl(name: LearnerCronName): string | null {
 
 export type CronTriggerResult =
   | { ok: true; status: number; body: unknown }
-  | { ok: false; reason: 'not_configured' | 'unknown_job' | 'request_failed' | 'rejected'; status?: number; body?: unknown }
+  | {
+      ok: false
+      reason: 'not_configured' | 'unknown_job' | 'request_failed' | 'rejected'
+      status?: number
+      body?: unknown
+      /** The job was reached but did not answer in time, so it may still be running. */
+      timedOut?: true
+    }
 
 /**
  * The JSON body sent to each job. The learner cleanup route deletes rows when called with no
@@ -57,7 +64,7 @@ export function cronRequestBody(name: LearnerCronName, options: { deleteRows?: b
 
 export async function triggerLearnerCron(
   name: string,
-  options: { deleteRows?: boolean } = {}
+  options: { deleteRows?: boolean; timeoutMs?: number } = {}
 ): Promise<CronTriggerResult> {
   if (!isLearnerCronName(name)) return { ok: false, reason: 'unknown_job' }
   const url = learnerCronUrl(name)
@@ -71,10 +78,11 @@ export async function triggerLearnerCron(
       headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
       body: cronRequestBody(name, options),
       cache: 'no-store',
-      signal: AbortSignal.timeout(CRON_TRIGGER_TIMEOUT_MS),
+      signal: AbortSignal.timeout(options.timeoutMs ?? CRON_TRIGGER_TIMEOUT_MS),
     })
-  } catch {
-    return { ok: false, reason: 'request_failed' }
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === 'TimeoutError'
+    return { ok: false, reason: 'request_failed', ...(timedOut ? { timedOut } : {}) }
   }
 
   let body: unknown = null
@@ -85,4 +93,31 @@ export async function triggerLearnerCron(
   }
   if (!res.ok) return { ok: false, reason: 'rejected', status: res.status, body }
   return { ok: true, status: res.status, body }
+}
+
+/** How long a send waits for the learner site before answering the admin. */
+const EMAIL_QUEUE_TIMEOUT_MS = 20_000
+
+export type EmailQueueRun =
+  | { state: 'finished'; delivered: number | null; failed: number | null }
+  | { state: 'running' }
+  | { state: 'not_started' }
+
+/**
+ * Asks the learner site to send what is in the email queue. Never throws: the emails are
+ * already queued, and the learner site also runs the queue on its own every few minutes.
+ */
+export async function runEmailQueue(timeoutMs = EMAIL_QUEUE_TIMEOUT_MS): Promise<EmailQueueRun> {
+  const run = await triggerLearnerCron('process-email-queue', { timeoutMs })
+  if (!run.ok) return { state: run.timedOut ? 'running' : 'not_started' }
+  const { result } = (run.body ?? {}) as { result?: { delivered?: unknown; failed?: unknown } }
+  const count = (value: unknown) => (typeof value === 'number' ? value : null)
+  return { state: 'finished', delivered: count(result?.delivered), failed: count(result?.failed) }
+}
+
+/** What to tell the admin about emails that were queued just now. Never claims they were sent. */
+export function emailQueueNotice(run: EmailQueueRun): string {
+  if (run.state === 'not_started') return 'Sending did not start right away. Queued emails go out with the next run, usually within 5 minutes.'
+  if (run.state === 'running') return 'Sending has started and is still running. Check the queue in a few minutes.'
+  return 'Sending has started. Check the queue for the result.'
 }

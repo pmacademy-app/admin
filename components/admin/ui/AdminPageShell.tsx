@@ -19,10 +19,7 @@ export interface AdminPageShellProps {
   className?: string
 }
 
-/**
- * Standard admin page structure (Phase 1):
- * Page Header → KPIs → Toolbar (search/filters) → Content.
- */
+/** Standard page structure: header, KPIs, toolbar (search and filters), content. */
 export function AdminPageShell({
   title,
   description,

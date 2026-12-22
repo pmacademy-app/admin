@@ -14,30 +14,25 @@ import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { UsersFilterBar } from '@/components/admin/users/UsersFilterBar'
 import { UserDetailDrawer } from '@/components/admin/users/UserDetailDrawer'
 import { serializeUserFilters } from '@/lib/admin/users-aggregation'
-import type { AdminUserOverview, AdminUserDetail, AdminUserFilters } from '@/lib/admin/types'
+import type { AdminUserListRow, AdminUserDetail, AdminUserFilters, AdminUsersKpis } from '@/lib/admin/types'
 import type { AdminUserProofSummary } from '@/lib/admin/user-proof-service'
 import { learnerUrl } from '@/lib/learner-url'
 import { formatDate, formatNumber } from '@/lib/admin/format'
 
-export interface UsersWorkspaceKpis {
-  totalUsers: number
-  activeLearners30d: number
-  newSignups24h: number
-  avgCourseProgressPct: number
-}
-
 interface UsersWorkspaceProps {
-  initialUsers: AdminUserOverview[]
+  initialUsers: AdminUserListRow[]
   initialTotal: number
   /** True when the server-side list query failed (renders an error state). */
   initialLoadFailed?: boolean
   initialSelectedUser: AdminUserDetail | null
+  /** True when the selected user could not be loaded, as opposed to not existing. */
+  initialSelectedUserFailed?: boolean
   /** Proof state for the selected user; null when none is selected or the load failed. */
   initialProof?: AdminUserProofSummary | null
   initialSearch: string
   initialPage: number
   initialFilters: AdminUserFilters
-  kpis: UsersWorkspaceKpis
+  kpis: AdminUsersKpis
 }
 
 const PAGE_SIZE = 25
@@ -47,6 +42,7 @@ export function UsersWorkspace({
   initialTotal,
   initialLoadFailed = false,
   initialSelectedUser,
+  initialSelectedUserFailed = false,
   initialProof,
   initialSearch,
   initialPage,
@@ -133,7 +129,7 @@ export function UsersWorkspace({
       ? { key: initialFilters.sort, dir: initialFilters.sortDir }
       : null
 
-  const columns: Column<AdminUserOverview>[] = [
+  const columns: Column<AdminUserListRow>[] = [
     {
       header: 'User',
       cell: (user) => (
@@ -152,11 +148,8 @@ export function UsersWorkspace({
       header: 'Status',
       cell: (user) => (
         <div className="flex flex-wrap items-center gap-1.5">
-          <AdminStatusBadge
-            status={user.isVerified ? 'published' : 'archived'}
-            label={user.isVerified ? 'Verified' : 'Unverified'}
-          />
           <AdminStatusBadge status={user.isAdmin ? 'admin' : 'learner'} />
+          {user.isEmailSuppressed && <AdminStatusBadge status="archived" label="No email" />}
         </div>
       ),
     },
@@ -233,29 +226,29 @@ export function UsersWorkspace({
         <>
           <AdminKpiCard
             title="Total Users"
-            value={formatNumber(kpis.totalUsers)}
+            value={kpis.totalUsers === null ? null : formatNumber(kpis.totalUsers)}
             subtitle="Registered accounts"
             icon={Users}
             iconColor="text-admin-accent"
           />
           <AdminKpiCard
             title="Active Learners"
-            value={formatNumber(kpis.activeLearners30d)}
+            value={kpis.activeLearners30d === null ? null : formatNumber(kpis.activeLearners30d)}
             subtitle="Earned XP in last 30 days"
             icon={Activity}
             iconColor="text-admin-success"
           />
           <AdminKpiCard
             title="New Signups"
-            value={formatNumber(kpis.newSignups24h)}
+            value={kpis.newSignups24h === null ? null : formatNumber(kpis.newSignups24h)}
             subtitle="Last 24 hours"
             icon={UserPlus}
             iconColor="text-admin-info"
           />
           <AdminKpiCard
             title="Avg Course Progress"
-            value={`${kpis.avgCourseProgressPct.toFixed(1)}%`}
-            subtitle="Across learners with progress"
+            value={kpis.avgCourseProgressPct === null ? null : `${kpis.avgCourseProgressPct.toFixed(1)}%`}
+            subtitle="Across everyone signed up"
             icon={TrendingUp}
             iconColor="text-admin-warning"
           />
@@ -350,6 +343,7 @@ export function UsersWorkspace({
       <UserDetailDrawer
         userId={activeUserId}
         user={initialSelectedUser}
+        loadFailed={initialSelectedUserFailed}
         proof={initialProof}
         isOpen={isDrawerOpen}
         onClose={handleCloseDrawer}

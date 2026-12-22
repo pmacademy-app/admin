@@ -2,19 +2,11 @@ import React from 'react'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { createAuthenticatedServerClient, createServiceRoleClient } from '@/lib/supabase'
-import { isAdminUser } from '@/lib/admin/authorization'
+import { lookupAdminStatus } from '@/lib/admin/authorization'
 import { getServerUser } from '@/lib/auth'
 import { AdminConsoleService } from '@/lib/admin/service'
 import { AdminConsoleShell } from '@/components/admin/shell/AdminConsoleShell'
-
-export const metadata = {
-  title: 'Admin Console',
-  description: 'Operational control center for Prodily administrators.',
-  robots: {
-    index: false,
-    follow: false,
-  },
-}
+import { parseSidebarState, SIDEBAR_COOKIE } from '@/components/admin/shell/sidebar-state'
 
 /**
  * Server-side authorization guard for every Admin Console page.
@@ -34,8 +26,10 @@ export default async function AdminConsoleLayout({ children }: { children: React
   const accessToken = cookieStore.get('sb-access-token')?.value
   const supabase = accessToken ? createAuthenticatedServerClient(accessToken) : createServiceRoleClient()
 
-  const authorized = await isAdminUser(supabase, user.id)
-  if (!authorized) {
+  const status = await lookupAdminStatus(supabase, user.id)
+  // Reaches app/error.tsx, which offers a retry: a failed read says nothing about this account.
+  if (status === 'unknown') throw new Error('Administrator access could not be checked')
+  if (status !== 'admin') {
     redirect('/admin/access-denied')
   }
 
@@ -54,6 +48,7 @@ export default async function AdminConsoleLayout({ children }: { children: React
       attentionItems={shell.attentionItems}
       systemStatus={shell.systemStatus}
       hiddenNav={shell.buildersAvailable ? [] : ['/admin/builders']}
+      sidebar={parseSidebarState(cookieStore.get(SIDEBAR_COOKIE)?.value)}
     >
       {children}
     </AdminConsoleShell>

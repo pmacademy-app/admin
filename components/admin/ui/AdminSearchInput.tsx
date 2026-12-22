@@ -1,66 +1,98 @@
-import React from 'react'
-import { SearchIcon, XIcon } from 'lucide-react'
+'use client'
+
+import * as React from 'react'
+import { Search, X } from 'lucide-react'
+import { AdminInput } from '@/components/admin/ui/AdminControls'
 import { cn } from '@/lib/utils'
 
+export interface AdminSearchInputProps {
+  value: string
+  /** Called once typing pauses, on Enter, and when the field is cleared. */
+  onValueChange: (value: string) => void
+  placeholder?: string
+  debounceMs?: number
+  id?: string
+  className?: string
+  /** Say what is searched: "Search learners". Defaults to the placeholder. */
+  'aria-label'?: string
+}
+
 /**
- * Admin search input — debounced search field with clear button.
+ * A search field that waits for a pause in typing. `value` often comes back slowly, from a URL
+ * the server has to answer first: the answer to an earlier keystroke never overwrites newer
+ * typing, while a change made elsewhere ("Clear filters") does replace what is in the field.
  */
 export function AdminSearchInput({
   value,
   onValueChange,
   placeholder = 'Search…',
   debounceMs = 250,
+  id,
   className,
-  'aria-label': ariaLabel = 'Search',
-}: {
-  value: string
-  onValueChange: (value: string) => void
-  placeholder?: string
-  debounceMs?: number
-  className?: string
-  'aria-label'?: string
-}) {
-  const [inputValue, setInputValue] = React.useState(value)
-  const [prevValue, setPrevValue] = React.useState(value)
-  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  'aria-label': ariaLabel = placeholder,
+}: AdminSearchInputProps) {
+  const inputRef = React.useRef<HTMLInputElement>(null)
+  const [draft, setDraft] = React.useState(value)
+  const [seenValue, setSeenValue] = React.useState(value)
+  /** What was sent and has not come back as `value` yet, oldest first. */
+  const [unanswered, setUnanswered] = React.useState<string[]>([])
 
-  // Sync external value changes without an effect (adjust state during render).
-  if (value !== prevValue) {
-    setPrevValue(value)
-    setInputValue(value)
+  if (value !== seenValue) {
+    setSeenValue(value)
+    // Pages trim what they put in the URL.
+    const answered = unanswered.findLastIndex((query) => query.trim() === value.trim())
+    setUnanswered(answered === -1 ? [] : unanswered.slice(answered + 1))
+    if (answered === -1) setDraft(value)
   }
 
-  const handleChange = (next: string) => {
-    setInputValue(next)
-    if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => onValueChange(next), debounceMs)
+  const isSent = draft === (unanswered.at(-1) ?? value)
+
+  const send = (query: string) => {
+    if (query === (unanswered.at(-1) ?? value)) return
+    setUnanswered([...unanswered, query])
+    onValueChange(query)
   }
+  const sendDraft = React.useEffectEvent(() => send(draft))
 
   React.useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-    }
-  }, [])
+    if (isSent) return
+    const timer = setTimeout(() => sendDraft(), debounceMs)
+    return () => clearTimeout(timer)
+  }, [draft, isSent, debounceMs])
 
   return (
-    <div className={cn('relative', className)}>
-      <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-admin-fg-subtle" />
-      <input
+    <div className={cn('relative min-w-0', className)}>
+      <Search
+        aria-hidden="true"
+        className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-admin-fg-subtle"
+      />
+      <AdminInput
+        ref={inputRef}
+        id={id}
         type="search"
-        value={inputValue}
-        onChange={(e) => handleChange(e.target.value)}
+        enterKeyHint="search"
+        autoComplete="off"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') send(draft)
+        }}
         placeholder={placeholder}
         aria-label={ariaLabel}
-        className="h-9 w-full rounded-lg border border-admin-border bg-admin-surface pl-9 pr-8 text-sm text-admin-fg placeholder:text-admin-fg-subtle transition-colors outline-none focus-visible:border-admin-accent/60 focus-visible:ring-2 focus-visible:ring-admin-accent/30"
+        className="pl-9 pr-10 [&::-webkit-search-cancel-button]:hidden"
       />
-      {inputValue && (
+      {draft && (
         <button
           type="button"
-          onClick={() => handleChange('')}
+          onClick={() => {
+            setDraft('')
+            send('')
+            inputRef.current?.focus()
+          }}
           aria-label="Clear search"
-          className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-admin-fg-subtle transition-colors hover:text-admin-fg"
+          className="focus-inset absolute inset-y-0 right-0 inline-flex w-10 cursor-pointer items-center justify-center rounded-lg text-admin-fg-subtle transition-colors hover:text-admin-fg"
         >
-          <XIcon className="h-3.5 w-3.5" />
+          <X aria-hidden="true" className="size-4" />
         </button>
       )}
     </div>

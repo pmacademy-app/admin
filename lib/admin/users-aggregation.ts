@@ -30,8 +30,7 @@ export function clampPct(value: number): number {
  * Curriculum completion percentage.
  *
  * `completedLessons` is the count of completed lessons; `hasCompletionBadge`
- * short-circuits to 100% (the `cpo_completion` badge marks full-curriculum
- * completion, matching the dashboard funnel definition).
+ * short-circuits to 100% (the badge for finishing the whole course).
  */
 export function computeProgressPct(completedLessons: number, hasCompletionBadge = false): number {
   if (hasCompletionBadge) return 100
@@ -73,6 +72,28 @@ export function buildModuleProgress(
       completedPct: clampPct((done / total) * 100),
     }))
     .sort((a, b) => a.slug.localeCompare(b.slug))
+}
+
+export interface QuizSummary {
+  lessonId: string
+  answered: number
+  correct: number
+  lastAnsweredAt: string
+}
+
+/** One entry per lesson quiz: `quiz_attempts` holds a row for every answered question. */
+export function summarizeQuizzes(
+  answers: Array<{ lesson_id: string; is_correct: boolean; attempted_at: string }>
+): QuizSummary[] {
+  const byLesson = new Map<string, QuizSummary>()
+  for (const { lesson_id, is_correct, attempted_at } of answers) {
+    const quiz = byLesson.get(lesson_id) ?? { lessonId: lesson_id, answered: 0, correct: 0, lastAnsweredAt: attempted_at }
+    quiz.answered += 1
+    if (is_correct) quiz.correct += 1
+    if (Date.parse(attempted_at) > Date.parse(quiz.lastAnsweredAt)) quiz.lastAnsweredAt = attempted_at
+    byLesson.set(lesson_id, quiz)
+  }
+  return [...byLesson.values()]
 }
 
 /** Average quiz score as a percentage (null when there are no attempts). */

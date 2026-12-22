@@ -1,26 +1,56 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
+
 import { logAdminAction } from '@/lib/admin/guard'
+import {
+  diffSettings,
+  parseSettingsChange,
+  UNUSED_SETTING_KEYS,
+  type EditableSettingsSection,
+} from '@/lib/admin/settings-schema'
 import { SettingsService } from '@/lib/admin/settings-service'
 import { requireAdmin } from '@/lib/api/actor'
-import { withRoute } from '@/lib/api/with-route'
-import { adminErrorMessage } from '@/lib/errors/api-response'
-import type { SettingsSectionKey } from '@/lib/admin/types'
+import { RouteError, withRoute } from '@/lib/api/with-route'
 
-const VALID_SECTIONS: SettingsSectionKey[] = [
-  'product',
-  'learning',
-  'email',
-  'notifications',
-  'feature-flags',
-  'onboarding',
-]
+const EDITABLE_SECTIONS = ['product', 'learning', 'email', 'notifications', 'onboarding'] as const
+const sectionError = { error: `Section must be one of: ${EDITABLE_SECTIONS.join(', ')}.` }
 
-function getSectionFromRequest(request: Request): SettingsSectionKey | null {
-  const section = new URL(request.url).searchParams.get('section')
-  if (section && VALID_SECTIONS.includes(section as SettingsSectionKey)) {
-    return section as SettingsSectionKey
-  }
-  return null
+const getQuery = z.object({ section: z.enum([...EDITABLE_SECTIONS, 'feature-flags'], sectionError).optional() })
+const patchQuery = z.object({ section: z.enum([...EDITABLE_SECTIONS, 'feature-flags'], sectionError) })
+
+/** The record itself, never a page of defaults that a client could send straight back as a save. */
+const STRICT = { strict: true }
+
+/** How each section is read and saved, and what its audit row is called. */
+const SECTIONS: Record<
+  EditableSettingsSection,
+  { read: () => Promise<object>; update: (change: Record<string, unknown>) => Promise<object>; action: string }
+> = {
+  product: {
+    read: () => SettingsService.getProductSettings(STRICT),
+    update: (change) => SettingsService.updateProductSettings(change),
+    action: 'update_product_settings',
+  },
+  learning: {
+    read: () => SettingsService.getLearningSettings(STRICT),
+    update: (change) => SettingsService.updateLearningSettings(change),
+    action: 'update_learning_settings',
+  },
+  email: {
+    read: () => SettingsService.getEmailSettings(STRICT),
+    update: (change) => SettingsService.updateEmailSettings(change),
+    action: 'update_email_settings',
+  },
+  notifications: {
+    read: () => SettingsService.getNotificationSettings(STRICT),
+    update: (change) => SettingsService.updateNotificationSettings(change),
+    action: 'update_notification_settings',
+  },
+  onboarding: {
+    read: () => SettingsService.getOnboardingSettings(STRICT),
+    update: (change) => SettingsService.updateOnboardingSettings(change),
+    action: 'update_onboarding_settings',
+  },
 }
 
 export const GET = withRoute(
@@ -29,47 +59,18 @@ export const GET = withRoute(
     operation: 'admin.settings.get',
     domain: 'admin',
     summary: 'Unexpected failure in GET /api/admin/settings',
+    query: getQuery,
   },
-  async ({ request }) => {
-  const section = getSectionFromRequest(request)
-
-  try {
-    // Strict reads: a section that cannot be read is an error here, never a page of defaults that
-    // a client could send straight back as a save.
-    const strict = { strict: true }
-    if (section) {
-      // Fetch single section
-      let data: unknown
-      switch (section) {
-        case 'product':
-          data = await SettingsService.getProductSettings(strict)
-          break
-        case 'learning':
-          data = await SettingsService.getLearningSettings(strict)
-          break
-        case 'email':
-          data = await SettingsService.getEmailSettings(strict)
-          break
-        case 'notifications':
-          data = await SettingsService.getNotificationSettings(strict)
-          break
-        case 'onboarding':
-          data = await SettingsService.getOnboardingSettings(strict)
-          break
-        case 'feature-flags':
-          data = await SettingsService.getFeatureFlags()
-          break
-      }
-      return NextResponse.json({ success: true, data })
-    } else {
-      // Fetch all sections
-      const all = await SettingsService.getAllSettings(strict)
-      return NextResponse.json({ success: true, data: all })
+  async ({ query: { section } }) => {
+    if (!section) {
+      const data = await SettingsService.getAllSettings(STRICT)
+      return NextResponse.json({ success: true, data, unusedKeys: UNUSED_SETTING_KEYS })
     }
-  } catch (err) {
-    const message = adminErrorMessage(err, 'Failed to fetch settings')
-    return NextResponse.json({ success: false, error: message }, { status: 500 })
-  }
+    if (section === 'feature-flags') {
+      return NextResponse.json({ success: true, data: await SettingsService.getFeatureFlags() })
+    }
+    const data = await SECTIONS[section].read()
+    return NextResponse.json({ success: true, data, unusedKeys: UNUSED_SETTING_KEYS[section] })
   }
 )
 
@@ -79,68 +80,28 @@ export const PATCH = withRoute(
     operation: 'admin.settings.patch',
     domain: 'admin',
     summary: 'Unexpected failure in PATCH /api/admin/settings',
+    query: patchQuery,
   },
-  async ({ request, actor }) => {
-  const authGuard = requireAdmin(actor)
-  const section = getSectionFromRequest(request)
-  if (!section) {
-    return NextResponse.json(
-      { success: false, error: 'Invalid or missing section parameter' },
-      { status: 400 }
-    )
-  }
-
-  try {
-    const body = await request.json()
-    let updated: unknown
-    let action: string
-
-    switch (section) {
-      case 'product':
-        updated = await SettingsService.updateProductSettings(body)
-        action = 'update_product_settings'
-        break
-      case 'learning':
-        updated = await SettingsService.updateLearningSettings(body)
-        action = 'update_learning_settings'
-        break
-      case 'email':
-        updated = await SettingsService.updateEmailSettings(body)
-        action = 'update_email_settings'
-        break
-      case 'notifications':
-        updated = await SettingsService.updateNotificationSettings(body)
-        action = 'update_notification_settings'
-        break
-      case 'onboarding':
-        updated = await SettingsService.updateOnboardingSettings(body)
-        action = 'update_onboarding_settings'
-        break
-      case 'feature-flags':
-        // Feature flags are handled by their own API
-        return NextResponse.json(
-          { success: false, error: 'Use /api/admin/feature-flags for feature flag updates' },
-          { status: 400 }
-        )
-      default:
-        return NextResponse.json(
-          { success: false, error: 'Unknown section' },
-          { status: 400 }
-        )
+  async ({ request, actor, query: { section } }) => {
+    const admin = requireAdmin(actor)
+    if (section === 'feature-flags') {
+      throw new RouteError(400, 'VALIDATION', 'Feature flags are changed with /api/admin/feature-flags.')
     }
 
-    await logAdminAction(
-      authGuard.userId,
-      authGuard.email,
-      action,
-      'settings',
-      section
-    )
+    const { read, update, action } = SECTIONS[section]
+    const before = await read()
+    const parsed = parseSettingsChange(section, await request.json().catch(() => null), before)
+    if (!parsed.ok) throw new RouteError(400, 'VALIDATION', parsed.error)
 
-    return NextResponse.json({ success: true, data: updated })
-  } catch (err) {
-    const message = adminErrorMessage(err, 'Failed to update settings')
-    return NextResponse.json({ success: false, error: message }, { status: 500 })
-  }
+    const after = await update(parsed.change)
+    const changes = diffSettings(before, after)
+    await logAdminAction(admin.userId, admin.email, action, 'settings', section, { changes })
+
+    return NextResponse.json({
+      success: true,
+      data: after,
+      changed: Object.keys(changes),
+      learnerCachePurged: await SettingsService.purgeLearnerCache(),
+    })
   }
 )

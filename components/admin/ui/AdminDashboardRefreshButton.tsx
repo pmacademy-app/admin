@@ -5,13 +5,14 @@ import { useRouter } from 'next/navigation'
 import { RefreshCw } from 'lucide-react'
 import { apiPost } from '@/lib/api/client'
 import { useAdminToast } from '@/components/admin/shell/admin-toast'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
 
 const MIN_SPIN_MS = 600
 
 /** Why the cache could not be cleared, for the toast and the screen-reader status. */
 function failureMessage(status: number): string {
-  if (status === 429) return 'Too many refreshes. Showing cached numbers; try again in a minute.'
-  return 'Could not clear the cached numbers. Showing what the cache holds.'
+  if (status === 429) return 'Too many refreshes. These numbers are up to 90 seconds old. Try again in a minute.'
+  return 'The numbers could not be refreshed. They may be up to 90 seconds old.'
 }
 
 /**
@@ -52,16 +53,13 @@ export function AdminDashboardRefreshButton() {
 
   return (
     <>
-      <button
-        type="button"
+      <AdminButton
+        size="icon"
+        icon={RefreshCw}
+        busy={refreshing}
         onClick={handleRefresh}
-        disabled={refreshing}
-        aria-label="Refresh operational metrics"
-        aria-busy={refreshing}
-        className="p-2 rounded-lg bg-admin-surface border border-admin-border hover:border-admin-border-strong text-admin-fg-muted hover:text-admin-fg transition-colors cursor-pointer disabled:opacity-50"
-      >
-        <RefreshCw aria-hidden="true" className={`w-4 h-4 ${refreshing ? 'animate-spin text-admin-accent' : ''}`} />
-      </button>
+        aria-label="Refresh numbers"
+      />
       <span role="status" className="sr-only">
         {announcement}
       </span>
