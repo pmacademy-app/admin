@@ -47,6 +47,8 @@ export interface AdminEmailHistoryItem {
   attemptCount: number
   maxAttempts: number
   errorMessage: string | null
+  /** Why the email was left out, as the queue stored it. */
+  skippedReason: string | null
 }
 
 export interface AdminEmailHistoryResult {
@@ -242,7 +244,7 @@ export class CommunicationsService {
     const search = params.search?.trim() || null
 
     let query = supabase.from('email_queue').select(
-      'id, to_email, to_name, template_key, status, created_at, updated_at, attempt_count, max_attempts, error_message',
+      'id, to_email, to_name, template_key, status, created_at, updated_at, attempt_count, max_attempts, error_message, skipped_reason',
       { count: 'exact' }
     )
     if (status) query = query.eq('status', status)
@@ -265,6 +267,7 @@ export class CommunicationsService {
       attempt_count: number
       max_attempts: number
       error_message: string | null
+      skipped_reason: string | null
     }>
 
     const total = count || 0
@@ -280,6 +283,7 @@ export class CommunicationsService {
         attemptCount: r.attempt_count,
         maxAttempts: r.max_attempts,
         errorMessage: r.error_message,
+        skippedReason: r.skipped_reason,
       })),
       total,
       page,

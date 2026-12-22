@@ -53,7 +53,7 @@ describe('SendProductionEmailModal', () => {
 })
 
 describe('AdminQueueView', () => {
-  const email = (id: string, status: string, errorMessage: string | null = null) =>
+  const email = (id: string, status: string, errorMessage: string | null = null, skippedReason: string | null = null) =>
     ({
       id,
       templateKey: 'auth.welcome',
@@ -63,6 +63,7 @@ describe('AdminQueueView', () => {
       attemptCount: 1,
       maxAttempts: 3,
       errorMessage,
+      skippedReason,
       createdAt: NOW,
       updatedAt: NOW,
     }) as AdminEmailHistoryItem
@@ -74,9 +75,8 @@ describe('AdminQueueView', () => {
           metrics={metrics}
           status=""
           search=""
-          skipReasons={{ out: 'opted_out', late: 'global_pause_active' }}
           history={{
-            items: [email('bad', 'failed', 'HTTP 429'), email('worse', 'dead_letter'), email('out', 'skipped'), email('late', 'skipped')],
+            items: [email('bad', 'failed', 'HTTP 429'), email('worse', 'dead_letter'), email('out', 'skipped', null, 'opted_out'), email('late', 'skipped', null, 'global_pause_active')],
             total: 4,
             page: 1,
             pageSize: 25,

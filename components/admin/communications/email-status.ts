@@ -60,7 +60,7 @@ const LEFT_OUT: Record<string, string> = {
 }
 
 /** Why an email was held back, in one sentence. `null` when the reason is not a known one. */
-export function explainSkip(reason: string | undefined): string | null {
+export function explainSkip(reason: string | null): string | null {
   if (!reason) return null
   if (reason.startsWith('automation_disabled:')) return 'This kind of email was switched off when its turn came.'
   if (reason.startsWith('duplicate_')) return 'They already have this email.'
@@ -75,7 +75,7 @@ const FAILED: readonly string[] = ['failed', 'dead_letter']
 /** Can be ticked for "Retry selected". */
 export const isFailedEmail = (status: string) => FAILED.includes(status)
 /** Has its own Retry button. */
-export function canRetryEmail(status: string, skipReason?: string): boolean {
+export function canRetryEmail(status: string, skipReason: string | null): boolean {
   if (skipReason && FINAL_SKIPS.includes(skipReason)) return false
   return isFailedEmail(status) || ['retrying', 'skipped', 'suppressed'].includes(status)
 }

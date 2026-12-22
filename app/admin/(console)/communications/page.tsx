@@ -29,7 +29,6 @@ import { InAppManagerService } from '@/lib/admin/in-app-manager-service'
 import { buildAttentionItems, loadOpsSignals } from '@/lib/admin/ops-signals'
 import { EmailAutomationsService } from '@/lib/notifications/automations/service'
 import { loadAutomationActivity } from './automation-activity'
-import { loadEmailHistory } from './email-history'
 import { describeSending } from './sending-state'
 import { TABS, toTabId, type TabId } from './tabs'
 
@@ -102,13 +101,11 @@ async function InAppTab({ status, search, page }: TabParams) {
   )
 }
 
-const loadHistory = async ({ status, search, page }: TabParams) => {
-  const loaded = await read('the emails', () => loadEmailHistory(status, search, page))
-  return loaded ?? { history: null, skipReasons: {} }
-}
+const loadHistory = ({ status, search, page }: TabParams) =>
+  read('the emails', () => CommunicationsService.getEmailHistory({ status, search, page, pageSize: PAGE_SIZE }))
 
 async function EmailTab(params: TabParams) {
-  const [metrics, volume, emails] = await Promise.all([
+  const [metrics, volume, history] = await Promise.all([
     read('the queue numbers', () => CommunicationsService.getQueueMetrics()),
     read('the emails per day', () => CommunicationsService.getEmailVolumeSeries(14)),
     loadHistory(params),
@@ -119,17 +116,17 @@ async function EmailTab(params: TabParams) {
       volume={volume}
       status={params.status}
       search={params.search}
-      {...emails}
+      history={history}
     />
   )
 }
 
 async function QueueTab(params: TabParams) {
-  const [metrics, emails] = await Promise.all([
+  const [metrics, history] = await Promise.all([
     read('the queue numbers', () => CommunicationsService.getQueueMetrics()),
     loadHistory(params),
   ])
-  return <AdminQueueView metrics={metrics} status={params.status} search={params.search} {...emails} />
+  return <AdminQueueView metrics={metrics} status={params.status} search={params.search} history={history} />
 }
 
 async function AutomationsTab() {

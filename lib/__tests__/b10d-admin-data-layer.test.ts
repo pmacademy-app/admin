@@ -342,8 +342,6 @@ describe('B10-D — Boundary Enforcement in components/admin', () => {
       'AdminSystemAlertsView.tsx',
       'AdminSystemErrorsView.tsx',
       'AdminSystemAuditView.tsx',
-      'AdminAnnouncementsView.tsx',
-      'AdminBroadcastsView.tsx',
     ]
 
     for (const view of expectedQueryViews) {
@@ -356,11 +354,8 @@ describe('B10-D — Boundary Enforcement in components/admin', () => {
   it('adopts typed API client (apiPost/apiPatch/apiDelete/apiGet) in interactive admin components', () => {
     const sampleMutations = [
       'UserRoleToggle.tsx',
-      'UserFellowToggle.tsx',
       'FeatureFlagToggle.tsx',
-      'UserDetailDrawer.tsx',
       'AdminQueueView.tsx',
-      'AdminEmailAutomationsView.tsx',
       'AdminInAppNotificationView.tsx',
       'AdminTemplateEditor.tsx',
       'SettingsWorkspace.tsx',

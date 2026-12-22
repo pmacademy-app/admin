@@ -68,14 +68,14 @@ function useRetry(onRetried: () => void) {
   }
 }
 
-function EmailDetails({ email, skipReason }: { email: AdminEmailHistoryItem; skipReason?: string }) {
+function EmailDetails({ email }: { email: AdminEmailHistoryItem }) {
   const cause = explainFailure(email.errorMessage)
   const status = EMAIL_STATUSES[email.status]
   return (
     <>
       <div className="space-y-2">
         <EmailStatusBadge status={email.status} />
-        <p className="text-sm text-admin-fg-muted">{explainSkip(skipReason) ?? status?.meaning}</p>
+        <p className="text-sm text-admin-fg-muted">{explainSkip(email.skippedReason) ?? status?.meaning}</p>
       </div>
       {email.errorMessage && (
         <AdminAlert
@@ -100,8 +100,6 @@ function EmailDetails({ email, skipReason }: { email: AdminEmailHistoryItem; ski
 export interface EmailLogProps {
   /** `null` when the list could not be read. */
   history: AdminEmailHistoryResult | null
-  /** Why emails were left out, by email id. */
-  skipReasons: Record<string, string>
   status: string
   search: string
   /** Offers to retry failed emails: one, or the ticked ones. */
@@ -109,7 +107,7 @@ export interface EmailLogProps {
 }
 
 /** Every email in the queue, newest first, with why it failed and a way to try again. */
-export function EmailLog({ history, skipReasons, status, search, canRetry = false }: EmailLogProps) {
+export function EmailLog({ history, status, search, canRetry = false }: EmailLogProps) {
   const { isPending, setFilter, setSearch, setPage, refresh } = useUrlParams()
   const [openId, setOpenId] = React.useState<string | null>(null)
   const [ticked, setTicked] = React.useState<string[]>([])
@@ -158,7 +156,7 @@ export function EmailLog({ history, skipReasons, status, search, canRetry = fals
           {isFailedEmail(email.status) && (
             <p className="text-admin-fg-muted">{explainFailure(email.errorMessage) ?? 'Open it to see the reason.'}</p>
           )}
-          {skipReasons[email.id] && <p className="text-admin-fg-muted">{explainSkip(skipReasons[email.id])}</p>}
+          {email.skippedReason && <p className="text-admin-fg-muted">{explainSkip(email.skippedReason)}</p>}
         </div>
       ),
     },
@@ -174,7 +172,7 @@ export function EmailLog({ history, skipReasons, status, search, canRetry = fals
       headerClassName: 'text-right',
       className: 'text-right',
       cell: (email) =>
-        canRetryEmail(email.status, skipReasons[email.id]) && (
+        canRetryEmail(email.status, email.skippedReason) && (
           <AdminButton
             size="sm"
             icon={RotateCcw}
@@ -272,7 +270,7 @@ export function EmailLog({ history, skipReasons, status, search, canRetry = fals
         footer={
           canRetry &&
           open &&
-          canRetryEmail(open.status, skipReasons[open.id]) && (
+          canRetryEmail(open.status, open.skippedReason) && (
             <AdminButton
               variant="primary"
               icon={RotateCcw}
@@ -286,7 +284,7 @@ export function EmailLog({ history, skipReasons, status, search, canRetry = fals
           )
         }
       >
-        {open && <EmailDetails email={open} skipReason={skipReasons[open.id]} />}
+        {open && <EmailDetails email={open} />}
       </AdminDrawer>
     </>
   )

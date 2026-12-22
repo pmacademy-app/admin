@@ -108,8 +108,8 @@ describe('a failed or held back email', () => {
       expect(explainSkip(reason)).toBeTruthy()
     }
     expect(canRetryEmail('skipped', 'global_pause_active')).toBe(true)
-    expect(canRetryEmail('failed')).toBe(true)
-    expect(canRetryEmail('delivered')).toBe(false)
+    expect(canRetryEmail('failed', null)).toBe(true)
+    expect(canRetryEmail('delivered', null)).toBe(false)
   })
 })
 
