@@ -25,6 +25,7 @@ const job = (id: string, overrides: Partial<CronJobHealth> = {}): CronJobHealth 
     state: 'ok',
     lastRunAt: NOW,
     lastSuccessAt: NOW,
+    lastDurationMs: 4200,
     error: null,
     ...overrides,
   }) as CronJobHealth
@@ -131,6 +132,19 @@ describe('System health', () => {
     expect(never).toContain('Every day')
     expect(never).toContain('No run recorded')
     expect(never).not.toContain('Run now')
+  })
+
+  it.each([
+    [0, 'Under 1 s'],
+    [999, 'Under 1 s'],
+    [4200, '4 s'],
+    [59_600, '1 min'],
+    [125_000, '2 min 5 s'],
+    [null, '-'],
+  ])('shows that a run of %s ms took %s', async (lastDurationMs, took) => {
+    await show({ cronJobs: [job('process-email-queue', { lastDurationMs })] })
+    const column = all('thead th').findIndex((header) => header.textContent === 'Took')
+    expect(all('tbody tr')[0].children[column].textContent).toBe(took)
   })
 
   it('does not show unreadable job history as no jobs', async () => {

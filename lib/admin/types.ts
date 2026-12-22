@@ -627,6 +627,14 @@ export interface AdminAlertSummary {
   acknowledged: number
 }
 
+/** Open groups not seen for `days` days: what resolving with `olderThanDays` changes. */
+export interface AdminOldAlertCount {
+  days: number
+  /** Includes warnings and the ignored ones, which `open` in the summary leaves out. */
+  groups: number
+  ignored: number
+}
+
 /** The newest `system_errors` row of a group, for the error drawer. */
 export interface AdminErrorIncident {
   id: string
@@ -660,6 +668,8 @@ export interface AdminErrorGroupResult {
   ignoreListUnavailable?: boolean
   /** Counts over every group. Missing when the query failed. */
   summary?: AdminAlertSummary
+  /** One entry for each number in `countOlderThanDays`, in the same order. */
+  olderThan?: AdminOldAlertCount[]
 }
 
 /** One row in the Audit Log tab (spec §47 / §7.6). */

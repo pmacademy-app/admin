@@ -2,7 +2,7 @@
 
 import React from 'react'
 import { Clock, Play } from 'lucide-react'
-import { howOften, JOB_STATES, RUN_NOW_EFFECT } from '@/components/admin/system/scheduled-jobs'
+import { howLong, howOften, JOB_STATES, RUN_NOW_EFFECT } from '@/components/admin/system/scheduled-jobs'
 import { useRefreshHealth } from '@/components/admin/system/use-refresh-health'
 import { AdminAlert, type AdminAlertVariant } from '@/components/admin/ui/AdminAlert'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
@@ -56,6 +56,11 @@ const COLUMNS: Column<CronJobHealth>[] = [
     header: 'Last run',
     className: 'whitespace-nowrap tabular-nums',
     cell: (job) => formatDateTime(job.lastRunAt),
+  },
+  {
+    header: 'Took',
+    className: 'whitespace-nowrap tabular-nums',
+    cell: howLong,
   },
   {
     header: 'Last success',

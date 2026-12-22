@@ -115,12 +115,10 @@ describe('Admin Console Unit Test Suite', () => {
     const dashboard = allBuiltItems.find((i) => i.href === '/admin')
     const users = allBuiltItems.find((i) => i.href === '/admin/users')
     const settings = allBuiltItems.find((i) => i.href === '/admin/settings')
-    const onboarding = allBuiltItems.find((i) => i.href.includes('onboarding'))
 
     expect(dashboard).toBeDefined()
     expect(users).toBeDefined()
     expect(settings).toBeDefined()
-    expect(onboarding).toBeDefined()
 
     // Prodily Builders: under Operations, after Moderation.
     const operations = ADMIN_NAV.find((g) => g.label === 'Operations')!

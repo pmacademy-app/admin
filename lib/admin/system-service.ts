@@ -224,7 +224,7 @@ export class SystemService {
           metric('Failed, all time', allTime ? allTime.failedCount + allTime.deadLetterCount : null),
         ],
         ...email,
-        note: 'Failed counts sends that gave up, including those that ran out of retries. Email is marked degraded when 5 or more sends fail in 24 hours, or 2 or more and over 10%.',
+        note: 'Failed counts sends that gave up, including those that ran out of retries. Email needs a look when 5 or more sends fail in 24 hours, or 2 or more and over 10%.',
       },
       queue: {
         metrics: [
@@ -234,7 +234,7 @@ export class SystemService {
           metric(`Overdue by ${QUEUE_OVERDUE_MINUTES}+ minutes`, signals.queue?.overdue),
         ],
         ...queueErrors,
-        note: `The queue is marked degraded only when an email is still waiting ${QUEUE_OVERDUE_MINUTES} minutes after it was due.`,
+        note: `The queue needs a look only when an email is still waiting ${QUEUE_OVERDUE_MINUTES} minutes after it was due.`,
       },
       notifications: {
         metrics: [metric('Events, 24 hours', signals.notificationEvents24h)],
@@ -247,7 +247,7 @@ export class SystemService {
           value: job.lastRunAt ? `${CRON_STATE_LABEL[job.state]}, last run ${formatDateTime(job.lastRunAt)}` : CRON_STATE_LABEL[job.state],
         })),
         ...scheduler,
-        note: 'Each job records a heartbeat when it finishes. A job is late when it has not succeeded for twice its schedule.',
+        note: 'Each job notes when it finishes. A job is late when it has not succeeded for twice its schedule.',
       },
     }
 

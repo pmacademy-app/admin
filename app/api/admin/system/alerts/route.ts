@@ -18,6 +18,9 @@ import type { AdminErrorStatusChangeResponse } from '@/lib/api/contracts/admin'
 
 export const runtime = 'nodejs'
 
+const daysSchema = z.number().int().min(1).max(3650)
+const DAY_LIST_ERROR = 'Give up to 10 numbers of days to count for, like 7,30.'
+
 const listSchema = z.object({
   // `new` when the caller does not say, `all` for no status filter.
   status: z.enum([...ERROR_STATUSES, 'open', 'all']).default('new'),
@@ -26,6 +29,12 @@ const listSchema = z.object({
   app: listFilter(z.enum(['web', 'admin'])),
   q: listFilter(z.string().trim().max(100)),
   showIgnored: z.enum(['true', 'false']).default('false'),
+  needsAttention: z.enum(['true', 'false']).default('false'),
+  countOlderThanDays: z
+    .string()
+    .transform((list) => list.split(',').map(Number))
+    .refine((days) => z.array(daysSchema).max(10).safeParse(days).success, DAY_LIST_ERROR)
+    .optional(),
   ...pageQuery,
 })
 
@@ -33,7 +42,9 @@ const listSchema = z.object({
  * GET /api/admin/system/alerts
  *
  * Error groups (one per fingerprint), most recently seen first, plus counts of everything
- * that is open. `summary.needsAttention` is the number the sidebar badge shows.
+ * that is open. `summary.needsAttention` is the number the sidebar badge shows, and
+ * `needsAttention=true` lists those groups. `countOlderThanDays=7,30` adds `olderThan`: how
+ * many open groups a PATCH with each of those `olderThanDays` would resolve.
  */
 export const GET = withRoute(
   {
@@ -44,12 +55,13 @@ export const GET = withRoute(
     query: listSchema,
   },
   async ({ query, actor, requestId }) => {
-    const { status, showIgnored, ...filters } = query
+    const { status, showIgnored, needsAttention, ...filters } = query
     try {
       const result = await listErrorGroups({
         ...filters,
         status: status === 'all' ? undefined : status,
         showIgnored: showIgnored === 'true',
+        needsAttention: needsAttention === 'true',
       })
       return NextResponse.json({ success: true, ...result })
     } catch (error) {
@@ -75,7 +87,7 @@ const changeSchema = z.union(
       })
       .strict(),
     z.object({ id: uuidSchema, status: z.enum(ERROR_STATUSES) }).strict(),
-    z.object({ olderThanDays: z.number().int().min(1).max(3650), status: z.literal('resolved') }).strict(),
+    z.object({ olderThanDays: daysSchema, status: z.literal('resolved') }).strict(),
   ],
   { error: 'Choose 1 to 100 alerts, or a number of days, and the status to set.' }
 )

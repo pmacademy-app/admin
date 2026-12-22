@@ -37,6 +37,8 @@ export type SaveNotice =
 export interface SectionForm<T extends object> {
   section: FormSection
   values: Editing<T>
+  /** The edited settings as they would be saved, without the ones that are back at the saved value. */
+  changes: Record<string, unknown>
   /** What is wrong with each changed setting, by its key. */
   errors: Record<string, string>
   isDirty: boolean
@@ -134,6 +136,7 @@ export function useSettingsForms(
     return {
       section,
       values: { ...current, ...draft } as unknown as Editing<FormSettings[S]>,
+      changes,
       errors,
       isDirty: Object.keys(changes).length > 0,
       isSaving: saving === section,

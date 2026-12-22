@@ -34,8 +34,25 @@ export const POST = withRoute(
         )
       }
 
-      const success = await AdminConsoleService.setPortfolioVerificationOverride(id, override)
-      if (!success) {
+      // What the page showed. Without it a tab left open could undo another admin's choice.
+      const { expectedOverride } = body
+      if (expectedOverride !== undefined && !VALID_OVERRIDES.includes(expectedOverride)) {
+        return NextResponse.json({ error: "expectedOverride must be 'verified', 'rejected' or null." }, { status: 400 })
+      }
+
+      const outcome = await AdminConsoleService.setPortfolioVerificationOverride(id, override, expectedOverride)
+      if (outcome.status === 'conflict') {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'CONFLICT',
+            error: 'Someone else changed this badge since you loaded the page, so nothing was saved. Refresh the page and choose again.',
+            current: { override: outcome.current },
+          },
+          { status: 409 }
+        )
+      }
+      if (outcome.status === 'failed') {
         return NextResponse.json({ error: 'Failed to update portfolio verification status' }, { status: 500 })
       }
 

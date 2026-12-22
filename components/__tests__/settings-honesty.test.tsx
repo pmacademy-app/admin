@@ -5,6 +5,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsWorkspace, type SettingsDataMap } from '@/components/admin/settings/SettingsWorkspace'
 import type { AdminFeatureFlag } from '@/lib/admin/feature-flags'
+import { SETTING_RANGES } from '@/lib/admin/settings-schema'
 import type { SettingsSectionKey } from '@/lib/admin/types'
 import { all, button, cleanup, click, deferred, one, render, type } from './helpers/dom'
 import { router } from './helpers/live-navigation'
@@ -211,6 +212,7 @@ describe('Saving settings', () => {
     await open('product')
     await click(field('Maintenance mode'))
     await click(button('Save changes'))
+    await click(button('Switch on'))
     expect(text()).toContain('Saved. Learners may see the old value for up to 2 minutes.')
     expect(text()).toContain('Maintenance mode: off to on')
   })
@@ -282,6 +284,91 @@ describe('Saving settings', () => {
   })
 })
 
+describe('Settings that decide who gets in', () => {
+  const dialog = () => one('[role="alertdialog"]').textContent
+  const isAsking = () => all('[role="alertdialog"]').length > 0
+
+  it('asks before learners are locked out, and Cancel saves nothing', async () => {
+    serve(saved(data.product))
+    await open('product')
+    await click(field('Maintenance mode'))
+    expect(isAsking()).toBe(false)
+    await click(button('Save changes'))
+    expect(dialog()).toContain('Switch on maintenance mode?')
+    expect(dialog()).toContain('Every signed-in learner gets a maintenance page instead of the site')
+    expect(dialog()).not.toContain('create an account')
+
+    await click(button('Cancel'))
+    expect(isAsking()).toBe(false)
+    expect(requests).toHaveLength(0)
+    expect(field('Maintenance mode').getAttribute('aria-checked')).toBe('true')
+    expect(button('Save changes').disabled).toBe(false)
+
+    await click(button('Save changes'))
+    await click(button('Switch on'))
+    expect(requests.map(({ body }) => body)).toEqual([{ maintenanceMode: true, baseline: data.product }])
+    expect(isAsking()).toBe(false)
+    expect(text()).toContain('Maintenance mode: off to on')
+  })
+
+  it('asks before new sign-ups stop', async () => {
+    serve(saved(data.product))
+    await open('product')
+    await click(field('New sign-ups'))
+    await click(button('Save changes'))
+    expect(dialog()).toContain('Switch off new sign-ups?')
+    expect(dialog()).toContain('Nobody can create an account')
+    expect(dialog()).not.toContain('maintenance page')
+    await click(button('Switch off'))
+    expect(requests.map(({ body }) => body)).toEqual([{ allowSignups: false, baseline: data.product }])
+  })
+
+  it('says what both changes do in one question', async () => {
+    serve(saved(data.product))
+    await open('product')
+    await click(field('Maintenance mode'))
+    await click(field('New sign-ups'))
+    await click(button('Save changes'))
+    expect(dialog()).toContain('Every signed-in learner gets a maintenance page')
+    expect(dialog()).toContain('Nobody can create an account')
+    expect(requests).toHaveLength(0)
+    await click(button('Save both'))
+    expect(requests).toHaveLength(1)
+  })
+
+  it('also asks on the way back', async () => {
+    serve(saved(data.product))
+    await open('product')
+    await click(field('Maintenance mode'))
+    await click(button('Save changes'))
+    await click(button('Switch on'))
+    await click(field('Maintenance mode'))
+    await click(button('Save changes'))
+    expect(dialog()).toContain('Switch off maintenance mode?')
+    expect(dialog()).toContain('Learners can use the site again')
+  })
+
+  it('does not ask when no such setting changed', async () => {
+    serve(saved(data.learning))
+    await open('learning')
+    await type(field('XP per referral'), '75')
+    await click(button('Save changes'))
+    expect(isAsking()).toBe(false)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('shows on the form why the save failed', async () => {
+    serve(() => refused('The settings could not be saved.', 500))
+    await open('product')
+    await click(field('Maintenance mode'))
+    await click(button('Save changes'))
+    await click(button('Switch on'))
+    expect(isAsking()).toBe(false)
+    expect(one('[role="alert"]').textContent).toContain('The settings could not be saved.')
+    expect(text()).not.toContain('Saved.')
+  })
+})
+
 describe('Setting values', () => {
   beforeEach(() => open('learning'))
 
@@ -318,6 +405,17 @@ describe('Setting values', () => {
     await type(field('XP per flashcard review'), '100')
     expect(all('[aria-invalid="true"]')).toHaveLength(0)
     expect(button('Save changes').disabled).toBe(false)
+  })
+
+  it('gives every number box the limits the server checks', async () => {
+    const limits = () => all<HTMLInputElement>('input[type="number"]').map(({ min, max }) => [Number(min), Number(max)])
+    const { xpPerFlashcardReview, xpQuizPerfectBonus, dailySendLimit, retryDelayMinutes } = SETTING_RANGES
+
+    expect(limits()).toHaveLength(8)
+    expect(field('XP per flashcard review').max).toBe(String(xpPerFlashcardReview.max))
+    expect(field('Perfect quiz bonus').min).toBe(String(xpQuizPerfectBonus.min))
+    await click(tab('Email'))
+    expect(limits()).toEqual([dailySendLimit, retryDelayMinutes].map(({ min, max }) => [min, max]))
   })
 
   it('typing the saved value again leaves nothing to save', async () => {

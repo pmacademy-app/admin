@@ -10,7 +10,7 @@ import { AlertSelectionBar, SelectAlertCheckbox } from '@/components/admin/syste
 import { ResolveOldAlertsDialog } from '@/components/admin/system/ResolveOldAlertsDialog'
 import { FilterSearch, FilterSelect, SystemFilterBar } from '@/components/admin/system/SystemFilterBar'
 import { SystemTabIntro } from '@/components/admin/system/SystemTabIntro'
-import { ALERTS_URL, onlyNeedsAttention, withStatus } from '@/components/admin/system/alert-groups'
+import { ALERTS_URL, withStatus } from '@/components/admin/system/alert-groups'
 import { ERROR_GROUP_COLUMNS, ErrorGroupMessage } from '@/components/admin/system/error-group-columns'
 import { APP_OPTIONS, AREA_OPTIONS, SEVERITY_OPTIONS } from '@/components/admin/system/error-labels'
 import { usePreviousWhileLoading, useUrlFilters } from '@/components/admin/system/use-system-list'
@@ -60,25 +60,19 @@ export function AdminSystemAlertsView() {
 
   const view = VIEWS.find((known) => known === url.get('view')) ?? 'attention'
   const isAttention = view === 'attention'
-  const filters = new URLSearchParams({ status: isAttention ? 'new' : view })
+  const filters = new URLSearchParams(isAttention ? { needsAttention: 'true' } : { status: view })
   for (const name of FILTERS) if (url.get(name)) filters.set(name, url.get(name))
-  if (!isAttention) {
-    filters.set('page', String(url.page))
-    filters.set('pageSize', String(PAGE_SIZE))
-  }
+  filters.set('page', String(url.page))
+  filters.set('pageSize', String(PAGE_SIZE))
 
-  const query = useApiQuery<AdminSystemAlertsResponse>(`${ALERTS_URL}?${filters}`, {
-    ...ADMIN_ALERTS_SWR_CONFIG,
-    use: isAttention ? [onlyNeedsAttention] : [],
-  })
+  const query = useApiQuery<AdminSystemAlertsResponse>(`${ALERTS_URL}?${filters}`, ADMIN_ALERTS_SWR_CONFIG)
   const list = usePreviousWhileLoading(query)
   const summary = list?.summary
 
-  // The attention view arrives whole, so its pages are cut here.
-  const total = isAttention ? (list?.groups.length ?? 0) : (list?.total ?? 0)
+  const total = list?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const page = Math.min(url.page, totalPages)
-  const rows = isAttention ? (list?.groups ?? []).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : (list?.groups ?? [])
+  const rows = list?.groups ?? []
 
   // Only what is on screen can be acted on, never a row that left the list.
   const selectable = rows.filter((group) => group.status !== 'resolved')

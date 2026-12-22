@@ -9,6 +9,7 @@ import { SettingRow } from '@/components/admin/settings/SettingRow'
 import { SettingsActions } from '@/components/admin/settings/SettingsActions'
 import { SETTING_LABELS } from '@/components/admin/settings/setting-labels'
 import type { SectionForm } from '@/components/admin/settings/use-settings-forms'
+import { SETTING_RANGES } from '@/lib/admin/settings-schema'
 import type { EmailSettings } from '@/lib/admin/types'
 
 export function EmailSettingsSection({ form }: { form: SectionForm<EmailSettings> }) {
@@ -21,6 +22,7 @@ export function EmailSettingsSection({ form }: { form: SectionForm<EmailSettings
           error={form.errors.dailySendLimit}
         >
           <NumberInput
+            {...SETTING_RANGES.dailySendLimit}
             inputMode="numeric"
             value={form.values.dailySendLimit}
             onChange={(event) => form.set({ dailySendLimit: event.target.value })}
@@ -33,6 +35,7 @@ export function EmailSettingsSection({ form }: { form: SectionForm<EmailSettings
           error={form.errors.retryDelayMinutes}
         >
           <NumberInput
+            {...SETTING_RANGES.retryDelayMinutes}
             inputMode="numeric"
             value={form.values.retryDelayMinutes}
             onChange={(event) => form.set({ retryDelayMinutes: event.target.value })}

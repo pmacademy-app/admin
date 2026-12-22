@@ -34,6 +34,7 @@ vi.mock('@/lib/admin/route-failure', () => ({ logAdminRouteFailure: vi.fn(async 
 import { POST as reviewCapstone } from '@/app/api/admin/capstones/[id]/review/route'
 import { PATCH as changeFeedback } from '@/app/api/admin/feedback/[id]/route'
 import { PATCH as reviewFellow } from '@/app/api/admin/fellow-requests/[id]/route'
+import { POST as setBadge } from '@/app/api/admin/users/[id]/portfolio-verification/route'
 import { logAdminRouteFailure } from '@/lib/admin/route-failure'
 import { AdminConsoleService } from '@/lib/admin/service'
 
@@ -123,6 +124,51 @@ describe('capstone review', () => {
     })
     expect(row().status).toBe('submitted')
     expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  // A tab left open still shows the capstone as it was before someone else decided.
+  describe('from a tab that is out of date', () => {
+    const askForChanges = { action: 'request_changes', scores, feedback: 'Add the metrics.', expectedSubmittedAt: SUBMITTED }
+
+    it.each([
+      ['its status', { expectedStatus: 'submitted' }],
+      ['whether it is published', { expectedIsPublic: false }],
+    ])('does not undo an approval when the tab is wrong about %s', async (_what, expected) => {
+      await call(reviewCapstone, 'POST', ID, approve)
+      const approved = { ...row() }
+      vi.clearAllMocks()
+
+      const result = await call(reviewCapstone, 'POST', ID, { ...askForChanges, ...expected })
+
+      expect(result).toMatchObject({ status: 409, body: { code: 'CONFLICT', current: { status: 'reviewed', isPublic: true } } })
+      expect(row()).toEqual(approved)
+      expect(row().is_public).toBe(true)
+      for (const effect of [dispatch, logAdminAction, revalidateLearner]) expect(effect).not.toHaveBeenCalled()
+    })
+
+    it('does not publish what someone else kept private', async () => {
+      row().is_public = true
+      row().status = 'reviewed'
+      await call(reviewCapstone, 'POST', ID, { ...askForChanges, expectedStatus: 'reviewed', expectedIsPublic: true })
+
+      const result = await call(reviewCapstone, 'POST', ID, { ...approve, expectedStatus: 'reviewed', expectedIsPublic: true })
+
+      expect(result).toMatchObject({ status: 409, body: { current: { isPublic: false } } })
+      expect(row().is_public).toBe(false)
+    })
+
+    it('reviews as before when the tab is right', async () => {
+      const first = await call(reviewCapstone, 'POST', ID, { ...approve, expectedStatus: 'submitted', expectedIsPublic: false })
+      const second = await call(reviewCapstone, 'POST', ID, { ...askForChanges, expectedStatus: 'reviewed', expectedIsPublic: true })
+      expect([first.status, second.status]).toEqual([200, 200])
+      expect(row().is_public).toBe(false)
+    })
+
+    it('refuses an expectation it cannot check', async () => {
+      expect((await call(reviewCapstone, 'POST', ID, { ...approve, expectedStatus: 'published' })).status).toBe(400)
+      expect((await call(reviewCapstone, 'POST', ID, { ...approve, expectedIsPublic: 'no' })).status).toBe(400)
+      expect(row().status).toBe('submitted')
+    })
   })
 
   it('still allows a second review of a reviewed capstone', async () => {
@@ -346,6 +392,54 @@ describe('testimonials and feedback', () => {
     expect(testimonial()).toMatchObject({ content: 'Really great', status: 'approved', is_published: true })
   })
 
+  describe('from a tab that is out of date', () => {
+    it('does not take a published testimonial off the site', async () => {
+      await call(changeFeedback, 'PATCH', ID, { action: 'publish' })
+      const published = { ...testimonial() }
+      vi.clearAllMocks()
+
+      const results = [
+        await call(changeFeedback, 'PATCH', ID, { action: 'reject', expectedStatus: 'pending', expectedIsPublished: false }),
+        await call(changeFeedback, 'PATCH', ID, { action: 'reject', expectedStatus: 'pending' }),
+        await call(changeFeedback, 'PATCH', ID, { action: 'edit', updatedContent: 'x', expectedIsPublished: false }),
+      ]
+
+      for (const result of results) {
+        expect(result).toMatchObject({
+          status: 409,
+          body: { success: false, code: 'CONFLICT', current: { status: 'approved', isPublished: true } },
+        })
+      }
+      expect(testimonial()).toEqual(published)
+      expect(logAdminAction).not.toHaveBeenCalled()
+      expect(revalidateLearner).not.toHaveBeenCalled()
+    })
+
+    it('does not publish a testimonial someone else rejected', async () => {
+      await call(changeFeedback, 'PATCH', ID, { action: 'reject' })
+      const result = await call(changeFeedback, 'PATCH', ID, { action: 'publish', expectedStatus: 'pending', expectedIsPublished: false })
+      expect(result).toMatchObject({ status: 409, body: { current: { status: 'rejected', isPublished: false } } })
+      expect(testimonial()).toMatchObject({ status: 'rejected', is_published: false })
+    })
+
+    it('does not put feedback back to an earlier status', async () => {
+      await call(changeFeedback, 'PATCH', ID, { action: 'update_status', status: 'resolved', expectedStatus: 'new' })
+      vi.clearAllMocks()
+      const result = await call(changeFeedback, 'PATCH', ID, { action: 'update_status', status: 'reviewed', expectedStatus: 'new' })
+      expect(result).toMatchObject({ status: 409, body: { code: 'CONFLICT', current: { status: 'resolved' } } })
+      expect(state.db.tables.user_feedback[0].status).toBe('resolved')
+      expect(logAdminAction).not.toHaveBeenCalled()
+    })
+
+    it('saves when the tab is right, and answers 404 when the item is gone', async () => {
+      const publish = { action: 'publish', expectedStatus: 'pending', expectedIsPublished: false }
+      expect((await call(changeFeedback, 'PATCH', ID, publish)).status).toBe(200)
+      expect((await call(changeFeedback, 'PATCH', MISSING, publish)).status).toBe(404)
+      const resolve = { action: 'update_status', status: 'resolved', expectedStatus: 'new' }
+      expect((await call(changeFeedback, 'PATCH', MISSING, resolve)).status).toBe(404)
+    })
+  })
+
   it('reports an item that no longer exists instead of success', async () => {
     const results = await Promise.all([
       call(changeFeedback, 'PATCH', MISSING, { action: 'publish' }),
@@ -379,6 +473,49 @@ describe('testimonials and feedback', () => {
   it('reports a failed write', async () => {
     state.db.failing.set('testimonials', { message: 'timeout' })
     expect((await call(changeFeedback, 'PATCH', ID, { action: 'approve' })).status).toBe(500)
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+})
+
+describe('the "Profile complete" badge', () => {
+  const user = () => state.db.tables.users[0]
+  const set = (body: unknown, id = 'learner-1') => call(setBadge, 'POST', id, body)
+
+  beforeEach(() => {
+    state.db = new CappedDb({ users: [learner({ portfolio_verification_override: null })] })
+  })
+
+  it.each([
+    ['rejected', 'verified', null],
+    ['verified', null, 'rejected'],
+    [null, 'rejected', 'verified'],
+  ])('stays %s when a tab that is out of date asks for %s', async (stored, override, expectedOverride) => {
+    user().portfolio_verification_override = stored
+
+    const result = await set({ override, expectedOverride })
+
+    expect(result).toMatchObject({ status: 409, body: { success: false, code: 'CONFLICT', current: { override: stored } } })
+    expect(user().portfolio_verification_override).toBe(stored)
+    expect(logAdminAction).not.toHaveBeenCalled()
+    expect(revalidateLearner).not.toHaveBeenCalled()
+  })
+
+  it('changes when the tab is right, and when it does not say what it showed', async () => {
+    expect(await set({ override: 'verified', expectedOverride: null })).toEqual({
+      status: 200,
+      body: { success: true, targetUserId: 'learner-1', override: 'verified' },
+    })
+    expect((await set({ override: 'rejected', expectedOverride: 'verified' })).status).toBe(200)
+    expect((await set({ override: null })).status).toBe(200)
+    expect(user().portfolio_verification_override).toBeNull()
+    expect(logAdminAction).toHaveBeenCalledTimes(3)
+  })
+
+  it('refuses a value it does not know, and reports a failed write', async () => {
+    expect((await set({ override: 'verified', expectedOverride: 'maybe' })).status).toBe(400)
+    expect((await set({ override: 'verified', expectedOverride: null }, 'nobody')).status).toBe(500)
+    state.db.failing.set('users', { message: 'timeout' })
+    expect((await set({ override: 'verified', expectedOverride: null })).status).toBe(500)
     expect(logAdminAction).not.toHaveBeenCalled()
   })
 })

@@ -63,6 +63,17 @@ describe('cron heartbeats', () => {
     expect(stateOf(rows, 'retry-failed')).toBe('manual')
   })
 
+  it('knows how long the last run took, and never guesses it', () => {
+    const tookOf = (extra: object) =>
+      resolveCronHealth([beat('cleanup', 'healthy', 1, extra)], NOW).find((j) => j.job === 'cleanup')?.lastDurationMs
+    expect(tookOf({ last_duration_ms: 4200 })).toBe(4200)
+    expect(tookOf({ last_duration_ms: 0 })).toBe(0)
+    expect(tookOf({})).toBeNull()
+    expect(tookOf({ last_duration_ms: '4200' })).toBeNull()
+    expect(tookOf({ last_duration_ms: -5 })).toBeNull()
+    expect(resolveCronHealth([], NOW).every((j) => j.lastDurationMs === null)).toBe(true)
+  })
+
   it('treats an unreadable heartbeat as never run', () => {
     expect(stateOf([{ key: 'cron_heartbeat:cleanup', value: 'oops' }], 'cleanup')).toBe('never')
   })

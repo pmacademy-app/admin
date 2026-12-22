@@ -3,7 +3,7 @@ import { fetchAllRows } from '@/lib/db/pagination'
 import { readIgnoredFingerprints } from './monitoring-ignore-service'
 import { ATTENTION_WINDOW_DAYS, attentionSinceIso, rowNeedsAttention } from './ops-signals'
 import { logAdminRouteFailure } from './route-failure'
-import type { AdminAlertSummary, AdminErrorGroup, AdminErrorGroupResult } from './types'
+import type { AdminAlertSummary, AdminErrorGroup, AdminErrorGroupResult, AdminOldAlertCount } from './types'
 
 /**
  * `system_errors` seen as error groups: every row that shares a fingerprint is one problem.
@@ -63,8 +63,12 @@ export interface ErrorGroupFilters {
   release?: string
   q?: string
   showIgnored?: boolean
+  /** Only what the sidebar badge counts. */
+  needsAttention?: boolean
   page?: number
   pageSize?: number
+  /** Numbers of days to count old open groups for. Counts every group and filters nothing. */
+  countOlderThanDays?: number[]
 }
 
 const ROW_COLUMNS =
@@ -166,6 +170,17 @@ function summarizeGroups(groups: readonly AdminErrorGroup[]): AdminAlertSummary 
   return summary
 }
 
+const daysAgoIso = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString()
+
+/** Open groups that nothing has added to since the cutoff, ignored ones included. */
+const openNotSeenSince = (groups: readonly AdminErrorGroup[], cutoffIso: string): AdminErrorGroup[] =>
+  groups.filter((group) => group.status !== 'resolved' && isBefore(group.lastSeen, cutoffIso))
+
+function countOldGroups(groups: readonly AdminErrorGroup[], days: number): AdminOldAlertCount {
+  const old = openNotSeenSince(groups, daysAgoIso(days))
+  return { days, groups: old.length, ignored: old.filter((group) => group.ignored).length }
+}
+
 /** The ignore list, or an empty one marked unavailable: hiding nothing beats hiding the list. */
 async function readIgnoreList(supabase: ServiceClient): Promise<{ available: boolean; fingerprints: Set<string> }> {
   try {
@@ -199,9 +214,13 @@ export async function listErrorGroups(filters: ErrorGroupFilters): Promise<Admin
       (!filters.release || row.release === filters.release)
   )
   const matching = groupErrorRows(wanted, ignoreList.fingerprints).filter(
-    (group) => matchesStatus(group, filters.status) && (!filters.q || matchesSearch(group, filters.q))
+    (group) =>
+      matchesStatus(group, filters.status) &&
+      (!filters.needsAttention || group.needsAttention) &&
+      (!filters.q || matchesSearch(group, filters.q))
   )
   const visible = filters.showIgnored ? matching : matching.filter((group) => !group.ignored)
+  const everyGroup = groupErrorRows(rows, ignoreList.fingerprints)
 
   const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 25))
   const totalPages = Math.max(1, Math.ceil(visible.length / pageSize))
@@ -214,7 +233,10 @@ export async function listErrorGroups(filters: ErrorGroupFilters): Promise<Admin
     pageSize,
     totalPages,
     ignoredHidden: matching.length - visible.length,
-    summary: summarizeGroups(groupErrorRows(rows, ignoreList.fingerprints)),
+    summary: summarizeGroups(everyGroup),
+    ...(filters.countOlderThanDays && {
+      olderThan: filters.countOlderThanDays.map((days) => countOldGroups(everyGroup, days)),
+    }),
     ...(ignoreList.available ? {} : { ignoreListUnavailable: true }),
   }
 }
@@ -232,12 +254,9 @@ export interface StatusChangeResult {
 const chunk = <T,>(items: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size))
 
-/** Groups with an open row that nothing has added to since the cutoff. */
 async function staleFingerprints(supabase: ServiceClient, cutoffIso: string): Promise<string[]> {
-  const rows = await readErrorRows(supabase)
-  return groupErrorRows(rows, new Set())
-    .filter((group) => group.status !== 'resolved' && isBefore(group.lastSeen, cutoffIso))
-    .map((group) => group.fingerprint)
+  const groups = groupErrorRows(await readErrorRows(supabase), new Set())
+  return openNotSeenSince(groups, cutoffIso).map((group) => group.fingerprint)
 }
 
 async function existingFingerprints(
@@ -316,8 +335,7 @@ export async function setErrorGroupStatus(
   status: ErrorStatusKey
 ): Promise<StatusChangeResult> {
   const supabase = createServiceRoleClient()
-  const cutoffIso =
-    'olderThanDays' in target ? new Date(Date.now() - target.olderThanDays * DAY_MS).toISOString() : null
+  const cutoffIso = 'olderThanDays' in target ? daysAgoIso(target.olderThanDays) : null
   const fingerprints = cutoffIso
     ? await staleFingerprints(supabase, cutoffIso)
     : 'id' in target

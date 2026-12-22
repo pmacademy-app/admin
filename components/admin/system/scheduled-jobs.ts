@@ -1,5 +1,6 @@
 import type { AdminTone } from '@/components/admin/ui/tones'
 import type { CronJobHealth, CronJobState } from '@/lib/admin/cron-jobs'
+import { EMPTY_VALUE } from '@/lib/admin/format'
 
 /** What a run by hand does, for the confirmation. A job that is not here gets no button. */
 export const RUN_NOW_EFFECT: Readonly<Record<string, string>> = {
@@ -25,4 +26,13 @@ export function howOften({ intervalMinutes }: Pick<CronJobHealth, 'intervalMinut
   if (intervalMinutes === 60) return 'Every hour'
   if (intervalMinutes === 24 * 60) return 'Every day'
   return `Every ${intervalMinutes} minutes`
+}
+
+/** How long the last run took: "Under 1 s", "4 s" or "2 min 5 s". */
+export function howLong({ lastDurationMs }: Pick<CronJobHealth, 'lastDurationMs'>): string {
+  if (lastDurationMs === null) return EMPTY_VALUE
+  if (lastDurationMs < 1000) return 'Under 1 s'
+  const total = Math.round(lastDurationMs / 1000)
+  const [minutes, seconds] = [Math.floor(total / 60), total % 60]
+  return [minutes && `${minutes} min`, seconds && `${seconds} s`].filter(Boolean).join(' ')
 }

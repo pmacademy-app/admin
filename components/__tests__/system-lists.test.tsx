@@ -103,19 +103,22 @@ afterEach(async () => {
 })
 
 describe('Alerts', () => {
-  it('opens on every group that needs attention, however many pages they are on', async () => {
-    serve((query) =>
-      query.get('page') === '2'
-        ? json(page([group(3)], { page: 2, totalPages: 2, summary: summary(2, 3) }))
-        : json(page([group(1), group(2, { needsAttention: false })], { totalPages: 2, summary: summary(2, 3) }))
-    )
+  it('opens on the alerts that need attention, one page per request', async () => {
+    serve((query) => {
+      const number = Number(query.get('page'))
+      return json(page([group(number)], { page: number, total: 120, totalPages: 3, summary: summary(120, 300) }))
+    })
     await show(<AdminSystemAlertsView />, 'tab=alerts')
 
-    expect(requests[0].url.searchParams.get('status')).toBe('new')
-    expect(rows()).toHaveLength(2)
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url.search).toBe('?needsAttention=true&page=1&pageSize=50')
+    expect(document.body.textContent).toContain('120 need attention. 300 open in all')
+
+    await click(button('Page 3'))
+    await wait(20)
+    expect(requests).toHaveLength(2)
+    expect(requests[1].url.search).toBe('?needsAttention=true&page=3&pageSize=50')
     expect(rows().join()).toContain('Problem 3')
-    expect(rows().join()).not.toContain('Problem 2')
-    expect(document.body.textContent).toContain('2 need attention. 3 open in all')
   })
 
   it('resolves the selected alerts at once, then refreshes the sidebar', async () => {
@@ -172,20 +175,30 @@ describe('Alerts', () => {
   })
 
   it('says how many alerts are old before it resolves them', async () => {
-    const open = [group(1), group(2, { lastSeen: daysAgo(40) }), group(3, { lastSeen: daysAgo(100), severity: 'warning' })]
-    serve((_query, init) =>
-      init?.method === 'PATCH'
-        ? json({ success: true, status: 'resolved', matchedGroups: 1, changedGroups: 1, changedRows: 4 })
-        : json(page(open))
-    )
+    serve((query, init) => {
+      if (init?.method === 'PATCH') {
+        return json({ success: true, status: 'resolved', matchedGroups: 1, changedGroups: 1, changedRows: 4 })
+      }
+      const days = (query.get('countOlderThanDays') ?? '').split(',').map(Number)
+      const olderThan = days.map((n) => ({ days: n, groups: n > 60 ? 0 : n === 60 ? 1 : 4030, ignored: n < 60 ? 12 : 0 }))
+      return json(page([group(1)], { olderThan }))
+    })
     await show(<AdminSystemAlertsView />, 'tab=alerts')
     await click(button('Resolve old alerts'))
     await wait(20)
-    expect(requests.at(-1)?.url.searchParams.get('showIgnored')).toBe('true')
-    expect(one('[role="alertdialog"]').textContent).toContain('2 alerts of 3 open will be resolved.')
+    // Counted by the server, in one request, by the rule that resolves them.
+    expect(requests).toHaveLength(2)
+    expect(requests[1].url.searchParams.get('countOlderThanDays')).toBe('7,14,30,60,90')
+    const dialog = one('[role="alertdialog"]')
+    expect(dialog.textContent).toContain('4,030 alerts will be resolved, including 12 ignored alerts.')
+    expect(dialog.textContent).toContain('60 days (1 alert)')
 
-    await choose('Not seen for', '7')
+    await choose('Not seen for', '90')
+    expect(dialog.textContent).toContain('No open alert is that old.')
+    expect(button('Resolve').disabled).toBe(true)
+
     await choose('Not seen for', '60')
+    expect(dialog.textContent).toContain('1 alert will be resolved.')
     await click(button('Resolve 1 alert'))
     await wait(20)
     expect(patches()[0].body).toEqual({ olderThanDays: 60, status: 'resolved' })
@@ -193,7 +206,7 @@ describe('Alerts', () => {
   })
 
   it('cannot resolve old alerts it could not count', async () => {
-    serve((query) => (query.get('status') === 'open' ? failure('No.') : json(page([group(1)]))))
+    serve((query) => (query.has('countOlderThanDays') ? failure('No.') : json(page([group(1)]))))
     await show(<AdminSystemAlertsView />, 'tab=alerts')
     await click(button('Resolve old alerts'))
     await wait(20)

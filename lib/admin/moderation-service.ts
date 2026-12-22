@@ -266,12 +266,24 @@ export type CapstoneReviewOutcome =
   | { status: 'conflict'; current: CapstoneReviewState }
   | { status: 'failed' }
 
+/** The capstone as the admin saw it when they decided. What is left out is not checked. */
+export interface ExpectedCapstone {
+  expectedSubmittedAt?: string
+  expectedStatus?: string
+  expectedIsPublic?: boolean
+}
+
 const toReviewState = (row: CapstoneForReview): CapstoneReviewState => ({
   status: row.status,
   isPublic: row.is_public === true,
   submittedAt: row.submitted_at,
   reviewedAt: row.reviewed_at,
 })
+
+const isAsExpected = (now: CapstoneReviewState, expected: ExpectedCapstone): boolean =>
+  (expected.expectedSubmittedAt === undefined || Date.parse(expected.expectedSubmittedAt) === Date.parse(now.submittedAt)) &&
+  (expected.expectedStatus === undefined || expected.expectedStatus === now.status) &&
+  (expected.expectedIsPublic === undefined || expected.expectedIsPublic === now.isPublic)
 
 export class ModerationService {
   /** Resolves learner display names for a set of user ids (targeted, bounded query). */
@@ -486,9 +498,7 @@ export class ModerationService {
       action: 'approve' | 'reject' | 'request_changes'
       scores?: Record<string, number>
       feedback?: string
-      /** When the version the admin read was submitted. A newer version is never reviewed unseen. */
-      expectedSubmittedAt?: string
-    }
+    } & ExpectedCapstone
   ): Promise<CapstoneReviewOutcome> {
     const supabase = createServiceRoleClient()
     const { action } = review
@@ -496,9 +506,8 @@ export class ModerationService {
       const read = await this.readCapstoneForReview(supabase, submissionId)
       if (!read) return { status: 'not_found' }
       const { current, stored } = read
-      if (review.expectedSubmittedAt && Date.parse(review.expectedSubmittedAt) !== Date.parse(current.submitted_at)) {
-        return { status: 'conflict', current: toReviewState(current) }
-      }
+      const now = toReviewState(current)
+      if (!isAsExpected(now, review)) return { status: 'conflict', current: now }
 
       // A review always leaves status 'reviewed', so a 'submitted' row is a revision nobody has
       // reviewed yet, even when it still carries reviewed_at (a resubmission saved before the

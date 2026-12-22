@@ -13,6 +13,7 @@ import { LearningSettingsSection } from '@/components/admin/settings/LearningSet
 import { NotificationSettingsSection } from '@/components/admin/settings/NotificationSettingsSection'
 import { OnboardingSettingsSection } from '@/components/admin/settings/OnboardingSettingsSection'
 import { ProductSettingsSection } from '@/components/admin/settings/ProductSettingsSection'
+import { accessQuestion, type AccessQuestion } from '@/components/admin/settings/access-question'
 import { useLeaveGuard } from '@/components/admin/settings/use-leave-guard'
 import {
   useSettingsForms,
@@ -81,6 +82,16 @@ export function SettingsWorkspace({ data, failedSections = [] }: SettingsWorkspa
   const isUnsaved = (id: SettingsSectionKey) => id in forms && forms[id as FormSection].isDirty
   const { leavingTo, stay } = useLeaveGuard(TABS.some((tab) => isUnsaved(tab.id)))
 
+  const [isAsking, setIsAsking] = useState(false)
+  // Kept while the dialog is open: the changes it is about are gone once they are saved.
+  const [question, setQuestion] = useState<AccessQuestion>({ title: '' })
+  const askOrSaveProduct = async () => {
+    const needed = accessQuestion(forms.product.changes)
+    if (!needed) return forms.product.save()
+    setQuestion(needed)
+    setIsAsking(true)
+  }
+
   const [flags, setFlags] = useState(data['feature-flags'])
   const [loadedFlags, setLoadedFlags] = useState(flags)
   if (data['feature-flags'] !== loadedFlags) {
@@ -116,7 +127,7 @@ export function SettingsWorkspace({ data, failedSections = [] }: SettingsWorkspa
         ) : (
           // The margin keeps the field in focus clear of the save bar over the bottom of the page.
           <div className="[&_:is(input,textarea)]:scroll-mb-44 md:[&_:is(input,textarea)]:scroll-mb-28">
-            {active === 'product' && <ProductSettingsSection form={forms.product} />}
+            {active === 'product' && <ProductSettingsSection form={{ ...forms.product, save: askOrSaveProduct }} />}
             {active === 'learning' && <LearningSettingsSection form={forms.learning} />}
             {active === 'email' && <EmailSettingsSection form={forms.email} />}
             {active === 'notifications' && <NotificationSettingsSection />}
@@ -132,6 +143,7 @@ export function SettingsWorkspace({ data, failedSections = [] }: SettingsWorkspa
           </div>
         )}
       </AdminTabPanel>
+      <AdminConfirmDialog {...question} open={isAsking} onOpenChange={setIsAsking} onConfirm={forms.product.save} />
       <AdminConfirmDialog
         open={leavingTo !== null}
         onOpenChange={stay}

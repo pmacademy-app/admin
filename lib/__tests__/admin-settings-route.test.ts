@@ -24,6 +24,7 @@ vi.mock('@/lib/admin/guard', () => ({
 vi.mock('@/lib/learner-revalidate', () => ({ revalidateLearner }))
 
 import { GET, PATCH } from '@/app/api/admin/settings/route'
+import { SETTING_RANGES, parseSettingsChange, type EditableSettingsSection } from '@/lib/admin/settings-schema'
 
 interface Body {
   success: boolean
@@ -93,6 +94,21 @@ beforeEach(() => {
         },
       }),
     })
+  })
+})
+
+describe('setting ranges', () => {
+  const sectionOf = (key: string) =>
+    (['product', 'learning', 'email', 'notifications'] as EditableSettingsSection[]).find((section) => {
+      const parsed = parseSettingsChange(section, { [key]: Number.NaN }, {})
+      return !parsed.ok && !parsed.error.startsWith('Unknown setting')
+    })
+
+  it.each(Object.entries(SETTING_RANGES))('%s takes both ends of its range and nothing outside', (key, { min, max }) => {
+    const section = sectionOf(key)!
+    const accepts = (value: number) => parseSettingsChange(section, { [key]: value }, {}).ok
+    expect([min, max].map(accepts)).toEqual([true, true])
+    expect([min - 1, max + 1].map(accepts)).toEqual([false, false])
   })
 })
 

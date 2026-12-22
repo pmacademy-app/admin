@@ -13,6 +13,9 @@ const reviewBodySchema = capstoneReviewSchema.and(
   z.object({
     /** The `submittedAt` of the version on screen, so a newer one is never reviewed unseen. */
     expectedSubmittedAt: z.iso.datetime({ offset: true }).optional(),
+    /** The state on screen, so a decision someone else made since is never undone unseen. */
+    expectedStatus: z.enum(['draft', 'submitted', 'reviewed']).optional(),
+    expectedIsPublic: z.boolean().optional(),
   })
 )
 

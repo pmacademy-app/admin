@@ -233,6 +233,72 @@ describe('GET /api/admin/system/alerts', () => {
     seed([])
     expect((await list('?status=closed')).status).toBe(400)
   })
+
+  describe('with thousands of rows', () => {
+    // 130 recent errors, a backlog of 1,040 old ones, 65 warnings, and a problem on the ignore list.
+    const crowd = () => [
+      ...Array.from({ length: 1_300 }, (_, i) => errorRow(`recent-${i % 130}`, 1 + (i % 20) / 4)),
+      ...Array.from({ length: 1_040 }, (_, i) => errorRow(`old-${i}`, 20.5 + (i % 40))),
+      ...Array.from({ length: 65 }, (_, i) => errorRow(`warning-${i}`, 40, { severity: 'warning' })),
+      errorRow('ignored', 50),
+    ]
+    const badge = async () => (await loadOpsSignals()).attention.systemAlerts
+
+    it('lists exactly the alerts the sidebar badge counts', async () => {
+      seed(crowd(), ['ignored'])
+
+      const pages = await Promise.all([1, 2, 3].map((page) => list(`?needsAttention=true&page=${page}&pageSize=50`)))
+
+      expect(await badge()).toBe(130)
+      for (const { body } of pages) {
+        expect(body).toMatchObject({ total: 130, totalPages: 3, summary: { needsAttention: 130 } })
+      }
+      const groups = pages.flatMap(({ body }) => body.groups as Array<{ fingerprint: string; needsAttention: boolean }>)
+      expect(new Set(groups.map((group) => group.fingerprint)).size).toBe(130)
+      expect(groups.every((group) => group.needsAttention)).toBe(true)
+    })
+
+    it('counts old alerts the way resolving them does, and that leaves the badge alone', async () => {
+      seed(crowd(), ['ignored'])
+
+      const { body } = await list('?countOlderThanDays=7,45,90&pageSize=1')
+
+      expect(body.olderThan).toEqual([
+        { days: 7, groups: 1_106, ignored: 1 },
+        { days: 45, groups: 391, ignored: 1 },
+        { days: 90, groups: 0, ignored: 0 },
+      ])
+      const resolved = await patch({ olderThanDays: 45, status: 'resolved' })
+      expect(resolved.body.changedGroups).toBe(body.olderThan[1].groups)
+
+      const after = (await list('?countOlderThanDays=7,45')).body
+      expect(after.olderThan[0].groups).toBe(body.olderThan[0].groups - body.olderThan[1].groups)
+      expect(after.olderThan[1].groups).toBe(0)
+      expect(after.summary.needsAttention).toBe(130)
+      expect(await badge()).toBe(130)
+    })
+  })
+
+  it('applies the other filters to the alerts that need attention', async () => {
+    seed([errorRow('crit', 1, { severity: 'critical' }), errorRow('err', 1), errorRow('ignored', 1)], ['ignored'])
+    const found = async (query: string) =>
+      (await list(query)).body.groups.map((g: { fingerprint: string }) => g.fingerprint).sort()
+
+    expect(await found('?needsAttention=true&severity=critical')).toEqual(['crit'])
+    expect(await found('?needsAttention=true&status=all&showIgnored=true')).toEqual(['crit', 'err'])
+    expect(await found('?needsAttention=true&q=nothing')).toEqual([])
+    expect(await found('?needsAttention=false')).toEqual(['crit', 'err'])
+  })
+
+  it('counts old alerts only when asked, and only for whole numbers of days', async () => {
+    seed([errorRow('a', 10)])
+    expect((await list()).body).not.toHaveProperty('olderThan')
+    for (const days of ['0', '7,', 'week', '1.5', '9999', Array(11).fill(7).join()]) {
+      const { status, body } = await list(`?countOlderThanDays=${days}`)
+      expect(status, days).toBe(400)
+      expect(body.error).toBe('Give up to 10 numbers of days to count for, like 7,30.')
+    }
+  })
 })
 
 describe('PATCH /api/admin/system/alerts', () => {

@@ -1,14 +1,15 @@
 /**
  * Prodily Builders: the shared contribution contract.
  *
- * One pure module used by the public form, the public API route and the admin
- * console (admin keeps a copy refreshed by `npm run sync:web`). It holds the
- * contribution types, the statuses and their allowed transitions, the reason rules,
- * the credit preferences and the submit schema. No server-only imports here.
+ * One pure module with the contribution types, the statuses and their allowed
+ * transitions, the reason rules, the credit preferences and the submit schema. No
+ * server-only imports here.
  *
- * The SQL side (supabase/migrations/pending-approval/20261130000001_builder_contributions.sql)
- * repeats the type, status, credit and transition lists in CHECK constraints and in
- * the status RPC. Change both together.
+ * Only the admin console uses it today. The web repo has no public form, API route or
+ * migration for Builders yet (December 2026), so this is the original and `npm run
+ * sync:web` leaves it alone. A form built there has to use the same types and rules, and
+ * the CHECK constraints and status RPC of its migration have to repeat the type, status,
+ * credit and transition lists.
  */
 import { z } from 'zod'
 
@@ -171,7 +172,7 @@ const optionalUrl = z
   .transform((v) => stripControlChars(v))
 
 /**
- * The body of POST /api/builders/contributions, used by the form and the route.
+ * What a public form sends to create a contribution. The route for it does not exist yet.
  * `website` is the honeypot: real visitors never see it, so it must stay empty.
  */
 export const contributionSubmitSchema = z

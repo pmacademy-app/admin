@@ -59,7 +59,18 @@ const TESTIMONIAL_CHANGES: Record<TestimonialAction, { status?: string; is_publi
 export type TestimonialOutcome =
   | { status: 'ok'; testimonialStatus: string; isPublished: boolean; learnerCachePurged: boolean }
   | { status: 'not_found' }
+  /** Someone else decided since the list was loaded. Nothing was changed. */
+  | { status: 'conflict'; current: TestimonialState }
   | { status: 'failed' }
+
+export interface TestimonialState {
+  status: string
+  isPublished: boolean
+}
+
+export type FeedbackStatusOutcome =
+  | { status: 'ok' | 'not_found' | 'failed' }
+  | { status: 'conflict'; current: { status: string } }
 
 export interface AdminPrivateFeedbackItem {
   id: string
@@ -261,14 +272,20 @@ export class FeedbackAdminService {
     }
   }
 
-  /** Applies one moderation action to a testimonial, and refreshes the learner site's copy. */
+  /**
+   * Applies one moderation action to a testimonial, and refreshes the learner site's copy.
+   * `expected` is what the admin was looking at. When it is given, nothing changes unless the
+   * testimonial is still like that.
+   */
   public static async moderateTestimonial(
     adminUserId: string,
     adminEmail: string,
     testimonialId: string,
     action: TestimonialAction,
-    updatedContent?: string
+    updatedContent?: string,
+    expected: Partial<TestimonialState> = {}
   ): Promise<TestimonialOutcome> {
+    const supabase = createServiceRoleClient()
     const content = updatedContent?.trim()
     const change = {
       ...TESTIMONIAL_CHANGES[action],
@@ -277,17 +294,24 @@ export class FeedbackAdminService {
       reviewed_at: new Date().toISOString(),
     }
 
-    const { data, error } = await createServiceRoleClient()
+    let update = supabase
       .from('testimonials')
       .update(change as import('@/lib/supabase').TablesUpdate<'testimonials'>)
       .eq('id', testimonialId)
-      .select('status, is_published')
+    if (expected.status !== undefined) update = update.eq('status', expected.status)
+    if (expected.isPublished !== undefined) update = update.eq('is_published', expected.isPublished)
+    const { data, error } = await update.select('status, is_published')
     if (error) {
       console.error('[FeedbackAdminService] Error moderating testimonial:', error)
       return { status: 'failed' }
     }
     const saved = (data ?? [])[0] as { status: string; is_published: boolean } | undefined
-    if (!saved) return { status: 'not_found' }
+    if (!saved) {
+      const now = await supabase.from('testimonials').select('status, is_published').eq('id', testimonialId).maybeSingle()
+      if (now.error) return { status: 'failed' }
+      if (!now.data) return { status: 'not_found' }
+      return { status: 'conflict', current: { status: now.data.status, isPublished: now.data.is_published } }
+    }
 
     await logAdminAction(adminUserId, adminEmail, `testimonial_${action}`, 'testimonial', testimonialId, {
       action,
@@ -420,23 +444,29 @@ export class FeedbackAdminService {
     }
   }
 
-  /** Sets the status of one piece of private feedback and records it in the audit log. */
+  /**
+   * Sets the status of one piece of private feedback and records it in the audit log. With
+   * `expectedStatus`, only when that is still its status.
+   */
   public static async updateFeedbackStatus(
     adminUserId: string,
     adminEmail: string,
     feedbackId: string,
-    status: FeedbackStatus
-  ): Promise<{ status: 'ok' | 'not_found' | 'failed' }> {
-    const { data, error } = await createServiceRoleClient()
-      .from('user_feedback')
-      .update({ status })
-      .eq('id', feedbackId)
-      .select('id')
+    status: FeedbackStatus,
+    expectedStatus?: string
+  ): Promise<FeedbackStatusOutcome> {
+    const supabase = createServiceRoleClient()
+    const update = supabase.from('user_feedback').update({ status }).eq('id', feedbackId)
+    const { data, error } = await (expectedStatus === undefined ? update : update.eq('status', expectedStatus)).select('id')
     if (error) {
       console.error('[FeedbackAdminService] Error updating feedback status:', error)
       return { status: 'failed' }
     }
-    if ((data ?? []).length === 0) return { status: 'not_found' }
+    if ((data ?? []).length === 0) {
+      const now = await supabase.from('user_feedback').select('status').eq('id', feedbackId).maybeSingle()
+      if (now.error) return { status: 'failed' }
+      return now.data ? { status: 'conflict', current: { status: now.data.status } } : { status: 'not_found' }
+    }
 
     await logAdminAction(adminUserId, adminEmail, `feedback_status_${status}`, 'feedback', feedbackId, { status })
     return { status: 'ok' }

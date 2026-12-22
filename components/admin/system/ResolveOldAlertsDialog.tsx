@@ -2,30 +2,32 @@
 
 import React from 'react'
 import { useAdminToast } from '@/components/admin/shell/admin-toast'
-import { ALERTS_URL, groupsNotSeenFor, readOpenGroups } from '@/components/admin/system/alert-groups'
+import { ALERTS_URL } from '@/components/admin/system/alert-groups'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminSelect } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
-import type { AdminErrorGroup } from '@/lib/admin/types'
-import type { AdminErrorStatusChangeResponse } from '@/lib/api/contracts/admin'
-import { formatNumber, pluralize } from '@/lib/admin/format'
+import type { AdminOldAlertCount } from '@/lib/admin/types'
+import type { AdminErrorStatusChangeResponse, AdminSystemAlertsResponse } from '@/lib/api/contracts/admin'
+import { pluralize } from '@/lib/admin/format'
 import { apiPatch } from '@/lib/api/client'
+import { apiFetcher } from '@/lib/api/hooks'
 
 const DAY_CHOICES = [7, 14, 30, 60, 90]
+const COUNTS_URL = `${ALERTS_URL}?countOlderThanDays=${DAY_CHOICES.join()}&pageSize=1`
 
-type OpenGroups = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; groups: AdminErrorGroup[]; at: number }
+type OldCounts = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; counts: AdminOldAlertCount[] }
 
-/** Counts what would be resolved while the dialog is open, so the number is never a guess. */
-function useOpenGroups(open: boolean) {
-  const [read, setRead] = React.useState<OpenGroups>({ state: 'loading' })
+/** Counts what would be resolved each time the dialog opens, so the number is never a guess. */
+function useOldAlertCounts(open: boolean) {
+  const [read, setRead] = React.useState<OldCounts>({ state: 'loading' })
   const [attempt, setAttempt] = React.useState(0)
 
   React.useEffect(() => {
     if (!open) return
     let current = true
-    readOpenGroups().then(
-      (groups) => current && setRead({ state: 'ready', groups, at: Date.now() }),
+    apiFetcher<AdminSystemAlertsResponse>(COUNTS_URL).then(
+      ({ olderThan }) => current && setRead(olderThan ? { state: 'ready', counts: olderThan } : { state: 'failed' }),
       () => current && setRead({ state: 'failed' })
     )
     return () => {
@@ -35,6 +37,12 @@ function useOpenGroups(open: boolean) {
   }, [open, attempt])
 
   return { read, retry: () => setAttempt((n) => n + 1) }
+}
+
+function whatHappens({ groups, ignored }: AdminOldAlertCount): string {
+  if (groups === 0) return 'No open alert is that old.'
+  const including = ignored > 0 ? `, including ${pluralize(ignored, 'ignored alert')}` : ''
+  return `${pluralize(groups, 'alert')} will be resolved${including}.`
 }
 
 /** Closes the backlog in one go: every open alert that has not come back for a while. */
@@ -49,9 +57,9 @@ export function ResolveOldAlertsDialog({
 }) {
   const { toast } = useAdminToast()
   const [days, setDays] = React.useState(30)
-  const { read, retry } = useOpenGroups(open)
+  const { read, retry } = useOldAlertCounts(open)
   const countFor = (choice: number) =>
-    read.state === 'ready' ? groupsNotSeenFor(read.groups, choice, read.at).length : null
+    read.state === 'ready' ? read.counts.find((count) => count.days === choice) : undefined
   const count = countFor(days)
 
   const resolve = async () => {
@@ -67,28 +75,20 @@ export function ResolveOldAlertsDialog({
       onOpenChange={onOpenChange}
       title="Resolve old alerts"
       description="Resolves every open alert that has not been seen for a while, including warnings and ignored ones. The filters on the page do not matter here. An alert opens again if the error comes back."
-      confirmLabel={count ? `Resolve ${pluralize(count, 'alert')}` : 'Resolve'}
-      confirmDisabled={!count}
+      confirmLabel={count?.groups ? `Resolve ${pluralize(count.groups, 'alert')}` : 'Resolve'}
+      confirmDisabled={!count?.groups}
       onConfirm={resolve}
     >
-      <AdminField
-        label="Not seen for"
-        hint={
-          read.state === 'loading'
-            ? 'Counting alerts…'
-            : count === 0
-              ? 'No open alert is that old.'
-              : count !== null && read.state === 'ready'
-                ? `${pluralize(count, 'alert')} of ${formatNumber(read.groups.length)} open will be resolved.`
-                : undefined
-        }
-      >
+      <AdminField label="Not seen for" hint={read.state === 'loading' ? 'Counting alerts…' : count && whatHappens(count)}>
         <AdminSelect value={days} onChange={(event) => setDays(Number(event.target.value))}>
-          {DAY_CHOICES.map((choice) => (
-            <option key={choice} value={choice}>
-              {choice} days{countFor(choice) === null ? '' : ` (${pluralize(countFor(choice) ?? 0, 'alert')})`}
-            </option>
-          ))}
+          {DAY_CHOICES.map((choice) => {
+            const old = countFor(choice)
+            return (
+              <option key={choice} value={choice}>
+                {choice} days{old && ` (${pluralize(old.groups, 'alert')})`}
+              </option>
+            )
+          })}
         </AdminSelect>
       </AdminField>
       {read.state === 'failed' && (

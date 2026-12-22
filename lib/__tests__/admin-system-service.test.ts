@@ -208,6 +208,14 @@ describe('service details', () => {
     expect(overview.services.find((service) => service.id === 'auth')).toMatchObject({ status: 'degraded', summary: 'Not reachable' })
   })
 
+  it('explains a status in the words the page uses for it', async () => {
+    connect(() => ({ data: [], count: 0 }), { auth: { admin: { listUsers: async () => ({ data: {}, error: null }) } } })
+    const { email, queue, ...rest } = await SystemService.getServiceDetails()
+    expect(email.note).toContain('Email needs a look when 5 or more sends fail in 24 hours')
+    expect(queue.note).toContain('The queue needs a look only when an email is still waiting 30 minutes after it was due.')
+    for (const { note } of [email, queue, ...Object.values(rest)]) expect(note ?? '').not.toMatch(/degraded|heartbeat/i)
+  })
+
   it('says when a card could not read its recent errors', async () => {
     connect((query) => (query.table === 'system_errors' && query.limit ? { data: null, error: { message: 'down' } } : { data: [], count: 0 }))
     const details = await SystemService.getServiceDetails()

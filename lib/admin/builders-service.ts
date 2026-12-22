@@ -1,9 +1,11 @@
 /**
- * Prodily Builders: the admin data layer for contributions from the public /builders form.
+ * Prodily Builders: the admin data layer for contributions from a public form.
  *
- * Reads and writes public.builder_contributions and public.builder_contribution_events
- * (migration 20261130000001_builder_contributions.sql in the web repo). Both tables have RLS
- * on with no policy, so everything here goes through the service-role client.
+ * Neither the form nor the tables exist yet (see "Builders" in README.md). Until the tables do,
+ * the page says Builders is not set up.
+ *
+ * Reads and writes public.builder_contributions and public.builder_contribution_events through
+ * the service-role client: the tables must have RLS on with no policy.
  *
  * - Lists page on the server (25 per page) with status, type, date and search filters and a
  *   whitelisted sort. The search term goes through `buildIlikeOrFilter`, so it can never add

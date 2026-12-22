@@ -8,6 +8,7 @@ import { SettingRow } from '@/components/admin/settings/SettingRow'
 import { SettingsActions } from '@/components/admin/settings/SettingsActions'
 import { SETTING_LABELS } from '@/components/admin/settings/setting-labels'
 import type { SectionForm } from '@/components/admin/settings/use-settings-forms'
+import { SETTING_RANGES } from '@/lib/admin/settings-schema'
 import type { LearningSettings } from '@/lib/admin/types'
 
 const XP_SETTINGS = [
@@ -36,6 +37,7 @@ export function LearningSettingsSection({ form }: { form: SectionForm<LearningSe
         {XP_SETTINGS.map(({ key, description }) => (
           <SettingRow key={key} label={SETTING_LABELS[key]} description={description} error={form.errors[key]}>
             <NumberInput
+              {...SETTING_RANGES[key]}
               inputMode="numeric"
               value={form.values[key]}
               onChange={(event) => form.set({ [key]: event.target.value })}

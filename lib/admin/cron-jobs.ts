@@ -44,6 +44,8 @@ export interface CronJobHealth extends CronJobDefinition {
   state: CronJobState
   lastRunAt: string | null
   lastSuccessAt: string | null
+  /** How long the last run took, or null when it was not recorded. */
+  lastDurationMs: number | null
   error: string | null
 }
 
@@ -54,6 +56,8 @@ export interface HeartbeatRow {
 
 const asIso = (value: unknown): string | null =>
   typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : null
+const asDuration = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 
 /** Joins the job list with the heartbeat rows read from system_settings. */
 export function resolveCronHealth(rows: readonly HeartbeatRow[], now: Date = new Date()): CronJobHealth[] {
@@ -64,6 +68,7 @@ export function resolveCronHealth(rows: readonly HeartbeatRow[], now: Date = new
     const beat = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
     const lastRunAt = asIso(beat?.last_run_at)
     const lastSuccessAt = asIso(beat?.last_success_at)
+    const lastDurationMs = asDuration(beat?.last_duration_ms)
     const failed = beat !== null && beat.status !== 'healthy'
     const error = failed ? (typeof beat?.error === 'string' && beat.error ? beat.error : 'The last run failed') : null
 
@@ -76,6 +81,6 @@ export function resolveCronHealth(rows: readonly HeartbeatRow[], now: Date = new
       const ageMinutes = lastSuccessAt ? (now.getTime() - Date.parse(lastSuccessAt)) / 60_000 : Infinity
       state = ageMinutes > limitMinutes ? 'stale' : 'ok'
     }
-    return { ...definition, state, lastRunAt, lastSuccessAt, error }
+    return { ...definition, state, lastRunAt, lastSuccessAt, lastDurationMs, error }
   })
 }
