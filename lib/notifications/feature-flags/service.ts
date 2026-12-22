@@ -30,6 +30,10 @@ export const DEFAULT_FEATURE_FLAGS: Record<string, boolean> = {
 
   // Scheduled background tasks (provider-agnostic)
   SCHEDULER_ENABLED: true,
+
+  // Product Hunt launch bar on the marketing site (prodily.app). The learner app shows it
+  // from the launch start time and keeps showing it until this is turned off here.
+  PRODUCT_HUNT_BANNER_ENABLED: true,
 }
 
 /** How long a hydrated snapshot is trusted before the next read-through. */

@@ -6,6 +6,7 @@ export type StandardFeatureFlagKey =
   | 'MARKETING_EMAILS_ENABLED'
   | 'QUEUE_PROCESSING_ENABLED'
   | 'SCHEDULER_ENABLED'
+  | 'PRODUCT_HUNT_BANNER_ENABLED'
 
 export interface FeatureFlagRecord {
   key: string
