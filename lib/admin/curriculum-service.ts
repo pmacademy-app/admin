@@ -14,6 +14,7 @@ import {
 import { cacheWithMaxAge } from './bounded-cache'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { CURRICULUM_MODULE_META, getCurriculumModuleMeta } from './curriculum-meta'
+import { fetchRowsByPerson } from './rows-by-person'
 import { computeQuizAvgScore } from './users-aggregation'
 import { getAllLessonsQualityMetrics, getLessonQualityMetrics } from '@/lib/feedback/lesson-feedback-service'
 import type {
@@ -33,9 +34,13 @@ function fetchCompletedRows(
   supabase: ReturnType<typeof createServiceRoleClient>,
   lessonIds?: string[]
 ): Promise<CompletedRow[]> {
-  return fetchAllRows<CompletedRow>((from, to) => {
-    const completed = supabase.from('user_lesson_progress').select('lesson_id, user_id').eq('status', 'completed')
-    return (lessonIds ? completed.in('lesson_id', lessonIds) : completed).order('user_id').order('lesson_id').range(from, to)
+  return fetchRowsByPerson<{ lesson_id: string }>(supabase, {
+    table: 'user_lesson_progress',
+    columns: ['lesson_id'],
+    where: (query, column) => {
+      const completed = query.eq(column('status'), 'completed')
+      return lessonIds ? completed.in(column('lesson_id'), lessonIds) : completed
+    },
   })
 }
 

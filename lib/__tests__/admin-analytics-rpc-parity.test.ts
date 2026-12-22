@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -109,33 +107,58 @@ function thenable(run: () => Result) {
   }
 }
 
+/** A person's rows read along with the person: `xp_events!xp_events_user_id_fkey!inner(created_at)`. */
+const EMBED = /(\w+)!\w+_user_id_fkey!inner\(/
+
 function tableBuilder(table: string) {
-  const preds: Array<(r: Row) => boolean> = []
+  const preds: Array<{ col: string; test: (value: unknown) => boolean }> = []
+  let embedded: string | null = null
+  let counted = false
   const record = { table, filters: [] as string[], head: false, orders: [] as string[], ranged: false }
   state.queries.push(record)
   const asTime = (v: unknown) => (typeof v === 'string' ? ts(v) : NaN)
   let window: [number, number] | null = null
 
+  /** The rows of `name` that pass the filters written as `prefix` + column. */
+  const rowsOf = (name: string, prefix = '') =>
+    (state.tables[name as keyof LegacyTables] as unknown as Row[]).filter((r) =>
+      preds.every(({ col, test }) => (prefix ? !col.startsWith(prefix) : col.includes('.')) || test(r[col.slice(prefix.length)]))
+    )
+  const withEmbedded = (people: Row[], name: string) => {
+    const rows = rowsOf(name, `${name}.`)
+    return people
+      .map((person) => ({ ...person, [name]: rows.filter((r) => r.user_id === person.id) }) as Row)
+      .filter((person) => (person[name] as Row[]).length > 0)
+  }
+
   const run = (): Result => {
-    if (state.failTables.has(table)) return { data: null, error: { message: `${table} unavailable` }, count: null }
-    const rows = (state.tables[table as keyof LegacyTables] as unknown as Row[]).filter((r) => preds.every((p) => p(r)))
+    const failing = [table, embedded].find((name) => name !== null && state.failTables.has(name))
+    if (failing) return { data: null, error: { message: `${failing} unavailable` }, count: null }
+    const rows = embedded ? withEmbedded(rowsOf(table), embedded) : rowsOf(table)
     if (record.head) return { data: null, error: null, count: rows.length }
-    return { data: window ? rows.slice(window[0], window[1] + 1) : rows, error: null, count: null }
+    return { data: window ? rows.slice(window[0], window[1] + 1) : rows, error: null, count: counted ? rows.length : null }
   }
 
   const builder = {
-    select(_cols: string, opts?: { head?: boolean }) {
+    select(cols: string, opts?: { head?: boolean; count?: string }) {
       record.head = Boolean(opts?.head)
+      counted = Boolean(opts?.count)
+      embedded = EMBED.exec(cols)?.[1] ?? null
       return builder
     },
     eq(col: string, val: unknown) {
       record.filters.push(`eq:${col}`)
-      preds.push((r) => r[col] === val)
+      preds.push({ col, test: (v) => v === val })
+      return builder
+    },
+    is(col: string, val: null) {
+      record.filters.push(`is:${col}`)
+      preds.push({ col, test: (v) => (v ?? null) === val })
       return builder
     },
     neq(col: string, val: unknown) {
       record.filters.push(`neq:${col}`)
-      preds.push((r) => r[col] !== val)
+      preds.push({ col, test: (v) => v !== val })
       return builder
     },
     not(col: string, op: string) {
@@ -145,17 +168,17 @@ function tableBuilder(table: string) {
     },
     gte(col: string, val: string | number) {
       record.filters.push(`gte:${col}`)
-      preds.push((r) => r[col] != null && (typeof val === 'number' ? Number(r[col]) >= val : asTime(r[col]) >= ts(val)))
+      preds.push({ col, test: (v) => v != null && (typeof val === 'number' ? Number(v) >= val : asTime(v) >= ts(val)) })
       return builder
     },
     lte(col: string, val: string) {
       record.filters.push(`lte:${col}`)
-      preds.push((r) => r[col] != null && asTime(r[col]) <= ts(val))
+      preds.push({ col, test: (v) => v != null && asTime(v) <= ts(val) })
       return builder
     },
     lt(col: string, val: string) {
       record.filters.push(`lt:${col}`)
-      preds.push((r) => r[col] != null && asTime(r[col]) < ts(val))
+      preds.push({ col, test: (v) => v != null && asTime(v) < ts(val) })
       return builder
     },
     order(col: string) {
@@ -433,6 +456,8 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
       created_at: new Date(NOW.getTime() - DAY).toISOString(),
     }))
     state.tables.xp_events = [...state.tables.xp_events, ...many]
+    const template = state.tables.users[0]
+    state.tables.users = [...state.tables.users, ...many.map(({ user_id }) => ({ ...template, id: user_id }))]
     const data = await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '7d' })
     expect(state.rpcCalls.filter((c) => c.fn === 'admin_active_users').length).toBeGreaterThanOrEqual(3)
     // Every page is ordered by the outer query, so pages cannot overlap or skip rows.
@@ -461,16 +486,6 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
       // The primary key is the last sort column: the range column alone can tie.
       const key = q.table === 'user_lesson_progress' ? ['user_id', 'lesson_id'] : ['id']
       expect(q.orders.slice(-key.length), `${q.table} paged read is unordered`).toEqual(key)
-    }
-  })
-
-  it('the service source keeps fetchAllRows only for range-bounded queries', () => {
-    const src = fs.readFileSync(path.resolve(__dirname, '../admin/analytics-service.ts'), 'utf8')
-    const calls = src.split('fetchAllRows<').slice(1)
-    expect(calls.length).toBeGreaterThan(0)
-    for (const call of calls) {
-      const body = call.slice(0, call.indexOf('.range(from, to)'))
-      expect(body).toMatch(/\.gte\(/)
     }
   })
 

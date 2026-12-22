@@ -1,26 +1,7 @@
-
 import { createServiceRoleClient } from '../supabase'
 import { fetchCurriculumData } from '../lesson-loader'
-import {
-  buildLearnerSeries,
-  buildLearningSeries,
-  computeTrend,
-  mergeSeries,
-  previousRange,
-  resolveRange,
-} from './dashboard-aggregation'
-
-import {
-  LEVEL_LABELS,
-  buildCertificateSeries,
-  buildDailyXpSeries,
-  buildLevelDistribution,
-  computeActiveUserMetrics,
-  computeModuleCompletionPct,
-  computeNewVsReturning,
-  computeQuizPerformanceStats,
-  computeXpBySource,
-} from './analytics-aggregation'
+import { computeTrend, mergeSeries, resolveRange } from './dashboard-aggregation'
+import { LEVEL_LABELS, buildLevelDistribution, computeModuleCompletionPct } from './analytics-aggregation'
 import {
   fetchActiveUsers,
   fetchFlashcardStats,
@@ -36,8 +17,14 @@ import { readCount } from './count-rows'
 import { getOrderedModuleSlugs } from './curriculum-aggregation'
 import { CURRICULUM_MODULE_META } from './curriculum-meta'
 import { buildLearnerFunnel, courseCompletionPct as completionPctOf, loadLearnerMilestones, startedLearnersIn } from './learner-funnel'
-import { TEST_CERTIFICATE_PREFIX } from '@/lib/certificates'
-import { fetchAllRows } from '@/lib/db/pagination'
+import {
+  loadAnswerActivity,
+  loadCapstoneActivity,
+  loadCertificateActivity,
+  loadLessonActivity,
+  loadSignUpActivity,
+  loadXpActivity,
+} from './range-activity'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -177,15 +164,18 @@ export async function fetchGrowthData(
   }
 }
 
-const TEST_CERTIFICATE_PATTERN = `${TEST_CERTIFICATE_PREFIX}%`
+const DAY_MS = 24 * 60 * 60 * 1000
 
-/** XP handed out. A progress reset is stored as a negative amount and is not "earned". */
-const earnedXp = (rows: Array<{ xp_amount: number }>): number =>
-  rows.reduce((sum, row) => sum + Math.max(0, row.xp_amount || 0), 0)
-
-/** The people behind a set of rows. A row whose person was removed belongs to nobody. */
-const peopleIn = (rows: Array<{ user_id: string | null }>): Set<string> =>
-  new Set(rows.flatMap((row) => (row.user_id ? [row.user_id] : [])))
+/**
+ * People with XP in the last day, week and month up to now, whatever the range (DAU, WAU, MAU).
+ * Null when one of them could not be read.
+ */
+async function fetchRecentlyActive(supabase: SupabaseClient<Database>, now: Date): Promise<{ dau: number; wau: number; mau: number } | null> {
+  const [day, week, month] = await Promise.all(
+    [1, 7, 30].map((days) => fetchActiveUsers(supabase, new Date(now.getTime() - days * DAY_MS).toISOString(), now.toISOString()))
+  )
+  return day && week && month ? { dau: day.active.size, wau: week.active.size, mau: month.active.size } : null
+}
 
 /**
  * People per level, level 1 first. Head counts, because no RPC knows all nine levels. Whoever
@@ -316,7 +306,8 @@ export class AnalyticsService {
    *
    * Whole-table reductions run in Postgres via the admin analytics RPCs
    * (supabase/migrations/20261012000001_admin_analytics_rpc.sql, see
-   * ./analytics-rpc.ts). Every row fetch left here is bounded by a date range.
+   * ./analytics-rpc.ts). Everything about the range comes from ./range-activity, as on
+   * the dashboard.
    * Never throws: a failed section is zeroed and the payload marked `failed`.
    */
   private static async computeWorkspaceData(params: {
@@ -329,13 +320,6 @@ export class AnalyticsService {
     const range = resolveRange(rangeKey, params.from, params.to)
     const rangeStartIso = range.start.toISOString()
     const rangeEndIso = range.end.toISOString()
-
-    const previous = previousRange(range)
-    const prevStartIso = previous.start.toISOString()
-    const prevEndIso = previous.end.toISOString()
-
-    const now = new Date()
-    const mauCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
 
     try {
       const supabase = createServiceRoleClient()
@@ -362,19 +346,14 @@ export class AnalyticsService {
         userStats,
         levelCounts,
         milestones,
-        usersInRange,
-        usersInPrevRange,
-        xpEventsInRange,
-        xpEventsInPrevRange,
-        activeUsers,
-        xpEventsTrailing30d,
-        lessonProgressInRange,
-        lessonProgressInPrevRange,
+        signUps,
+        xp,
+        recentlyActive,
+        lessonActivity,
         lessonStats,
-        answersInRange,
-        capstonesInRange,
-        certificatesInRange,
-        certificatesInPrevRange,
+        answers,
+        capstones,
+        certificates,
         badgesAwardedRes,
         flashcardStats,
         growth,
@@ -387,139 +366,16 @@ export class AnalyticsService {
           console.error('[AnalyticsService] learner milestones failed:', err)
           return null
         }),
-        // Every paged read below is ordered by its range column and then its primary key:
-        // without a total order, pages past the 1000-row cap can overlap or skip rows.
-        // Users joined in current range
-        fetchAllRows<{ id: string; created_at: string }>((from, to) =>
-          supabase
-            .from('users')
-            .select('id, created_at')
-            .gte('created_at', rangeStartIso)
-            .lte('created_at', rangeEndIso)
-            .order('created_at')
-            .order('id')
-            .range(from, to)
-        ),
-        // Users joined in previous range
-        fetchAllRows<{ id: string }>((from, to) =>
-          supabase
-            .from('users')
-            .select('id')
-            .gte('created_at', prevStartIso)
-            .lte('created_at', prevEndIso)
-            .order('created_at')
-            .order('id')
-            .range(from, to)
-        ),
-        // XP events in range
-        fetchAllRows<{ user_id: string | null; xp_amount: number; source_type: string; created_at: string }>((from, to) =>
-          supabase
-            .from('xp_events')
-            .select('user_id, xp_amount, source_type, created_at')
-            .gte('created_at', rangeStartIso)
-            .lte('created_at', rangeEndIso)
-            .order('created_at')
-            .order('id')
-            .range(from, to)
-        ),
-        // XP events in previous range
-        fetchAllRows<{ user_id: string | null; xp_amount: number }>((from, to) =>
-          supabase
-            .from('xp_events')
-            .select('user_id, xp_amount')
-            .gte('created_at', prevStartIso)
-            .lte('created_at', prevEndIso)
-            .order('created_at')
-            .order('id')
-            .range(from, to)
-        ),
-        // #6 Users active in range, and whether each was active before it
-        fetchActiveUsers(supabase, rangeStartIso, rangeEndIso),
-        // XP events trailing 30d (for DAU/WAU/MAU)
-        fetchAllRows<{ user_id: string | null; created_at: string }>((from, to) =>
-          supabase
-            .from('xp_events')
-            .select('user_id, created_at')
-            .gte('created_at', mauCutoff.toISOString())
-            .order('created_at')
-            .order('id')
-            .range(from, to)
-        ),
-        // Lesson completions in range
-        fetchAllRows<{ user_id: string; lesson_id: string; completed_at: string | null }>((from, to) =>
-          supabase
-            .from('user_lesson_progress')
-            .select('user_id, lesson_id, completed_at')
-            .eq('status', 'completed')
-            .gte('completed_at', rangeStartIso)
-            .lte('completed_at', rangeEndIso)
-            .order('completed_at')
-            .order('user_id')
-            .order('lesson_id')
-            .range(from, to)
-        ),
-        // Lesson completions in previous range
-        fetchAllRows<{ user_id: string }>((from, to) =>
-          supabase
-            .from('user_lesson_progress')
-            .select('user_id')
-            .eq('status', 'completed')
-            .gte('completed_at', prevStartIso)
-            .lte('completed_at', prevEndIso)
-            .order('completed_at')
-            .order('user_id')
-            .order('lesson_id')
-            .range(from, to)
-        ),
+        loadSignUpActivity(range),
+        loadXpActivity(range),
+        // #6 Active in the last day, week and month
+        fetchRecentlyActive(supabase, new Date()),
+        loadLessonActivity(range),
         // #10 Module drop-offs
         fetchLessonCompletionStats(supabase, moduleDefs),
-        // Quiz questions answered in range (one row per question)
-        fetchAllRows<{ user_id: string | null; lesson_id: string; is_correct: boolean; attempted_at: string }>((from, to) =>
-          supabase
-            .from('quiz_attempts')
-            .select('user_id, lesson_id, is_correct, attempted_at')
-            .gte('attempted_at', rangeStartIso)
-            .lte('attempted_at', rangeEndIso)
-            .order('attempted_at')
-            .order('id')
-            .range(from, to)
-        ),
-        // Capstones handed in during the range. Saving a draft also sets submitted_at.
-        fetchAllRows<{ status: string; submitted_at: string }>((from, to) =>
-          supabase
-            .from('capstone_submissions')
-            .select('status, submitted_at')
-            .neq('status', 'draft')
-            .gte('submitted_at', rangeStartIso)
-            .lte('submitted_at', rangeEndIso)
-            .order('submitted_at')
-            .order('id')
-            .range(from, to)
-        ),
-        // Certificates in range
-        fetchAllRows<{ id: string; user_id: string; issued_at: string }>((from, to) =>
-          supabase
-            .from('certificates')
-            .select('id, user_id, issued_at')
-            .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
-            .gte('issued_at', rangeStartIso)
-            .lte('issued_at', rangeEndIso)
-            .order('issued_at')
-            .order('id')
-            .range(from, to)
-        ),
-        // Certificates in previous range
-        fetchAllRows<{ id: string }>((from, to) =>
-          supabase
-            .from('certificates')
-            .select('id')
-            .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
-            .gte('issued_at', prevStartIso)
-            .lte('issued_at', prevEndIso)
-            .order('issued_at')
-            .order('id')
-            .range(from, to)
-        ),
+        loadAnswerActivity(range),
+        loadCapstoneActivity(range),
+        loadCertificateActivity(range),
         // Badges earned in range (user_badges has no `id` column; its key is user_id + badge_id)
         supabase
           .from('user_badges')
@@ -540,55 +396,26 @@ export class AnalyticsService {
         !userStats ||
         !levelCounts ||
         !milestones ||
-        !activeUsers ||
+        !xp.newVsReturning ||
+        !recentlyActive ||
         !lessonStats ||
         !flashcardStats ||
         badgesAwarded === null ||
         Boolean(growth?.failed)
 
       // ── Process Learner Demographics ─────────────────────────────────────────
-      const activeUserMetrics = computeActiveUserMetrics(
-        xpEventsTrailing30d.filter((e): e is { user_id: string; created_at: string } => e.user_id !== null),
-        now
-      )
-      // Only learners active in range are ever looked up in this set, so the
-      // RPC flags exactly those learners rather than every earlier learner.
-      const usersActiveBeforeSet = activeUsers?.activeBefore ?? new Set<string>()
-      const activeUsersInRangeSet = peopleIn(xpEventsInRange)
-      const newVsReturning = computeNewVsReturning({
-        activeUserIds: activeUsersInRangeSet,
-        usersActiveBeforeWindow: usersActiveBeforeSet,
-      })
-
       const totalUsersCount = userStats?.total ?? 0
       const levelDistribution = levelCounts ? buildLevelDistribution(levelCounts) : []
       const streakDistribution = userStats ? streakDistributionFromStats(userStats) : []
-
-      // Time series: Learner Activity & Learning Activity
-      const learnerSeries = buildLearnerSeries({
-        range,
-        newUsers: usersInRange,
-        xpEvents: xpEventsInRange.filter((e): e is { user_id: string; xp_amount: number; source_type: string; created_at: string } => e.user_id !== null),
-        usersActiveBeforeWindow: usersActiveBeforeSet,
-      })
-
-      const learningSeries = buildLearningSeries({
-        range,
-        // The range filter leaves out completed lessons without a date.
-        lessonsCompleted: lessonProgressInRange.filter((l): l is typeof l & { completed_at: string } => l.completed_at !== null),
-        answers: answersInRange,
-        capstonesSubmitted: capstonesInRange,
-      })
-
-      const consolidatedSeries = mergeSeries(learnerSeries, learningSeries)
+      const consolidatedSeries = mergeSeries(signUps.series, xp.series, lessonActivity.series, answers.series, capstones.series)
 
       const learners: AdminLearnerDemographics = {
-        dau: activeUserMetrics.dau,
-        wau: activeUserMetrics.wau,
-        mau: activeUserMetrics.mau,
-        newLearners: newVsReturning.newLearners,
-        returningLearners: newVsReturning.returningLearners,
-        activeLearners: activeUsersInRangeSet.size,
+        dau: recentlyActive?.dau ?? 0,
+        wau: recentlyActive?.wau ?? 0,
+        mau: recentlyActive?.mau ?? 0,
+        newLearners: xp.newVsReturning?.newLearners ?? 0,
+        returningLearners: xp.newVsReturning?.returningLearners ?? 0,
+        activeLearners: xp.activeLearners,
         totalUsers: totalUsersCount,
         levelDistribution,
         streakDistribution,
@@ -596,9 +423,6 @@ export class AnalyticsService {
       }
 
       // ── Process Learning Deep Analytics ──────────────────────────────────────
-      const totalLessonsCompleted = lessonProgressInRange.length
-      const quizStats = computeQuizPerformanceStats(answersInRange)
-
       // Module drop-offs and completion
       const moduleDropOffs = lessonStats ? moduleDropOffsFromStats(moduleDefs, lessonStats, totalUsersCount) : []
 
@@ -608,39 +432,34 @@ export class AnalyticsService {
       )
 
       const learning: AdminLearningDeepAnalytics = {
-        totalLessonsCompleted,
+        totalLessonsCompleted: lessonActivity.completed,
         courseCompletionPct,
         moduleCompletionPct,
-        quizStats,
+        quizStats: answers.quizStats,
         moduleDropOffs,
         learningSeries: consolidatedSeries,
       }
 
       // ── Process Engagement Analytics ─────────────────────────────────────────
-      const xpEarnedInRange = earnedXp(xpEventsInRange)
-      const xpBySource = computeXpBySource(xpEventsInRange)
-      const dailyXpSeries = buildDailyXpSeries(xpEventsInRange, range)
-
       const engagement: AdminEngagementAnalytics = {
         streakDistribution,
-        xpEarned: xpEarnedInRange,
-        xpBySource,
+        xpEarned: xp.xpEarned,
+        xpBySource: xp.xpBySource,
         flashcardsInReview: flashcardStats?.total ?? 0,
         activeFlashcardLearners: flashcardStats?.distinctUsers ?? 0,
-        dailyXpSeries,
+        dailyXpSeries: xp.dailyXp,
       }
 
       // ── Process Outcomes & Achievements ──────────────────────────────────────
       const publicPortfoliosCount = userStats?.publicPortfolios ?? 0
-      const certificateSeries = buildCertificateSeries(certificatesInRange, range)
 
       const outcomes: AdminOutcomesAnalytics = {
-        certificatesIssued: certificatesInRange.length,
-        capstonesSubmitted: capstonesInRange.length,
-        capstonesReviewed: capstonesInRange.filter((c) => c.status === 'reviewed').length,
+        certificatesIssued: certificates.issued,
+        capstonesSubmitted: capstones.submitted,
+        capstonesReviewed: capstones.reviewed,
         badgesAwarded: badgesAwarded ?? 0,
         publicPortfolios: publicPortfoliosCount,
-        certificateSeries,
+        certificateSeries: certificates.daily,
       }
 
       // ── Process Executive Overview & Funnel ──────────────────────────────────
@@ -651,22 +470,22 @@ export class AnalyticsService {
       const overview: AdminExecutiveOverview = {
         kpis: {
           totalUsers: totalUsersCount,
-          activeLearners: activeUsersInRangeSet.size,
-          newUsers: usersInRange.length,
+          activeLearners: xp.activeLearners,
+          newUsers: signUps.newUsers,
           startedLearners,
-          lessonsCompleted: totalLessonsCompleted,
+          lessonsCompleted: lessonActivity.completed,
           courseCompletionPct,
-          xpEarned: xpEarnedInRange,
-          certificatesIssued: certificatesInRange.length,
+          xpEarned: xp.xpEarned,
+          certificatesIssued: certificates.issued,
           trends: {
-            totalUsers: computeTrend(totalUsersCount, totalUsersCount - usersInRange.length),
-            activeLearners: computeTrend(activeUsersInRangeSet.size, peopleIn(xpEventsInPrevRange).size),
-            newUsers: computeTrend(usersInRange.length, usersInPrevRange.length),
+            totalUsers: computeTrend(totalUsersCount, totalUsersCount - signUps.newUsers),
+            activeLearners: computeTrend(xp.activeLearners, xp.activeLearnersPrevious),
+            newUsers: computeTrend(signUps.newUsers, signUps.newUsersPrevious),
             startedLearners: startedLearnersTrend,
-            lessonsCompleted: computeTrend(totalLessonsCompleted, lessonProgressInPrevRange.length),
+            lessonsCompleted: computeTrend(lessonActivity.completed, lessonActivity.completedPrevious),
             courseCompletionPct: null,
-            xpEarned: computeTrend(xpEarnedInRange, earnedXp(xpEventsInPrevRange)),
-            certificatesIssued: computeTrend(certificatesInRange.length, certificatesInPrevRange.length),
+            xpEarned: computeTrend(xp.xpEarned, xp.xpEarnedPrevious),
+            certificatesIssued: computeTrend(certificates.issued, certificates.issuedPrevious),
           },
         },
         funnel: milestones ? buildLearnerFunnel(milestones) : [],

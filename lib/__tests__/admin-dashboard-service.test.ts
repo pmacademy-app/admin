@@ -8,7 +8,7 @@ vi.mock('@/lib/supabase', () => ({ createServiceRoleClient: () => db }))
 
 const { loadDashboardFunnel, loadDashboardKpis, loadDashboardRecentActivity, loadDashboardSeries, loadDashboardStartedLearners } =
   await import('@/lib/admin/dashboard-service')
-const { previousRange, resolveRange } = await import('@/lib/admin/dashboard-aggregation')
+const { dateKeyReader, previousRange, resolveRange, toDateKey } = await import('@/lib/admin/dashboard-aggregation')
 
 /** 3:30 PM on Wednesday 23 December in India. */
 const NOW = new Date('2026-12-23T10:00:00Z')
@@ -89,6 +89,23 @@ describe('comparison window', () => {
   })
 })
 
+describe('the day a row belongs to', () => {
+  it.each(['Asia/Kolkata', 'Asia/Kathmandu', 'America/New_York', 'UTC'])('is the same for many rows as for one, in %s', (timeZone) => {
+    const readKey = dateKeyReader(timeZone)
+    // Every 7 minutes and 1 ms over three days, across both clock changes in New York.
+    for (const start of ['2026-03-07T00:00:00Z', '2026-10-31T00:00:00Z', '2026-12-30T00:00:00Z']) {
+      for (let i = 0; i < 620; i++) {
+        const date = new Date(Date.parse(start) + i * 420_001)
+        expect(readKey(date.toISOString())).toBe(toDateKey(date, timeZone))
+      }
+    }
+  })
+
+  it('refuses a date it cannot read', () => {
+    expect(() => dateKeyReader('UTC')('yesterday')).toThrow(RangeError)
+  })
+})
+
 describe('dashboard key numbers', () => {
   it('leaves test certificates out and does not let a progress reset lower the XP earned', async () => {
     seed({
@@ -126,10 +143,10 @@ describe('dashboard key numbers', () => {
     expect(await loadDashboardFunnel()).toEqual({ funnel: [], failed: true })
   })
 
-  it('reads completed lessons once when the cards and the funnel load together', async () => {
+  it('reads completed lessons once since launch and once for the range when everything loads together', async () => {
     seed({ users: [user('a')], user_lesson_progress: [lesson('a', '2026-12-22T05:00:00Z')] })
-    await Promise.all([loadDashboardKpis('7d'), loadDashboardStartedLearners('7d'), loadDashboardFunnel()])
-    expect(db.queriesFor('user_lesson_progress').filter((query) => !query.head)).toHaveLength(1)
+    await Promise.all([loadDashboardKpis('7d'), loadDashboardStartedLearners('7d'), loadDashboardSeries('7d'), loadDashboardFunnel()])
+    expect(db.queriesFor('user_lesson_progress')).toHaveLength(2)
   })
 
   it('never shows a funnel step above 100% of sign-ups', async () => {
@@ -164,6 +181,7 @@ describe('dashboard charts', () => {
 
   it('does not count a saved capstone draft as a submission', async () => {
     seed({
+      users: [user('a')],
       capstone_submissions: [
         capstone('1', 'a', 'draft', '2026-12-22T05:00:00Z'),
         capstone('2', 'a', 'submitted', '2026-12-22T05:00:00Z'),

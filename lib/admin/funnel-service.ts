@@ -1,5 +1,4 @@
 import { createServiceRoleClient } from '../supabase'
-import { fetchAllRows } from '@/lib/db/pagination'
 import {
   computeActivationFunnel,
   computeReturnCohorts,
@@ -21,6 +20,8 @@ import {
   type ActivationFunnelView,
   type OnboardingStepUserRow,
 } from './funnel-aggregation'
+import { fetchAllRowsInParallel } from './parallel-pages'
+import { fetchRowsByPerson } from './rows-by-person'
 
 /**
  * Phase 2 — server-side activation funnel service.
@@ -44,9 +45,11 @@ const RETURN_COHORT_WINDOW_DAYS = 7
 /** The reads below cover whole tables, and the numbers move slowly. */
 const FUNNEL_CACHE_SECONDS = 300
 
+type ProgressRow = BaselineProgressRow & { deep_dive_opened_at: string | null }
+
 interface FunnelRows {
   users: Array<BaselineUserRow & OnboardingStepUserRow>
-  progress: Array<BaselineProgressRow & { deep_dive_opened_at: string | null }>
+  progress: ProgressRow[]
   xpEvents: BaselineXpEventRow[]
   capstones: BaselineCapstoneRow[]
 }
@@ -54,26 +57,24 @@ interface FunnelRows {
 async function fetchFunnelRows(): Promise<FunnelRows> {
   const supabase = createServiceRoleClient()
   const [users, progress, xpEvents, capstones] = await Promise.all([
-    fetchAllRows<FunnelRows['users'][number]>((from, to) =>
-      supabase
-        .from('users')
-        .select('id, created_at, onboarding_completed, onboarding_step_reached, terms_accepted_at')
-        .order('id')
-        .range(from, to)
+    fetchAllRowsInParallel<FunnelRows['users'][number]>(
+      (from, to, options) =>
+        supabase
+          .from('users')
+          .select('id, created_at, onboarding_completed, onboarding_step_reached, terms_accepted_at', options)
+          .order('id')
+          .range(from, to),
+      (user) => user.id
     ),
-    fetchAllRows<FunnelRows['progress'][number]>((from, to) =>
-      supabase
-        .from('user_lesson_progress')
-        .select('user_id, lesson_id, status, theory_read_at, completed_at, quiz_attempts, deep_dive_opened_at')
-        .order('user_id')
-        .order('lesson_id')
-        .range(from, to)
-    ),
-    fetchAllRows<BaselineXpEventRow>((from, to) =>
-      supabase.from('xp_events').select('user_id, source_type, created_at').order('id').range(from, to)
-    ),
-    fetchAllRows<BaselineCapstoneRow>((from, to) =>
-      supabase.from('capstone_submissions').select('user_id, module_slug, status').order('id').range(from, to)
+    fetchRowsByPerson<Omit<ProgressRow, 'user_id'>>(supabase, {
+      table: 'user_lesson_progress',
+      columns: ['lesson_id', 'status', 'theory_read_at', 'completed_at', 'quiz_attempts', 'deep_dive_opened_at'],
+    }),
+    fetchRowsByPerson<Omit<BaselineXpEventRow, 'user_id'>>(supabase, { table: 'xp_events', columns: ['source_type', 'created_at'] }),
+    fetchAllRowsInParallel<BaselineCapstoneRow & { id: string }>(
+      (from, to, options) =>
+        supabase.from('capstone_submissions').select('id, user_id, module_slug, status', options).order('id').range(from, to),
+      (capstone) => capstone.id
     ),
   ])
   return { users, progress, xpEvents, capstones }

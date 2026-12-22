@@ -35,7 +35,7 @@ function ctx() {
 beforeEach(() => {
   requireAdminUser.mockReset().mockResolvedValue(ADMIN)
   logAdminAction.mockReset().mockResolvedValue(undefined)
-  cancelBroadcast.mockReset().mockResolvedValue({ stoppedEmails: 0 })
+  cancelBroadcast.mockReset().mockResolvedValue({ stoppedEmails: 0, inFlightEmails: 0 })
 })
 
 describe('B7-G1 — the admin actor policy', () => {
@@ -46,6 +46,7 @@ describe('B7-G1 — the admin actor policy', () => {
     expect(await res.json()).toEqual({
       success: true,
       stoppedEmails: 0,
+      inFlightEmails: 0,
       message: 'Broadcast cancelled. No emails were waiting.',
     })
   })
@@ -109,7 +110,7 @@ describe('B7-G1 — audit logging is intact', () => {
       'CANCEL_BROADCAST',
       'email_broadcasts',
       BROADCAST_ID,
-      { stoppedEmails: 0 }
+      { stoppedEmails: 0, inFlightEmails: 0 }
     )
   })
 

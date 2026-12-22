@@ -126,6 +126,21 @@ describe('certificates', () => {
     expect(kpis).toEqual({ totalIssued: 2, issuedThisMonth: 1, recentlyIssued: 2, distinctTypes: 2 })
   })
 
+  it('finds a module certificate under both names the learner site has stored it with', async () => {
+    seed({
+      certificates: [
+        certificate('1', 'PMA-1', '2026-12-01T06:00:00Z'),
+        certificate('2', 'PMA-2', '2026-12-02T06:00:00Z', { type: 'module_completion' }),
+        certificate('3', 'PMA-3', '2026-12-03T06:00:00Z', { type: 'module' }),
+      ],
+    })
+    const codesOf = async (type: string | null) => (await AchievementsService.getCertificates('', type)).certificates.map(({ code }) => code)
+    expect(await codesOf('module_completion')).toEqual(['PMA-3', 'PMA-2'])
+    expect(await codesOf('full_curriculum')).toEqual(['PMA-1'])
+    expect(await codesOf(null)).toEqual(['PMA-3', 'PMA-2', 'PMA-1'])
+    expect((await AchievementsService.getCertificates()).kpis.distinctTypes).toBe(2)
+  })
+
   it('loads a list of 1,200 certificates', async () => {
     seed({ certificates: learners(1200).map((id, i) => certificate(id, `PMA-${i}`, '2026-11-01T06:00:00Z')) })
     const result = await AchievementsService.getCertificates('', null, 48)

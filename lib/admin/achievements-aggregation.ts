@@ -161,6 +161,9 @@ export function computeBadgeKpis(badges: AdminBadgeOverview[]): AdminBadgeKpis {
   return { totalBadges: badges.length, totalAwards, mostAwarded }
 }
 
+/** Certificates for one module are stored as 'module' or 'module_completion' (see lib/certificates-db.ts). */
+const certificateKind = (type: string): string => (type === 'full_curriculum' ? type : 'module_completion')
+
 export function filterCertificates(
   certificates: AdminCertificateRow[],
   search: string,
@@ -171,7 +174,7 @@ export function filterCertificates(
     const matchesSearch = q
       ? c.learnerName.toLowerCase().includes(q) || c.code.toLowerCase().includes(q)
       : true
-    const matchesType = type ? c.type === type : true
+    const matchesType = type ? certificateKind(c.type) === type : true
     return matchesSearch && matchesType
   })
 }
@@ -205,7 +208,7 @@ export function computeCertificateKpis(certificates: AdminCertificateRow[]): Adm
     totalIssued: real.length,
     issuedThisMonth: real.filter((c) => new Date(c.issuedAt) >= monthStart).length,
     recentlyIssued: real.filter((c) => new Date(c.issuedAt) >= thirtyDaysAgo).length,
-    distinctTypes: new Set(real.map((c) => c.type)).size,
+    distinctTypes: new Set(real.map((c) => certificateKind(c.type))).size,
   }
 }
 

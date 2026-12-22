@@ -68,7 +68,7 @@ vi.mock('@/lib/supabase', () => ({
     from: (table: string) => {
       queries.push(table)
       const chain: any = {}
-      for (const method of ['select', 'eq', 'in', 'neq', 'gte', 'lte', 'lt', 'not', 'like', 'order', 'limit', 'range', 'maybeSingle']) {
+      for (const method of ['select', 'eq', 'in', 'is', 'neq', 'gte', 'lte', 'lt', 'not', 'like', 'order', 'limit', 'range', 'maybeSingle']) {
         chain[method] = () => chain
       }
       chain.then = (resolve: any, reject: any) =>
@@ -77,6 +77,12 @@ vi.mock('@/lib/supabase', () => ({
             ? { data: null, count: null, error: { message: `${table} unavailable` } }
             : { data: [], count: SHELL_TABLES.includes(table) ? shellCount : 0, error: null }
         ).then(resolve, reject)
+      return chain
+    },
+    rpc: () => {
+      const chain: any = Promise.resolve({ data: [], error: null })
+      chain.order = () => chain
+      chain.range = () => chain
       return chain
     },
   }),
@@ -255,7 +261,7 @@ describe('stale admin cache — dashboard slice', () => {
     expect(queries).toHaveLength(reads * 2)
   })
 
-  it('revives the range Dates on a real cache hit of a range-scoped slice', async () => {
+  it('returns the range as real Dates when the numbers of a range-scoped slice come from the cache', async () => {
     const first = await loadDashboardKpis('custom', '2026-08-01', '2026-08-05')
     const computeQueries = queries.length
     expect(computeQueries).toBeGreaterThan(0)
@@ -263,9 +269,11 @@ describe('stale admin cache — dashboard slice', () => {
     advance(60_000)
     const second = await loadDashboardKpis('custom', '2026-08-01', '2026-08-05')
 
-    // Served from the store: the JSON round trip turned the Dates into ISO strings.
+    // Served from the store, which keeps the numbers of a range and not the range itself.
     expect(queries).toHaveLength(computeQueries)
-    expect(cacheState.store.get(JSON.stringify([ADMIN_CACHE_VERSION, 'admin-dashboard', 'kpis', 'custom', '2026-08-01', '2026-08-05']))?.body).toMatch(/"start":"\d{4}-\d{2}-\d{2}T/)
+    expect([...cacheState.store.keys()]).toContain(
+      JSON.stringify([ADMIN_CACHE_VERSION, 'admin-range-activity', 'xp', '2026-08-01', '2026-08-05', 'whole-days'])
+    )
     expect(second.failed).toBe(false)
     expect(second.range.start).toBeInstanceOf(Date)
     expect(second.range.end).toBeInstanceOf(Date)

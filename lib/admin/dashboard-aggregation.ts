@@ -37,9 +37,13 @@ interface TzParts {
   second: number
 }
 
-/** Wall-clock fields of a Date instant in `timeZone`. */
-function tzPartsOf(date: Date, timeZone: string): TzParts {
-  const parts = new Intl.DateTimeFormat('en-US', {
+const wallClocks = new Map<string, Intl.DateTimeFormat>()
+
+/** One formatter per zone: making one costs far more than using it, and a chart formats every row's date. */
+function wallClockOf(timeZone: string): Intl.DateTimeFormat {
+  const known = wallClocks.get(timeZone)
+  if (known) return known
+  const wallClock = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
@@ -48,7 +52,14 @@ function tzPartsOf(date: Date, timeZone: string): TzParts {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
-  }).formatToParts(date)
+  })
+  wallClocks.set(timeZone, wallClock)
+  return wallClock
+}
+
+/** Wall-clock fields of a Date instant in `timeZone`. */
+function tzPartsOf(date: Date, timeZone: string): TzParts {
+  const parts = wallClockOf(timeZone).formatToParts(date)
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
   let hour = get('hour')
   if (hour === 24) hour = 0 // some engines emit '24' for midnight with hour12:false
@@ -77,6 +88,25 @@ function instantFromTzParts(p: TzParts, timeZone: string): Date {
 export function toDateKey(date: Date, timeZone: string = DASHBOARD_TIME_ZONE): string {
   const { year, month, day } = tzPartsOf(date, timeZone)
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+const QUARTER_HOUR_MS = 15 * 60 * 1000
+
+/**
+ * `toDateKey` for the dates of many rows. A day starts on a quarter hour in every zone, so the
+ * rows of one quarter hour share a key and the slow time zone lookup runs once for all of them.
+ */
+export function dateKeyReader(timeZone: string = DASHBOARD_TIME_ZONE): (date: string | Date) => string {
+  const keys = new Map<number, string>()
+  return (value) => {
+    const date = new Date(value)
+    const quarterHour = Math.floor(date.getTime() / QUARTER_HOUR_MS)
+    const known = keys.get(quarterHour)
+    if (known) return known
+    const key = toDateKey(date, timeZone)
+    keys.set(quarterHour, key)
+    return key
+  }
 }
 
 /** Local start of the calendar day containing `date`, in `timeZone`. */
@@ -196,10 +226,11 @@ export function countByDay<T>(
 ): Map<string, number> {
   const counts = new Map<string, number>()
   for (const day of eachDay(range)) counts.set(toDateKey(day, range.timeZone), 0)
+  const keyOf = dateKeyReader(range.timeZone)
   for (const row of rows) {
     const raw = getDate(row)
     if (!raw) continue
-    const key = toDateKey(new Date(raw), range.timeZone)
+    const key = keyOf(raw)
     if (counts.has(key)) counts.set(key, (counts.get(key) || 0) + 1)
   }
   return counts
@@ -214,10 +245,11 @@ export function countDistinctByDay<T>(
 ): Map<string, Set<string>> {
   const sets = new Map<string, Set<string>>()
   for (const day of eachDay(range)) sets.set(toDateKey(day, range.timeZone), new Set())
+  const keyOf = dateKeyReader(range.timeZone)
   for (const row of rows) {
     const raw = getDate(row)
     if (!raw) continue
-    const key = toDateKey(new Date(raw), range.timeZone)
+    const key = keyOf(raw)
     const set = sets.get(key)
     if (set) set.add(getValue(row))
   }
@@ -286,22 +318,22 @@ export function buildLearningSeries(params: {
   })
 }
 
-/** Merges learner + learning series into a single per-day series. */
-export function mergeSeries(
-  learner: AdminTimeSeriesPoint[],
-  learning: AdminTimeSeriesPoint[]
-): AdminTimeSeriesPoint[] {
+const addPoints = (a: AdminTimeSeriesPoint, b: AdminTimeSeriesPoint): AdminTimeSeriesPoint => ({
+  ...a,
+  newUsers: a.newUsers + b.newUsers,
+  activeLearners: a.activeLearners + b.activeLearners,
+  returningLearners: a.returningLearners + b.returningLearners,
+  lessonsCompleted: a.lessonsCompleted + b.lessonsCompleted,
+  questionsAnswered: a.questionsAnswered + b.questionsAnswered,
+  capstonesSubmitted: a.capstonesSubmitted + b.capstonesSubmitted,
+})
+
+/** Puts series together that each count something else on the same days. */
+export function mergeSeries(...series: AdminTimeSeriesPoint[][]): AdminTimeSeriesPoint[] {
   const byDate = new Map<string, AdminTimeSeriesPoint>()
-  for (const point of learner) byDate.set(point.date, { ...point })
-  for (const point of learning) {
-    const existing = byDate.get(point.date)
-    if (existing) {
-      existing.lessonsCompleted = point.lessonsCompleted
-      existing.questionsAnswered = point.questionsAnswered
-      existing.capstonesSubmitted = point.capstonesSubmitted
-    } else {
-      byDate.set(point.date, { ...point })
-    }
+  for (const point of series.flat()) {
+    const known = byDate.get(point.date)
+    byDate.set(point.date, known ? addPoints(known, point) : point)
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
 }

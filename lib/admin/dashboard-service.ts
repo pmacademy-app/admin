@@ -1,22 +1,19 @@
 import { getCapstoneDefinition } from '@/config/capstones'
 import { TEST_CERTIFICATE_PREFIX } from '@/lib/certificates'
-import { fetchAllRows } from '@/lib/db/pagination'
 import { createServiceRoleClient } from '../supabase'
 import { fetchCurriculumData } from '../lesson-loader'
-import {
-  buildLearnerSeries,
-  buildLearningSeries,
-  computeTrend,
-  mergeSeries,
-  previousRange,
-  resolveRange,
-} from './dashboard-aggregation'
+import { computeTrend, mergeSeries, resolveRange } from './dashboard-aggregation'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
-import { readCount } from './count-rows'
-import { fetchActiveUsers } from './analytics-rpc'
 import { buildLearnerFunnel, courseCompletionPct, loadLearnerMilestones, startedLearnersIn } from './learner-funnel'
-import type { LearnerMilestones } from './learner-funnel'
+import {
+  loadAnswerActivity,
+  loadCapstoneActivity,
+  loadCertificateActivity,
+  loadLessonActivity,
+  loadSignUpActivity,
+  loadXpActivity,
+} from './range-activity'
 import {
   buildAttentionItems,
   databaseHealth,
@@ -40,10 +37,7 @@ import type {
   AdminTimeSeriesPoint,
 } from './types'
 
-/**
- * Dashboard / Operations Center data service (Phase 2).
- * Optimized with SQL-side RPC aggregations, bounded range queries, and tagged caching.
- */
+/** Dashboard / Operations Center data service (Phase 2). */
 export class DashboardService {
   /**
    * The complete dashboard payload for a date range, composed from the independent
@@ -90,22 +84,23 @@ export class DashboardService {
  * behind separate Suspense boundaries. Every loader:
  *   - uses the service-role client only (never cookies() or headers(), which
  *     unstable_cache forbids);
- *   - is cached for 90s under the `admin-dashboard` tag, keyed by the range inputs it
- *     actually depends on;
+ *   - takes its numbers from loaders that are cached for 90s under the `admin-dashboard`
+ *     tag: `./range-activity` for the range, `./learner-funnel` for everything since
+ *     launch, or its own entry through `loadSlice`;
  *   - never throws: a failure returns that section's empty fallback with `failed: true`.
- *     The cached function throws on failure, and unstable_cache does not store a
- *     rejection, so a failed load is retried on the next request instead of being
- *     served for 90s. `cacheWithMaxAge` (./bounded-cache) keeps that true once an entry
- *     is stale: the read waits for the recompute rather than taking the old value, so
- *     its failure lands here and nothing older than the 90s window is served. Helpers inside a computation must not swallow errors into
- *     normal-looking values (0, false), or a degraded result would be cached as healthy.
- *     A computation with a usable partial result throws `DegradedSliceError` carrying
- *     it, so the page shows the partial data with `failed: true`, uncached.
+ *     A cached function throws on failure, and unstable_cache does not store a rejection,
+ *     so a failed load is retried on the next request instead of being served for 90s.
+ *     `cacheWithMaxAge` (./bounded-cache) keeps that true once an entry is stale: the read
+ *     waits for the recompute rather than taking the old value, so its failure lands here
+ *     and nothing older than the 90s window is served. Helpers inside a computation must not
+ *     swallow errors into normal-looking values (0, false), or a degraded result would be
+ *     cached as healthy. A computation with a usable partial result throws
+ *     `DegradedSliceError` carrying it, so the page shows the partial data with
+ *     `failed: true`, uncached.
  */
 
 const DASHBOARD_CACHE_SECONDS = 90
 const RECENT_ACTIVITY_LIMIT = 12
-const RANGE_KEYS: ReadonlySet<AdminDateRangeKey> = new Set(['today', '7d', '30d', '90d', 'custom'])
 
 export interface DashboardKpisSlice {
   range: AdminDateRange
@@ -154,23 +149,6 @@ export function resolveDashboardRange(
 }
 
 /**
- * unstable_cache JSON-serializes its result, so the range's Date fields come back as ISO
- * strings on a cache hit. Rebuild them so callers always get real Date instances.
- */
-export function reviveDashboardRange(range: AdminDateRange): AdminDateRange {
-  return { ...range, start: new Date(range.start), end: new Date(range.end) }
-}
-
-/**
- * Cache-key parts for a range. Presets ignore from/to, so they are dropped from the key
- * to share one entry; an unknown key resolves exactly like 'custom'.
- */
-function rangeKeyParts(rangeKey: AdminDateRangeKey, from?: string | null, to?: string | null): string[] {
-  const key: AdminDateRangeKey = RANGE_KEYS.has(rangeKey) ? rangeKey : 'custom'
-  return key === 'custom' ? [key, from ?? '', to ?? ''] : [key]
-}
-
-/**
  * Thrown from a computation whose result is usable but known to be degraded. It still
  * rejects the cached function (so nothing is cached), and `loadSlice` serves `partial`
  * with `failed: true` instead of the empty fallback.
@@ -189,15 +167,14 @@ async function loadSlice<T extends object>(
   name: string,
   keyParts: string[],
   compute: () => Promise<T>,
-  fallback: () => T,
-  revive: (value: T) => T = (value) => value
+  fallback: () => T
 ): Promise<T & { failed: boolean }> {
   try {
     const cached = cacheWithMaxAge(compute, ['admin-dashboard', name, ...keyParts], {
       revalidate: DASHBOARD_CACHE_SECONDS,
       tags: [ADMIN_CACHE_TAGS.dashboard],
     })
-    return { ...revive(await cached()), failed: false }
+    return { ...(await cached()), failed: false }
   } catch (err) {
     console.warn(`[DashboardService] ${name} loader failed:`, err)
     if (err instanceof DegradedSliceError) return { ...(err.partial as T), failed: true }
@@ -205,40 +182,17 @@ async function loadSlice<T extends object>(
   }
 }
 
-/** A section derived from the learner milestones, which carry their own cache entry. */
-async function fromMilestones<T extends object>(
-  name: string,
-  derive: (milestones: LearnerMilestones) => T,
-  fallback: T
-): Promise<T & { failed: boolean }> {
+/** A section put together from loaders that carry their own cache entries. */
+async function composeSlice<T extends object>(name: string, compose: () => Promise<T>, fallback: T): Promise<T & { failed: boolean }> {
   try {
-    return { ...derive(await loadLearnerMilestones()), failed: false }
+    return { ...(await compose()), failed: false }
   } catch (err) {
     console.warn(`[DashboardService] ${name} loader failed:`, err)
     return { ...fallback, failed: true }
   }
 }
 
-/** The range and the window it is compared with, as query bounds. */
-function rangeIsos(range: AdminDateRange) {
-  const previous = previousRange(range)
-  return {
-    startIso: range.start.toISOString(),
-    endIso: range.end.toISOString(),
-    prevStartIso: previous.start.toISOString(),
-    prevEndIso: previous.end.toISOString(),
-  }
-}
-
-/** XP handed out. A progress reset is stored as a negative amount and is not "earned". */
-const earnedXp = (rows: Array<{ xp_amount: number }>): number =>
-  rows.reduce((sum, row) => sum + Math.max(0, row.xp_amount || 0), 0)
-
 const TEST_CERTIFICATE_PATTERN = `${TEST_CERTIFICATE_PREFIX}%`
-
-function distinctUserCount(rows: Array<{ user_id: string | null }>): number {
-  return new Set(rows.map((r) => r.user_id).filter((id): id is string => Boolean(id))).size
-}
 
 const EMPTY_KPIS: AdminDashboardKpis = {
   totalUsers: 0,
@@ -271,13 +225,8 @@ export function loadDashboardKpis(
   from?: string | null,
   to?: string | null
 ): Promise<DashboardKpisSlice> {
-  return loadSlice(
-    'kpis',
-    rangeKeyParts(rangeKey, from, to),
-    () => computeKpis(rangeKey, from, to),
-    () => ({ range: resolveDashboardRange(rangeKey, from, to), kpis: EMPTY_KPIS }),
-    (value) => ({ ...value, range: reviveDashboardRange(value.range) })
-  )
+  const range = resolveDashboardRange(rangeKey, from, to)
+  return composeSlice('kpis', async () => ({ range, kpis: await composeKpis(range) }), { range, kpis: EMPTY_KPIS })
 }
 
 /** People who completed at least one lesson: the total since launch and its growth in the range. */
@@ -286,11 +235,11 @@ export function loadDashboardStartedLearners(
   from?: string | null,
   to?: string | null
 ): Promise<DashboardStartedLearnersSlice> {
-  return fromMilestones(
-    'started-learners',
-    (milestones) => startedLearnersIn(milestones, resolveDashboardRange(rangeKey, from, to)),
-    { startedLearners: 0, startedLearnersTrend: null }
-  )
+  const range = resolveDashboardRange(rangeKey, from, to)
+  return composeSlice('started-learners', async () => startedLearnersIn(await loadLearnerMilestones(), range), {
+    startedLearners: 0,
+    startedLearnersTrend: null,
+  })
 }
 
 /** Daily learner and learning time series for the two dashboard charts. */
@@ -299,14 +248,13 @@ export function loadDashboardSeries(
   from?: string | null,
   to?: string | null
 ): Promise<DashboardSeriesSlice> {
-  return loadSlice('series', rangeKeyParts(rangeKey, from, to), () => computeSeries(rangeKey, from, to), () => ({
-    series: [],
-  }))
+  const range = resolveDashboardRange(rangeKey, from, to)
+  return composeSlice('series', async () => ({ series: await composeSeries(range) }), { series: [] })
 }
 
 /** The learner funnel since launch, the same one analytics shows. Not range-scoped. */
 export function loadDashboardFunnel(): Promise<DashboardFunnelSlice> {
-  return fromMilestones('funnel', (milestones) => ({ funnel: buildLearnerFunnel(milestones) }), { funnel: [] })
+  return composeSlice('funnel', async () => ({ funnel: buildLearnerFunnel(await loadLearnerMilestones()) }), { funnel: [] })
 }
 
 /**
@@ -331,209 +279,53 @@ export async function loadDashboardSystemSnapshot(): Promise<DashboardSystemSnap
   return { systemSnapshot: buildSystemSnapshot(signals, authAvailable), failed: false }
 }
 
-/* ─── Section computations (run inside unstable_cache; may throw) ──────────── */
+/* ─── Section computations (may throw) ────────────────────────────────────── */
 
-async function computeKpis(
-  rangeKey: AdminDateRangeKey,
-  from?: string | null,
-  to?: string | null
-): Promise<Omit<DashboardKpisSlice, 'failed'>> {
-  const range = resolveDashboardRange(rangeKey, from, to)
-  const { startIso, endIso, prevStartIso, prevEndIso } = rangeIsos(range)
-  const supabase = createServiceRoleClient()
-
-  const [
-    totalUsersRes,
-    newUsersRes,
-    newUsersPreviousRes,
-    xpCurrent,
-    xpPrevious,
-    lessonsRes,
-    lessonsPreviousRes,
-    certsRes,
-    certsPreviousRes,
-    milestones,
-  ] = await Promise.all([
-    supabase.from('users').select('id', { count: 'exact', head: true }),
-    supabase.from('users').select('id', { count: 'exact', head: true }).gte('created_at', startIso).lte('created_at', endIso),
-    supabase.from('users').select('id', { count: 'exact', head: true }).gte('created_at', prevStartIso).lte('created_at', prevEndIso),
-    // XP sums and distinct active-user sets: a capped page here would be confidently
-    // wrong above the cap, so these page to completion. F-COR-4. Ordered by the range
-    // column and then the primary key, so pages cannot overlap or skip rows.
-    fetchAllRows<{ user_id: string | null; xp_amount: number }>((f, t) =>
-      supabase
-        .from('xp_events')
-        .select('user_id, xp_amount')
-        .gte('created_at', startIso)
-        .lte('created_at', endIso)
-        .order('created_at')
-        .order('id')
-        .range(f, t)
-    ),
-    fetchAllRows<{ user_id: string | null; xp_amount: number }>((f, t) =>
-      supabase
-        .from('xp_events')
-        .select('user_id, xp_amount')
-        .gte('created_at', prevStartIso)
-        .lte('created_at', prevEndIso)
-        .order('created_at')
-        .order('id')
-        .range(f, t)
-    ),
-    // user_lesson_progress has no `id` column (its key is user_id + lesson_id).
-    supabase
-      .from('user_lesson_progress')
-      .select('user_id', { count: 'exact', head: true })
-      .eq('status', 'completed')
-      .gte('completed_at', startIso)
-      .lte('completed_at', endIso),
-    supabase
-      .from('user_lesson_progress')
-      .select('user_id', { count: 'exact', head: true })
-      .eq('status', 'completed')
-      .gte('completed_at', prevStartIso)
-      .lte('completed_at', prevEndIso),
-    supabase
-      .from('certificates')
-      .select('id', { count: 'exact', head: true })
-      .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
-      .gte('issued_at', startIso)
-      .lte('issued_at', endIso),
-    supabase
-      .from('certificates')
-      .select('id', { count: 'exact', head: true })
-      .not('certificate_code', 'like', TEST_CERTIFICATE_PATTERN)
-      .gte('issued_at', prevStartIso)
-      .lte('issued_at', prevEndIso),
+async function composeKpis(range: AdminDateRange): Promise<AdminDashboardKpis> {
+  const [milestones, signUps, xp, lessons, certificates] = await Promise.all([
     loadLearnerMilestones(),
+    loadSignUpActivity(range),
+    loadXpActivity(range),
+    loadLessonActivity(range),
+    loadCertificateActivity(range),
   ])
-
-  const totalUsers = readCount(totalUsersRes, 'users total')
-  const newUsers = readCount(newUsersRes, 'users in range')
-  const newUsersPrevious = readCount(newUsersPreviousRes, 'users in previous range')
-  const lessonsCompleted = readCount(lessonsRes, 'lessons in range')
-  const lessonsPrevious = readCount(lessonsPreviousRes, 'lessons in previous range')
-  const certificatesIssued = readCount(certsRes, 'certificates in range')
-  const certificatesPrevious = readCount(certsPreviousRes, 'certificates in previous range')
-
-  const activeLearners = distinctUserCount(xpCurrent)
-  const activeLearnersPrevious = distinctUserCount(xpPrevious)
-  const xpEarned = earnedXp(xpCurrent)
-  const xpEarnedPrevious = earnedXp(xpPrevious)
+  const totalUsers = milestones.signedUp
 
   return {
-    range,
-    kpis: {
-      totalUsers,
-      activeLearners,
-      newUsers,
-      startedLearners: 0,
-      lessonsCompleted,
-      courseCompletionPct: courseCompletionPct(milestones),
-      xpEarned,
-      certificatesIssued,
-      trends: {
-        totalUsers: computeTrend(totalUsers, totalUsers - newUsers),
-        activeLearners: computeTrend(activeLearners, activeLearnersPrevious),
-        newUsers: computeTrend(newUsers, newUsersPrevious),
-        startedLearners: null,
-        lessonsCompleted: computeTrend(lessonsCompleted, lessonsPrevious),
-        courseCompletionPct: null,
-        xpEarned: computeTrend(xpEarned, xpEarnedPrevious),
-        certificatesIssued: computeTrend(certificatesIssued, certificatesPrevious),
-      },
+    totalUsers,
+    activeLearners: xp.activeLearners,
+    newUsers: signUps.newUsers,
+    startedLearners: 0,
+    lessonsCompleted: lessons.completed,
+    courseCompletionPct: courseCompletionPct(milestones),
+    xpEarned: xp.xpEarned,
+    certificatesIssued: certificates.issued,
+    trends: {
+      totalUsers: computeTrend(totalUsers, totalUsers - signUps.newUsers),
+      activeLearners: computeTrend(xp.activeLearners, xp.activeLearnersPrevious),
+      newUsers: computeTrend(signUps.newUsers, signUps.newUsersPrevious),
+      startedLearners: null,
+      lessonsCompleted: computeTrend(lessons.completed, lessons.completedPrevious),
+      courseCompletionPct: null,
+      xpEarned: computeTrend(xp.xpEarned, xp.xpEarnedPrevious),
+      certificatesIssued: computeTrend(certificates.issued, certificates.issuedPrevious),
     },
   }
 }
 
-async function computeSeries(
-  rangeKey: AdminDateRangeKey,
-  from?: string | null,
-  to?: string | null
-): Promise<Omit<DashboardSeriesSlice, 'failed'>> {
-  const range = resolveDashboardRange(rangeKey, from, to)
-  const { startIso, endIso } = rangeIsos(range)
-  const supabase = createServiceRoleClient()
-
-  // Each paged read is ordered by its range column, then its primary key (see computeKpis).
-  const [newUsers, xpCurrent, activeUsers, lessons, answers, capstones] = await Promise.all([
-    fetchAllRows<{ id: string; created_at: string }>((f, t) =>
-      supabase
-        .from('users')
-        .select('id, created_at')
-        .gte('created_at', startIso)
-        .lte('created_at', endIso)
-        .order('created_at')
-        .order('id')
-        .range(f, t)
-    ),
-    fetchAllRows<{ user_id: string | null; xp_amount: number; created_at: string }>((f, t) =>
-      supabase
-        .from('xp_events')
-        .select('user_id, xp_amount, created_at')
-        .gte('created_at', startIso)
-        .lte('created_at', endIso)
-        .order('created_at')
-        .order('id')
-        .range(f, t)
-    ),
-    // The "active before the window" set that splits new from returning learners. The RPC
-    // returns only users with XP in the range, which are the only ones buildLearnerSeries
-    // looks up, so this matches the old scan of every xp_event before the range.
-    fetchActiveUsers(supabase, startIso, endIso),
-    fetchAllRows<{ user_id: string; completed_at: string | null }>((f, t) =>
-      supabase
-        .from('user_lesson_progress')
-        .select('user_id, completed_at')
-        .eq('status', 'completed')
-        .gte('completed_at', startIso)
-        .lte('completed_at', endIso)
-        .order('completed_at')
-        .order('user_id')
-        .order('lesson_id')
-        .range(f, t)
-    ),
-    fetchAllRows<{ id: string; user_id: string | null; attempted_at: string }>((f, t) =>
-      supabase
-        .from('quiz_attempts')
-        .select('id, user_id, attempted_at')
-        .gte('attempted_at', startIso)
-        .lte('attempted_at', endIso)
-        .order('attempted_at')
-        .order('id')
-        .range(f, t)
-    ),
-    fetchAllRows<{ user_id: string | null; submitted_at: string | null }>((f, t) =>
-      supabase
-        .from('capstone_submissions')
-        .select('user_id, submitted_at')
-        // Saving a draft also sets submitted_at.
-        .neq('status', 'draft')
-        .gte('submitted_at', startIso)
-        .lte('submitted_at', endIso)
-        .order('submitted_at')
-        .order('id')
-        .range(f, t)
-    ),
+async function composeSeries(range: AdminDateRange): Promise<AdminTimeSeriesPoint[]> {
+  const [signUps, xp, lessons, answers, capstones] = await Promise.all([
+    loadSignUpActivity(range),
+    loadXpActivity(range),
+    loadLessonActivity(range),
+    loadAnswerActivity(range),
+    loadCapstoneActivity(range),
   ])
-  if (!activeUsers) throw new Error('admin_active_users RPC failed')
-
-  const learnerSeries = buildLearnerSeries({
-    range,
-    newUsers,
-    xpEvents: xpCurrent.filter((e): e is { user_id: string; xp_amount: number; created_at: string } => e.user_id !== null),
-    usersActiveBeforeWindow: activeUsers.activeBefore,
-  })
-  const learningSeries = buildLearningSeries({
-    range,
-    lessonsCompleted: lessons.filter((l): l is { user_id: string; completed_at: string } => l.completed_at !== null),
-    answers,
-    capstonesSubmitted: capstones.filter((c): c is { user_id: string; submitted_at: string } => c.submitted_at !== null),
-  })
-
-  return { series: mergeSeries(learnerSeries, learningSeries) }
+  if (!xp.newVsReturning) throw new Error('returning learners are unknown')
+  return mergeSeries(signUps.series, xp.series, lessons.series, answers.series, capstones.series)
 }
 
+/** Runs inside unstable_cache. */
 async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlice, 'failed'>> {
   const supabase = createServiceRoleClient()
   const limit = RECENT_ACTIVITY_LIMIT

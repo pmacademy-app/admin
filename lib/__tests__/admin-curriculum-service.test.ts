@@ -32,6 +32,7 @@ const answer = (is_correct: boolean): FakeRow => ({ id: `q${String(nextId++).pad
 
 beforeEach(() => {
   db = new CappedDb({
+    users: people.map((id) => ({ id })),
     user_lesson_progress: people.map((id) => completed(id, 'l1')),
     quiz_attempts: Array.from({ length: 1_600 }, (_, i) => answer(i % 4 !== 0)),
     user_feedback: [],

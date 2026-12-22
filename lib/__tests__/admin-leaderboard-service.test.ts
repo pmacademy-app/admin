@@ -71,6 +71,26 @@ describe('admin leaderboard', () => {
     ])
   })
 
+  it('ends a past week after seven days', async () => {
+    db.tables.xp_events = [
+      xp(1, 'user-00001', 900, '2026-12-06T23:59:59.999Z'),
+      xp(2, 'user-00001', 40, '2026-12-07T00:00:00.000Z'),
+      xp(3, 'user-00001', 5, '2026-12-13T23:59:59.999Z'),
+      xp(4, 'user-00001', 300, '2026-12-14T00:00:00.000Z'),
+      xp(5, 'user-00002', 700, '2026-12-22T09:00:00.000Z'),
+    ]
+    db.tables.user_lesson_progress = [
+      lesson('user-00001', 'les_a', '2026-12-13T20:00:00.000Z'),
+      lesson('user-00001', 'les_b', '2026-12-14T00:00:00.000Z'),
+      lesson('user-00002', 'les_a', '2026-12-22T09:00:00.000Z'),
+    ]
+    const data = await LeaderboardAdminService.getLeaderboardData({ weekStart: '2026-12-07' })
+
+    expect(data).toMatchObject({ failed: false, weekStart: '2026-12-07', totalWeeklyXp: 45, activeLearners: 1 })
+    expect(data.entries.find((e) => e.userId === 'user-00001')).toMatchObject({ xpEarned: 45, lessonsCompleted: 1, daysStudied: 1 })
+    expect(data.entries.find((e) => e.userId === 'user-00002')).toMatchObject({ xpEarned: 0, lessonsCompleted: 0 })
+  })
+
   it('reads every learner and every event when there are more than 1,000 of each', async () => {
     db.tables.users = Array.from({ length: 1300 }, (_, i) => learner(i + 1))
     db.tables.xp_events = Array.from({ length: 2600 }, (_, i) =>

@@ -1,6 +1,5 @@
 import { TEST_CERTIFICATE_PREFIX } from '@/lib/certificates'
 import { getLessonIdsForModule } from '@/lib/curriculum-registry'
-import { fetchAllRows } from '@/lib/db/pagination'
 import { createServiceRoleClient } from '@/lib/supabase'
 
 import { cacheWithMaxAge } from './bounded-cache'
@@ -8,6 +7,8 @@ import { readCount } from './count-rows'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { CURRICULUM_MODULE_META } from './curriculum-meta'
 import { buildFunnel, computeTrend } from './dashboard-aggregation'
+import { fetchAllRowsInParallel } from './parallel-pages'
+import { fetchRowsByPerson } from './rows-by-person'
 
 import type { AdminDateRange, AdminFunnelStage } from './types'
 
@@ -72,26 +73,26 @@ async function computeMilestones(): Promise<LearnerMilestones> {
   const supabase = createServiceRoleClient()
   const [signedUp, lessons, capstones, certificates] = await Promise.all([
     countSignUps(supabase),
-    fetchAllRows<CompletedLesson>((from, to) =>
-      supabase
-        .from('user_lesson_progress')
-        .select('user_id, lesson_id, completed_at')
-        .eq('status', 'completed')
-        .order('user_id')
-        .order('lesson_id')
-        .range(from, to)
+    fetchRowsByPerson<Omit<CompletedLesson, 'user_id'>>(supabase, {
+      table: 'user_lesson_progress',
+      columns: ['lesson_id', 'completed_at'],
+      where: (query, column) => query.eq(column('status'), 'completed'),
+    }),
+    fetchAllRowsInParallel<{ id: string; user_id: string | null }>(
+      (from, to, options) =>
+        supabase.from('capstone_submissions').select('id, user_id', options).neq('status', 'draft').order('id').range(from, to),
+      (capstone) => capstone.id
     ),
-    fetchAllRows<{ user_id: string | null }>((from, to) =>
-      supabase.from('capstone_submissions').select('user_id').neq('status', 'draft').order('id').range(from, to)
-    ),
-    fetchAllRows<{ user_id: string | null }>((from, to) =>
-      supabase
-        .from('certificates')
-        .select('user_id')
-        .eq('type', 'full_curriculum')
-        .not('certificate_code', 'like', `${TEST_CERTIFICATE_PREFIX}%`)
-        .order('id')
-        .range(from, to)
+    fetchAllRowsInParallel<{ id: string; user_id: string | null }>(
+      (from, to, options) =>
+        supabase
+          .from('certificates')
+          .select('id, user_id', options)
+          .eq('type', 'full_curriculum')
+          .not('certificate_code', 'like', `${TEST_CERTIFICATE_PREFIX}%`)
+          .order('id')
+          .range(from, to),
+      (certificate) => certificate.id
     ),
   ])
 

@@ -1,11 +1,5 @@
 import { fetchAllRows, type Db, type Selected } from '@/lib/db'
-import {
-  selectOptedOutUserIds,
-  selectWeeklyLessonProgress,
-  selectWeeklyXpEvents,
-  type WeeklyLessonRow,
-  type WeeklyXpRow,
-} from '@/lib/db/leaderboard'
+import { selectOptedOutUserIds } from '@/lib/db/leaderboard'
 import { createServiceRoleClient } from '../supabase'
 import { calculateLevel } from '../xp'
 import {
@@ -27,6 +21,7 @@ import {
 
 export const LEADERBOARD_PAGE_SIZE = 50
 const MAX_PAGE_SIZE = 100
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
 /** More weekly XP than this with no study day, or more lessons than this in a week, is flagged. */
 const SUSPICIOUS_WEEKLY_XP = 3000
@@ -86,7 +81,42 @@ function selectRoster(db: Db): Promise<RosterRow[]> {
   )
 }
 
-function sumXpByUser(events: WeeklyXpRow[]): Map<string, number> {
+type WeekLessonRow = Selected<'user_lesson_progress', 'user_id' | 'completed_at'>
+type WeekXpRow = Selected<'xp_events', 'user_id' | 'xp_amount'>
+
+/** From `startIso` up to, but not including, `endIso`. The learner site's queries have no end, which is only right for the week that is still running. */
+interface Week {
+  startIso: string
+  endIso: string
+}
+
+function selectWeekLessons(db: Db, { startIso, endIso }: Week): Promise<WeekLessonRow[]> {
+  return fetchAllRows<WeekLessonRow>((from, to) =>
+    db
+      .from('user_lesson_progress')
+      .select('user_id, completed_at')
+      .eq('status', 'completed')
+      .gte('completed_at', startIso)
+      .lt('completed_at', endIso)
+      .order('user_id', { ascending: true })
+      .order('lesson_id', { ascending: true })
+      .range(from, to)
+  )
+}
+
+function selectWeekXp(db: Db, { startIso, endIso }: Week): Promise<WeekXpRow[]> {
+  return fetchAllRows<WeekXpRow>((from, to) =>
+    db
+      .from('xp_events')
+      .select('user_id, xp_amount')
+      .gte('created_at', startIso)
+      .lt('created_at', endIso)
+      .order('id', { ascending: true })
+      .range(from, to)
+  )
+}
+
+function sumXpByUser(events: WeekXpRow[]): Map<string, number> {
   const totals = new Map<string, number>()
   for (const { user_id, xp_amount } of events) {
     if (user_id) totals.set(user_id, (totals.get(user_id) ?? 0) + (xp_amount || 0))
@@ -94,7 +124,7 @@ function sumXpByUser(events: WeeklyXpRow[]): Map<string, number> {
   return totals
 }
 
-function groupLessonsByUser(rows: WeeklyLessonRow[]): Map<string, { count: number; days: Set<string> }> {
+function groupLessonsByUser(rows: WeekLessonRow[]): Map<string, { count: number; days: Set<string> }> {
   const byUser = new Map<string, { count: number; days: Set<string> }>()
   for (const { user_id, completed_at } of rows) {
     if (!user_id) continue
@@ -114,12 +144,13 @@ function anomalyReason({ xpEarned, daysStudied, lessonsCompleted }: RawLeaderboa
 }
 
 async function buildBoard(db: Db, weekStart: string): Promise<AdminLeaderboardUser[]> {
-  const weekStartIso = new Date(weekStart).toISOString()
+  const start = new Date(weekStart)
+  const week: Week = { startIso: start.toISOString(), endIso: new Date(start.getTime() + WEEK_MS).toISOString() }
   const [roster, optOuts, lessons, events] = await Promise.all([
     selectRoster(db),
     selectOptedOutUserIds(db),
-    selectWeeklyLessonProgress(db, weekStartIso),
-    selectWeeklyXpEvents(db, weekStartIso),
+    selectWeekLessons(db, week),
+    selectWeekXp(db, week),
   ])
   const hidden = new Set(optOuts.map((row) => row.user_id))
   const xpByUser = sumXpByUser(events)
@@ -128,7 +159,7 @@ async function buildBoard(db: Db, weekStart: string): Promise<AdminLeaderboardUs
 
   const metrics: RawLeaderboardUserMetric[] = roster.map((user) => {
     const level = calculateLevel(user.total_xp || 0)
-    const week = lessonsByUser.get(user.id)
+    const studied = lessonsByUser.get(user.id)
     return {
       userId: user.id,
       username: user.username ?? null,
@@ -136,8 +167,8 @@ async function buildBoard(db: Db, weekStart: string): Promise<AdminLeaderboardUs
       avatarUrl: user.avatar_url ?? null,
       levelTitle: level.title,
       level: level.level,
-      daysStudied: week?.days.size ?? 0,
-      lessonsCompleted: week?.count ?? 0,
+      daysStudied: studied?.days.size ?? 0,
+      lessonsCompleted: studied?.count ?? 0,
       xpEarned: xpByUser.get(user.id) ?? 0,
       currentStreak: user.current_streak || 0,
       totalXp: user.total_xp || 0,

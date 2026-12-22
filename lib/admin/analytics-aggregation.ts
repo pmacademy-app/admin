@@ -1,7 +1,7 @@
 import { LEVEL_THRESHOLDS } from '@/lib/xp/xp'
 
 import { clampPct } from './users-aggregation'
-import { eachDay, inProgressFlag, toDateKey } from './dashboard-aggregation'
+import { dateKeyReader, eachDay, inProgressFlag, toDateKey } from './dashboard-aggregation'
 import type {
   AdminStreakBucket,
   AdminLevelDistribution,
@@ -20,38 +20,6 @@ import type {
  * (xp events, user profiles, module progress) into analytics-ready shapes so
  * the math can be unit-tested in isolation. `AnalyticsService` fetches the rows.
  */
-
-const DAY_MS = 24 * 60 * 60 * 1000
-
-/**
- * DAU / WAU / MAU — distinct learners with XP activity in the trailing
- * 24h / 7d / 30d windows ending at `now`.
- *
- * These are trailing-window snapshots (the standard definition) rather than
- * range-scoped counts, so they stay meaningful regardless of the selected
- * range preset. `xpEvents` should cover at least the last 30 days.
- */
-export function computeActiveUserMetrics(
-  xpEvents: Array<{ user_id: string; created_at: string | Date }>,
-  now: Date = new Date()
-): { dau: number; wau: number; mau: number } {
-  const dauCutoff = now.getTime() - DAY_MS
-  const wauCutoff = now.getTime() - 7 * DAY_MS
-  const mauCutoff = now.getTime() - 30 * DAY_MS
-
-  const dau = new Set<string>()
-  const wau = new Set<string>()
-  const mau = new Set<string>()
-
-  for (const event of xpEvents) {
-    const t = new Date(event.created_at).getTime()
-    if (t >= dauCutoff) dau.add(event.user_id)
-    if (t >= wauCutoff) wau.add(event.user_id)
-    if (t >= mauCutoff) mau.add(event.user_id)
-  }
-
-  return { dau: dau.size, wau: wau.size, mau: mau.size }
-}
 
 /**
  * New vs returning learners among the active set.
@@ -275,10 +243,11 @@ export function buildDailyXpSeries(
   const totals = new Map<string, number>()
   for (const day of days) totals.set(toDateKey(day, range.timeZone), 0)
 
+  const keyOf = dateKeyReader(range.timeZone)
   for (const event of events) {
     if (!event.created_at) continue
     const amt = Math.max(0, event.xp_amount || 0)
-    const key = toDateKey(new Date(event.created_at), range.timeZone)
+    const key = keyOf(event.created_at)
     if (totals.has(key)) totals.set(key, (totals.get(key) || 0) + amt)
   }
 
