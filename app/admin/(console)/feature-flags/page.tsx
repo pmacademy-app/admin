@@ -1,9 +1,6 @@
 import { redirect } from 'next/navigation'
 
-/**
- * Legacy feature-flags route — superseded by Settings workspace (Phase 8).
- * Feature flags are now managed in /admin/settings?section=feature-flags.
- */
+/** The old address of the feature flags, which are a section of Settings now. */
 export default function LegacyFeatureFlagsPage() {
   redirect('/admin/settings?section=feature-flags')
 }

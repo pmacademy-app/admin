@@ -1,8 +1,8 @@
 import React from 'react'
 import { ShieldCheck } from 'lucide-react'
-import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { SecurityDigestControls } from '@/components/admin/system/SecurityDigestControls'
 import { SecurityDigestView } from '@/components/admin/system/SecurityDigestView'
+import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { asDigestDb } from '@/lib/admin/security-digest/db'
 import { loadDigestPageData, type DigestPageData } from '@/lib/admin/security-digest/read'
 import { getAdminTimezone, isValidDay, localDay, previousDay } from '@/lib/admin/security-digest/time'
@@ -14,35 +14,40 @@ interface PageProps {
   searchParams: Promise<{ day?: string }>
 }
 
-/**
- * Security summary (rule based, no AI). The nightly cron at 01:00 IST writes one
- * digest per day into security_digests; this page shows the selected day and the
- * last 30, and lets an admin build one now.
- */
-export default async function AdminSecurityPage({ searchParams }: PageProps) {
-  const params = await searchParams
-  const requestedDay = isValidDay(params.day) ? params.day : null
-
-  let data: DigestPageData
+async function load(day: string | null): Promise<DigestPageData> {
   try {
-    data = await loadDigestPageData(asDigestDb(createServiceRoleClient()), requestedDay)
+    return await loadDigestPageData(asDigestDb(createServiceRoleClient()), day)
   } catch (err) {
     console.error('[AdminSecurityPage] load failed:', err instanceof Error ? err.name : 'unknown')
-    data = { status: 'error' }
+    return { status: 'error' }
   }
+}
+
+/** One rule-based summary per day, written at night. Shows a day and the last 30. */
+export default async function AdminSecurityPage({ searchParams }: PageProps) {
+  const { day } = await searchParams
+  const requestedDay = isValidDay(day) ? day : null
+  const data = await load(requestedDay)
 
   const now = new Date()
   const timezone = getAdminTimezone()
-  const yesterday = previousDay(now, timezone)
+  const shownDay = requestedDay ?? (data.status === 'ok' ? data.selected?.day : null) ?? previousDay(now, timezone)
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <AdminPageHeader
         title="Security"
-        description={`Daily rule-based security summary. Days are calendar days in ${timezone}.`}
+        description="A daily check for break-in attempts, abuse and risky admin changes, and what to do about each one."
         icon={ShieldCheck}
-        actions={<SecurityDigestControls defaultDay={requestedDay ?? yesterday} maxDay={localDay(now, timezone)} />}
       />
+      {data.status === 'ok' && (
+        <SecurityDigestControls
+          key={shownDay}
+          defaultDay={shownDay}
+          maxDay={localDay(now, timezone)}
+          savedDays={data.history.map((digest) => digest.day)}
+        />
+      )}
       <SecurityDigestView data={data} requestedDay={requestedDay} />
     </div>
   )

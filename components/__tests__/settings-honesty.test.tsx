@@ -1,290 +1,413 @@
 /**
  * @vitest-environment jsdom
  */
-
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import * as React from 'react'
 import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
-import type { LearningSettings, OnboardingSettings } from '@/lib/admin/types'
-
-;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-
-vi.mock('@/components/admin/shell/admin-toast', () => ({ useAdminToast: () => ({ toast: vi.fn() }) }))
-
-import { LearningSettingsSection } from '@/components/admin/settings/LearningSettingsSection'
-import { OnboardingSettingsSection } from '@/components/admin/settings/OnboardingSettingsSection'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsWorkspace, type SettingsDataMap } from '@/components/admin/settings/SettingsWorkspace'
+import type { AdminFeatureFlag } from '@/lib/admin/feature-flags'
+import type { SettingsSectionKey } from '@/lib/admin/types'
+import { all, button, cleanup, click, deferred, one, render, type } from './helpers/dom'
+import { router } from './helpers/live-navigation'
 
-let container: HTMLDivElement
-let root: Root
+vi.mock('next/navigation', () => import('./helpers/live-navigation'))
+const toast = vi.fn()
+vi.mock('@/components/admin/shell/admin-toast', () => ({ useAdminToast: () => ({ toast }) }))
 
-beforeEach(() => {
-  container = document.createElement('div')
-  document.body.appendChild(container)
-  root = createRoot(container)
+const flag = (key: AdminFeatureFlag['key'], overrides: Partial<AdminFeatureFlag> = {}): AdminFeatureFlag => ({
+  key,
+  description: `What ${key} does.`,
+  enabled: true,
+  hasEffect: true,
+  updatedAt: null,
+  ...overrides,
 })
 
-afterEach(() => {
-  act(() => root.unmount())
-  container.remove()
-})
+const data = {
+  product: {
+    siteName: 'Prodily',
+    siteDescription: 'x',
+    contactEmail: 'team@example.com',
+    maintenanceMode: false,
+    allowSignups: true,
+    requireEmailVerification: false,
+    sessionTimeoutMinutes: 60,
+  },
+  learning: {
+    xpPerLessonComplete: 10,
+    xpPerQuizPass: 5,
+    xpPerFlashcardReview: 1,
+    xpPerReflection: 10,
+    xpReferralReward: 50,
+    xpQuizPerfectBonus: 5,
+    xpPerCapstoneSubmitted: 100,
+    xpStreakBaseReward: 5,
+    xpFormVersion: 2,
+    streakFreezeEnabled: true,
+    streakFreezeCostXp: 50,
+    certificateAutoIssue: true,
+    certificateExpiryDays: null,
+    lessonCompletionRequiredForProgress: true,
+    quizPassThreshold: 70,
+  },
+  email: { dailySendLimit: 100, retryDelayMinutes: 30 },
+  notifications: {},
+  onboarding: { enabled: true },
+  'feature-flags': [
+    flag('PRODUCT_HUNT_BANNER_ENABLED'),
+    flag('EMAIL_ENABLED', { updatedAt: '2026-12-20T09:30:00.000Z' }),
+    flag('SCHEDULER_ENABLED', { hasEffect: false }),
+  ],
+} as unknown as SettingsDataMap
 
-const learning: LearningSettings = {
-  xpPerLessonComplete: 10,
-  xpPerQuizPass: 5,
-  xpPerFlashcardReview: 1,
-  xpPerReflection: 10,
-  xpReferralReward: 50,
-  xpQuizPerfectBonus: 5,
-  xpPerCapstoneSubmitted: 100,
-  xpStreakBaseReward: 5,
-  streakFreezeEnabled: true,
-  streakFreezeCostXp: 50,
-  certificateAutoIssue: true,
-  certificateExpiryDays: null,
-  lessonCompletionRequiredForProgress: true,
-  quizPassThreshold: 70,
-} as LearningSettings
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+const refused = (message: string, status: number) => json({ success: false, error: message, code: 'REFUSED' }, status)
 
-const commonProps = {
-  sectionKey: 'learning' as const,
-  onSave: () => {},
-  onReset: () => {},
-  isDirty: false,
-  isSaving: false,
+const requests: Array<{ method: string; url: string; body: Record<string, unknown> | undefined }> = []
+function serve(handler: (method: string, body: Record<string, unknown>) => Response | Promise<Response>) {
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    requests.push({ method: init?.method ?? 'GET', url, body })
+    return handler(init?.method ?? 'GET', body)
+  })
+}
+/** Answers a save the way the server does, for the settings the request changed. */
+const saved =
+  (before: object, learnerCachePurged = true) =>
+  (_method: string, body: Record<string, unknown>) => {
+    const changed = Object.keys(body).filter((key) => key !== 'xpFormVersion' && key !== 'baseline')
+    const changes = Object.fromEntries(changed.map((key) => [key, body[key]]))
+    return json({ success: true, data: { ...before, ...changes }, changed, learnerCachePurged })
+  }
+
+const open = (section: string, props: { failedSections?: SettingsSectionKey[] } = {}) => {
+  window.history.replaceState(null, '', `/admin/settings?section=${section}`)
+  return render(<SettingsWorkspace data={data} {...props} />)
+}
+const tab = (name: string) => {
+  const found = all('[role="tab"]').find((el) => el.textContent?.startsWith(name))
+  if (!found) throw new Error(`No tab called "${name}"`)
+  return found
+}
+const field = (label: string) => {
+  const element = all<HTMLLabelElement>('label').find((el) => el.textContent?.replace('*', '').trim() === label)
+  return document.getElementById(element?.htmlFor ?? '') as HTMLInputElement
+}
+const errorOf = (control: HTMLElement) =>
+  document.getElementById((control.getAttribute('aria-describedby') ?? '').split(' ')[0])?.textContent
+const text = () => document.body.textContent ?? ''
+const link = (href: string) => {
+  const anchor = document.createElement('a')
+  anchor.href = href
+  document.body.append(anchor)
+  return anchor
 }
 
-describe('LearningSettingsSection honesty', () => {
-  it('shows the XP propagation help line', () => {
-    act(() => {
-      root.render(
-        <LearningSettingsSection {...commonProps} data={learning} initialData={learning} onChange={() => {}} />
-      )
+beforeEach(() => {
+  requests.length = 0
+  toast.mockClear()
+  router.push.mockClear()
+})
+afterEach(async () => {
+  await cleanup()
+  document.body.innerHTML = ''
+  vi.unstubAllGlobals()
+})
+
+describe('Settings sections', () => {
+  it('opens the section in the address and follows back and forward', async () => {
+    await open('learning')
+    expect(tab('Learning').getAttribute('aria-selected')).toBe('true')
+
+    await click(tab('Email'))
+    expect(window.location.search).toBe('?section=email')
+    expect(field('Daily send limit').value).toBe('100')
+
+    await act(async () => {
+      window.history.back()
+      await new Promise((resolve) => setTimeout(resolve, 30))
     })
-    expect(container.textContent).toContain('Changes apply within a minute on all servers')
+    expect(tab('Learning').getAttribute('aria-selected')).toBe('true')
+    expect(field('XP per referral').value).toBe('50')
   })
 
-  it('lists the stored fields the app does not use yet, without inputs for them', () => {
-    act(() => {
-      root.render(
-        <LearningSettingsSection {...commonProps} data={learning} initialData={learning} onChange={() => {}} />
-      )
-    })
-    const text = container.textContent ?? ''
-    expect(text).toContain('Not used by the app yet')
-    for (const name of [
-      'streak freezes',
-      'streak freeze cost',
-      'certificate auto-issue',
-      'certificate expiry',
-      'lesson completion required for progress',
-      'quiz pass threshold',
-    ]) {
-      expect(text).toContain(name)
-    }
-    // Only the eight XP inputs are rendered.
-    expect(container.querySelectorAll('input').length).toBe(8)
+  it('keeps unsaved edits, also unfinished ones, when switching sections, and marks the tab', async () => {
+    await open('learning')
+    await type(field('XP per referral'), '75')
+    await type(field('XP per reflection'), '')
+    await click(tab('Product'))
+    expect(tab('Learning').textContent).toContain('Unsaved changes')
+
+    await click(tab('Learning'))
+    expect(field('XP per referral').value).toBe('75')
+    expect(field('XP per reflection').value).toBe('')
+  })
+
+  it('asks before a link leaves the page with unsaved edits', async () => {
+    await open('product')
+    const away = link('/admin/users')
+    away.addEventListener('click', (event) => event.preventDefault())
+    await click(away)
+    expect(all('[role="alertdialog"]')).toHaveLength(0)
+
+    await click(field('Maintenance mode'))
+    await click(away)
+    expect(one('[role="alertdialog"]').textContent).toContain('Leave without saving?')
+    await click(button('Stay'))
+    expect(router.push).not.toHaveBeenCalled()
+    expect(field('Maintenance mode').getAttribute('aria-checked')).toBe('true')
+
+    await click(away)
+    await click(button('Leave'))
+    expect(router.push).toHaveBeenCalledWith('/admin/users')
+  })
+
+  it('shows an error instead of an editable form of defaults for a section that could not be read', async () => {
+    await open('learning', { failedSections: ['learning'] })
+    expect(one('[role="alert"]').textContent).toContain('could not be loaded')
+    expect(all('button:not([role="tab"])').map((el) => el.textContent)).toEqual(['Try again'])
+    expect(all('input')).toHaveLength(0)
+
+    await click(tab('Email'))
+    expect(field('Daily send limit').value).toBe('100')
+  })
+
+  it('leaves out settings that change nothing, and email verification', async () => {
+    await open('product')
+    expect(all('[role="switch"]')).toHaveLength(2)
+    expect(text()).not.toMatch(/verification/i)
+    await click(tab('Learning'))
+    expect(all('input')).toHaveLength(8)
+    expect(text()).not.toMatch(/freeze|certificate/i)
+    await click(tab('Onboarding'))
+    expect(text()).not.toMatch(/not used/i)
   })
 })
 
-describe('LearningSettingsSection XP inputs', () => {
-  /** Holds the section state the way SettingsWorkspace does, and records what would be saved. */
-  function Harness({ onChange, onSave }: { onChange: (p: Partial<LearningSettings>) => void; onSave: () => void }) {
-    const [data, setData] = React.useState<LearningSettings>({ ...learning, xpFormVersion: 2 } as LearningSettings)
-    const [dirty, setDirty] = React.useState(false)
-    return (
-      <>
-        <LearningSettingsSection
-          {...commonProps}
-          data={data}
-          initialData={learning}
-          isDirty={dirty}
-          onSave={onSave}
-          onReset={() => {
-            setData({ ...learning, xpFormVersion: 2 } as LearningSettings)
-            setDirty(false)
-          }}
-          onChange={(partial) => {
-            onChange(partial)
-            setData((prev) => ({ ...prev, ...partial }))
-            setDirty(true)
-          }}
-        />
-        <output data-testid="state">{JSON.stringify(data)}</output>
-      </>
-    )
-  }
+describe('Saving settings', () => {
+  it('sends only what changed and says what it was, only after the server confirms', async () => {
+    const answer = deferred<Response>()
+    serve(() => answer.promise)
+    await open('learning')
+    await type(field('XP per referral'), '75')
+    await click(button('Save changes'))
+    expect(requests).toEqual([
+      {
+        method: 'PATCH',
+        url: '/api/admin/settings?section=learning',
+        body: { xpReferralReward: 75, xpFormVersion: 2, baseline: data.learning },
+      },
+    ])
+    expect(text()).not.toContain('Saved.')
 
-  const onChange = vi.fn()
-  const onSave = vi.fn()
-  const input = (label: string) => container.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement
-  const button = (text: string) =>
-    Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === text) as HTMLButtonElement
-  const state = () => JSON.parse(container.querySelector('[data-testid="state"]')!.textContent!) as Record<string, number>
-  const type = (el: HTMLInputElement, text: string) => {
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-    act(() => {
-      setValue.call(el, text)
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-  }
-
-  beforeEach(() => {
-    onChange.mockReset()
-    onSave.mockReset()
-    act(() => root.render(<Harness onChange={onChange} onSave={onSave} />))
+    await act(async () => answer.resolve(saved(data.learning)('PATCH', { xpReferralReward: 75 })))
+    expect(text()).toContain('Saved. Learners get the new value within a minute.')
+    expect(text()).toContain('XP per referral: 50 to 75')
+    expect(tab('Learning').textContent).not.toContain('Unsaved changes')
   })
 
-  it('names every XP input', () => {
-    const names = Array.from(container.querySelectorAll('input')).map((el) => el.getAttribute('aria-label'))
-    expect(names).toHaveLength(8)
-    expect(names).toContain('XP for reading a lesson')
-    expect(names).toContain('XP per Referral')
-    expect(names.every(Boolean)).toBe(true)
+  it('says when learners may still see the old value', async () => {
+    serve(saved(data.product, false))
+    await open('product')
+    await click(field('Maintenance mode'))
+    await click(button('Save changes'))
+    expect(text()).toContain('Saved. Learners may see the old value for up to 2 minutes.')
+    expect(text()).toContain('Maintenance mode: off to on')
   })
 
-  it('a cleared input is not sent as 0: it shows an error and blocks the save', () => {
-    const lesson = input('XP for reading a lesson')
-    type(lesson, '20')
-    expect(onChange).toHaveBeenLastCalledWith({ xpPerLessonComplete: 20 })
-    expect(button('Save Changes').disabled).toBe(false)
-
-    onChange.mockClear()
-    type(lesson, '')
-    expect(onChange).not.toHaveBeenCalled()
-    expect(state().xpPerLessonComplete).toBe(20)
-    // The box keeps what was typed (nothing), not a 0 that looks like a saved value.
-    expect(lesson.value).toBe('')
-    expect(lesson.getAttribute('aria-invalid')).toBe('true')
-    const error = document.getElementById(lesson.getAttribute('aria-describedby')!.split(' ').at(-1)!)
-    expect(error?.textContent).toBe(`Enter a whole number from 1 to ${(10000).toLocaleString()}.`)
-    expect(button('Save Changes').disabled).toBe(true)
-    expect(container.textContent).toContain('Fix the highlighted XP values to save.')
-
-    type(lesson, '15')
-    expect(onChange).toHaveBeenLastCalledWith({ xpPerLessonComplete: 15 })
-    expect(lesson.getAttribute('aria-invalid')).toBe('false')
-    expect(button('Save Changes').disabled).toBe(false)
+  it('keeps the edits and never says saved when the save fails', async () => {
+    serve(() => refused('The settings could not be saved.', 500))
+    await open('learning')
+    await type(field('XP per referral'), '75')
+    await click(button('Save changes'))
+    expect(one('[role="alert"]').textContent).toContain('The settings could not be saved.')
+    expect(text()).not.toContain('Saved.')
+    expect(field('XP per referral').value).toBe('75')
+    expect(button('Save changes').disabled).toBe(false)
   })
 
-  it.each(['0', '10001', '1.5', '-3'])('rejects %s where the server would keep the old value', (text) => {
-    const referral = input('XP per Referral')
-    type(referral, text)
-    expect(onChange).not.toHaveBeenCalled()
-    expect(referral.getAttribute('aria-invalid')).toBe('true')
-    expect(button('Save Changes').disabled).toBe(true)
-  })
-
-  it('accepts the bounds, and 0 only for the perfect quiz bonus', () => {
-    type(input('Perfect quiz bonus'), '0')
-    expect(onChange).toHaveBeenLastCalledWith({ xpQuizPerfectBonus: 0 })
-    type(input('XP per capstone submitted'), '10000')
-    expect(onChange).toHaveBeenLastCalledWith({ xpPerCapstoneSubmitted: 10000 })
-    type(input('Daily streak XP'), '1')
-    expect(onChange).toHaveBeenLastCalledWith({ xpStreakBaseReward: 1 })
-    expect(container.querySelector('[aria-invalid="true"]')).toBeNull()
-    expect(button('Save Changes').disabled).toBe(false)
-  })
-
-  it('never touches the xpFormVersion token the form echoes back', () => {
-    type(input('XP per Reflection'), '30')
-    type(input('XP per Reflection'), '')
-    expect(onChange.mock.calls.every(([partial]) => !('xpFormVersion' in partial))).toBe(true)
-    expect(state().xpFormVersion).toBe(2)
-  })
-
-  it('Reset clears an invalid box even when nothing else changed', () => {
-    const quiz = input('XP per correct quiz answer')
-    type(quiz, '')
-    expect(button('Reset').disabled).toBe(false)
-    act(() => button('Reset').click())
-    expect(quiz.value).toBe('5')
-    expect(quiz.getAttribute('aria-invalid')).toBe('false')
+  it('Reset goes back to the last saved value, not to the one the page was loaded with', async () => {
+    serve(saved(data.learning))
+    await open('learning')
+    await type(field('XP per referral'), '75')
+    await click(button('Save changes'))
+    await type(field('XP per referral'), '90')
+    await click(button('Reset'))
+    expect(field('XP per referral').value).toBe('75')
     expect(button('Reset').disabled).toBe(true)
   })
+
+  describe('when another admin saved first', () => {
+    const theirs = { ...data.learning, xpReferralReward: 60, xpPerReflection: 20 }
+    const conflict = () => json({ success: false, code: 'CONFLICT', error: 'Someone else changed these settings.' }, 409)
+
+    async function editIntoConflict() {
+      serve((method) => (method === 'PATCH' ? conflict() : json({ success: true, data: theirs, updatedAt: null })))
+      await open('learning')
+      await type(field('XP per referral'), '75')
+      await click(button('Save changes'))
+    }
+
+    it('keeps the edits, says what they changed, and saves again on top of it', async () => {
+      await editIntoConflict()
+      const alert = one('[role="alert"]').textContent
+      expect(alert).toContain('Your changes are not saved yet')
+      expect(alert).toContain('XP per referral: 50 to 60. You have 75')
+      expect(alert).toContain('XP per reflection: 10 to 20')
+      expect(field('XP per referral').value).toBe('75')
+      expect(field('XP per reflection').value).toBe('20')
+
+      serve(saved(theirs))
+      await click(button('Save changes'))
+      expect(requests.at(-1)?.body).toEqual({ xpReferralReward: 75, xpFormVersion: 2, baseline: theirs })
+      expect(text()).toContain('XP per referral: 60 to 75')
+    })
+
+    it('Reset takes over what they saved', async () => {
+      await editIntoConflict()
+      await click(button('Reset'))
+      expect(field('XP per referral').value).toBe('60')
+      expect(all('[role="alert"]')).toHaveLength(0)
+      expect(button('Save changes').disabled).toBe(true)
+    })
+
+    it('passes on what the server said when the newer values cannot be loaded', async () => {
+      serve((method) => (method === 'PATCH' ? conflict() : refused('Down.', 500)))
+      await open('learning')
+      await type(field('XP per referral'), '75')
+      await click(button('Save changes'))
+      expect(one('[role="alert"]').textContent).toContain('Someone else changed these settings.')
+      expect(field('XP per referral').value).toBe('75')
+    })
+  })
 })
 
-describe('SettingsWorkspace when a section could not be read', () => {
-  // Placeholder defaults, as the server sends for a section it failed to read.
-  const data = {
-    product: {},
-    learning,
-    email: {},
-    notifications: {},
-    onboarding: { enabled: true },
-    'feature-flags': [],
-  } as unknown as SettingsDataMap
+describe('Setting values', () => {
+  beforeEach(() => open('learning'))
 
-  it('shows an error with a retry instead of an editable form of defaults', () => {
-    act(() => {
-      root.render(<SettingsWorkspace initialSection="learning" initialData={data} failedSections={['learning']} />)
-    })
-    const alert = container.querySelector('[role="alert"][data-testid="settings-load-failed"]')
-    expect(alert).not.toBeNull()
-    expect(alert!.textContent).toContain('could not be loaded')
-    expect(alert!.textContent).toContain('Try again')
-    expect(container.querySelectorAll('input').length).toBe(0)
-    expect(container.textContent).not.toContain('Save Changes')
+  it('an empty box is an error, not a 0, and blocks the save', async () => {
+    const lesson = field('XP for reading a lesson')
+    await type(lesson, '')
+    expect(lesson.value).toBe('')
+    expect(lesson.getAttribute('aria-invalid')).toBe('true')
+    expect(errorOf(lesson)).toBe('XP for reading a lesson must be a whole number from 1 to 1000.')
+    expect(button('Save changes').disabled).toBe(true)
+
+    await type(lesson, '15')
+    expect(lesson.getAttribute('aria-invalid')).not.toBe('true')
+    expect(button('Save changes').disabled).toBe(false)
   })
 
-  it('renders the form for a section that was read', () => {
-    act(() => {
-      root.render(<SettingsWorkspace initialSection="learning" initialData={data} failedSections={['product']} />)
-    })
-    expect(container.querySelector('[data-testid="settings-load-failed"]')).toBeNull()
-    expect(container.querySelectorAll('input').length).toBe(8)
+  it.each([
+    ['XP per flashcard review', '101'],
+    ['XP per reflection', '501'],
+    ['XP for reading a lesson', '1001'],
+    ['XP per referral', '10001'],
+    ['XP per referral', '0'],
+    ['XP per referral', '1.5'],
+    ['XP per referral', '-3'],
+  ])('refuses what the server would refuse: %s of %s', async (label, value) => {
+    await type(field(label), value)
+    expect(errorOf(field(label))).toContain('must be a whole number')
+    expect(button('Save changes').disabled).toBe(true)
+  })
+
+  it('accepts the limits, and 0 for the perfect quiz bonus', async () => {
+    await type(field('Perfect quiz bonus'), '0')
+    await type(field('XP per capstone submitted'), '10000')
+    await type(field('XP per flashcard review'), '100')
+    expect(all('[aria-invalid="true"]')).toHaveLength(0)
+    expect(button('Save changes').disabled).toBe(false)
+  })
+
+  it('typing the saved value again leaves nothing to save', async () => {
+    await type(field('XP per referral'), '75')
+    await type(field('XP per referral'), '50')
+    expect(button('Save changes').disabled).toBe(true)
   })
 })
 
-describe('OnboardingSettingsSection honesty', () => {
-  const onboarding: OnboardingSettings = { enabled: true }
+describe('Onboarding choices', () => {
+  beforeEach(() => open('onboarding'))
 
-  it('disables the global enabled toggle and labels it as not used yet', () => {
-    const onChange = vi.fn()
-    act(() => {
-      root.render(
-        <OnboardingSettingsSection
-          {...commonProps}
-          sectionKey="onboarding"
-          data={onboarding}
-          initialData={onboarding}
-          onChange={onChange}
-        />
-      )
-    })
-    const switches = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="switch"]'))
-    const global = switches.find((b) => b.getAttribute('aria-label')?.startsWith('Onboarding screen toggle'))
-    expect(global).toBeDefined()
-    expect(global!.disabled).toBe(true)
-    expect(container.textContent).toContain('Not used by the app yet')
-
-    act(() => global!.click())
-    expect(onChange).not.toHaveBeenCalled()
+  it('labels every control', () => {
+    for (const control of all<HTMLInputElement>('input, textarea, button')) {
+      const label = control.labels?.[0]?.textContent || control.getAttribute('aria-label') || control.textContent
+      expect(label?.trim(), control.outerHTML).toBeTruthy()
+    }
   })
 
-  it('keeps the per-option enabled toggles working', () => {
-    const onChange = vi.fn()
-    act(() => {
-      root.render(
-        <OnboardingSettingsSection
-          {...commonProps}
-          sectionKey="onboarding"
-          data={onboarding}
-          initialData={onboarding}
-          onChange={onChange}
-        />
-      )
-    })
-    const optionToggle = container.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label^="Toggle option"]'
+  it('shows the problem next to the field and stops the save', async () => {
+    const label = field('Label')
+    await type(label, '')
+    expect(errorOf(label)).toBe('Each option label must be 1 to 120 characters.')
+    expect(button('Save changes').disabled).toBe(true)
+  })
+
+  it('does not let the last choice be hidden', async () => {
+    for (const choice of all('[role="switch"]')) await click(choice)
+    expect(text()).toContain('Keep at least one goal option on.')
+    expect(button('Save changes').disabled).toBe(true)
+  })
+
+  it('moves a choice and saves the whole list', async () => {
+    serve(saved(data.onboarding))
+    const second = field('Label').closest('li')!.nextElementSibling!.querySelector('input')!.value
+    await click(one(`[aria-label="Move ${second} up"]`))
+    expect(field('Label').value).toBe(second)
+    await click(button('Save changes'))
+    const { fieldOptions } = requests[0].body as { fieldOptions: { goal: Array<{ label: string }> } }
+    expect(fieldOptions.goal[0].label).toBe(second)
+    expect(text()).toContain('Onboarding choices')
+  })
+})
+
+describe('Feature flags', () => {
+  const banner = () => one('[role="switch"][aria-label="Product Hunt banner"]')
+
+  beforeEach(() => open('feature-flags'))
+
+  it('lists only flags that do something, with the date of the last change', () => {
+    expect(all('[role="switch"]')).toHaveLength(2)
+    expect(text()).not.toContain('SCHEDULER_ENABLED')
+    expect(text()).toContain('Never changed here')
+    expect(text()).toContain('Last changed 20 Dec 2026')
+  })
+
+  it('asks first, and Cancel changes nothing', async () => {
+    serve(() => refused('should not be called', 500))
+    await click(banner())
+    expect(one('[role="alertdialog"]').textContent).toContain('Switch off Product Hunt banner?')
+    await click(button('Cancel'))
+    expect(requests).toHaveLength(0)
+    expect(banner().getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('moves the switch once saved, and still shows it after another section was open', async () => {
+    serve((_method, body) =>
+      json({ success: true, flag: flag('PRODUCT_HUNT_BANNER_ENABLED', { enabled: body.enabled as boolean }) })
     )
-    expect(optionToggle).not.toBeNull()
-    expect(optionToggle!.disabled).toBe(false)
+    await click(banner())
+    await click(button('Switch off'))
+    expect(requests[0].body).toEqual({ key: 'PRODUCT_HUNT_BANNER_ENABLED', enabled: false })
+    expect(banner().getAttribute('aria-checked')).toBe('false')
+    expect(toast).toHaveBeenCalledWith('Product Hunt banner is off.', 'success')
 
-    act(() => optionToggle!.click())
-    expect(onChange).toHaveBeenCalledTimes(1)
-    const arg = onChange.mock.calls[0][0] as Partial<OnboardingSettings>
-    expect(arg.fieldOptions?.goal?.[0]?.enabled).toBe(false)
+    await click(tab('Email'))
+    await click(tab('Feature flags'))
+    expect(banner().getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('says why a change was refused and shows what the server has', async () => {
+    serve((method) =>
+      method === 'PATCH'
+        ? refused('Someone else changed the flags at the same time.', 409)
+        : json({ success: true, flags: [flag('PRODUCT_HUNT_BANNER_ENABLED', { enabled: true })] })
+    )
+    await click(banner())
+    await click(button('Switch off'))
+    expect(one('[role="alertdialog"]').textContent).toContain('Someone else changed the flags at the same time.')
+    expect(banner().getAttribute('aria-checked')).toBe('true')
+    expect(toast).not.toHaveBeenCalled()
   })
 })

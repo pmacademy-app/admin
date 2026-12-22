@@ -9,9 +9,8 @@ export default function SettingsLoading() {
   return (
     <AdminPageSkeleton label="settings">
       <AdminPageHeaderSkeleton />
-      <AdminTabsSkeleton tabs={4} />
+      <AdminTabsSkeleton tabs={6} />
       <AdminFormSkeleton />
-      <AdminFormSkeleton rows={3} />
     </AdminPageSkeleton>
   )
 }

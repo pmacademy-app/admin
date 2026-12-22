@@ -1,5 +1,4 @@
 import {
-  AdminCardsSkeleton,
   AdminPageHeaderSkeleton,
   AdminPageSkeleton,
   AdminSectionSkeleton,
@@ -8,11 +7,10 @@ import {
 
 export default function SystemLoading() {
   return (
-    <AdminPageSkeleton label="system health">
+    <AdminPageSkeleton label="the system page">
       <AdminPageHeaderSkeleton />
       <AdminTabsSkeleton tabs={4} />
-      <AdminCardsSkeleton />
-      <AdminSectionSkeleton rows={5} />
+      <AdminSectionSkeleton rows={7} />
     </AdminPageSkeleton>
   )
 }

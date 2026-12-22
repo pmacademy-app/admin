@@ -1,53 +1,34 @@
 import React from 'react'
+import { AdminField } from '@/components/admin/ui/AdminField'
 import { cn } from '@/lib/utils'
 
 export interface SettingRowProps {
   label: string
-  description?: string
+  /** What the setting does, and who notices. */
+  description: string
+  error?: string
+  /** One kit control. It gets its label, description and error from here. */
   children: React.ReactNode
-  required?: boolean
-  className?: string
-  labelClassName?: string
-  controlClassName?: string
 }
 
-/**
- * SettingRow — reusable label + control row for settings forms.
- * Handles responsive layout: side-by-side on desktop, stacked on mobile.
- */
-export function SettingRow({
-  label,
-  description,
-  children,
-  required = false,
-  className,
-  labelClassName,
-  controlClassName,
-}: SettingRowProps) {
+/** One setting: name and description on the left, its control and error on the right. */
+export function SettingRow({ label, description, error, children }: SettingRowProps) {
   return (
-    <div
+    <AdminField
+      label={label}
+      hint={description}
+      error={error}
       className={cn(
-        'flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 py-3.5 border-b border-admin-border/60 last:border-b-0',
-        className
+        'border-b border-admin-border py-4 first:pt-0 last:border-b-0 last:pb-0',
+        'sm:grid sm:grid-cols-[minmax(0,1fr)_11rem] sm:items-start sm:gap-x-8 sm:gap-y-1 sm:space-y-0',
+        // The control sits next to the name and the description, its error below it.
+        'sm:[&>:nth-child(2)]:row-span-2 sm:[&>:last-child]:col-start-2',
+        // A switch is small enough to do that on a phone too.
+        'max-sm:has-[>button]:grid max-sm:has-[>button]:grid-cols-[minmax(0,1fr)_auto] max-sm:has-[>button]:gap-x-4',
+        '[&>label]:text-sm [&>button]:justify-self-end max-sm:[&>button]:row-span-2'
       )}
     >
-      <div className={cn('flex-1 min-w-0', labelClassName)}>
-        <span className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-admin-fg">
-          {label}
-          {required && <span className="text-admin-danger" aria-hidden="true">*</span>}
-        </span>
-        {description && (
-          <p className="mt-0.5 text-xs text-admin-fg-muted leading-relaxed">{description}</p>
-        )}
-      </div>
-      <div
-        className={cn(
-          'shrink-0 w-full sm:w-auto sm:max-w-[320px] flex items-center justify-start sm:justify-end',
-          controlClassName
-        )}
-      >
-        {children}
-      </div>
-    </div>
+      {children}
+    </AdminField>
   )
 }
