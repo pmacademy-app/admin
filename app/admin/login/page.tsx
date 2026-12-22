@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminInput } from '@/components/admin/ui/AdminControls'
+import { useIsMounted } from '@/lib/admin/use-is-mounted'
 import { apiPost } from '@/lib/api/client'
 import { BrandMarkProdily } from '@/components/brand/BrandLogo'
 import { classifyAuthError, resolveApiAuthError } from '@/lib/auth/errors'
@@ -60,6 +61,9 @@ const RESET_PASSWORD_URL = 'https://prodily.app/reset-password'
 
 export default function AdminLoginPage() {
   const router = useRouter()
+  // Until React handles the submit, the browser would send the form itself: the button stays
+  // off, and `method="post"` keeps the password out of the URL whatever happens.
+  const ready = useIsMounted()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -167,7 +171,7 @@ export default function AdminLoginPage() {
             </div>
           </div>
 
-          <form onSubmit={handleAdminLogin} className="space-y-5">
+          <form method="post" onSubmit={handleAdminLogin} className="space-y-5">
             <div className="space-y-1.5">
               <label htmlFor="admin-email" className="block text-sm font-medium text-admin-fg">
                 Email
@@ -257,6 +261,7 @@ export default function AdminLoginPage() {
               type="submit"
               variant="primary"
               busy={loading}
+              disabled={!ready}
               className="h-12 w-full rounded-xl text-base max-sm:h-12 sm:text-sm"
             >
               {loading ? 'Signing in…' : 'Sign in'}
