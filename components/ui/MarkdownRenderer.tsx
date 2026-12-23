@@ -1,5 +1,5 @@
 import { Marked } from 'marked'
-import DOMPurify from 'isomorphic-dompurify'
+import { sanitizeHtml } from '@/lib/markdown/sanitize-html'
 
 // ─── Custom Marked renderers ──────────────────────────────────────────────────
 
@@ -43,11 +43,9 @@ interface MarkdownRendererProps {
 }
 
 export default function MarkdownRenderer({ content, className = '' }: MarkdownRendererProps) {
-  // Parse during render on both server (for SEO) and client, then sanitize with DOMPurify
+  // Parse during render on both server (for SEO) and client, then sanitize
   const parsedHtml = markedInstance.parse(content) as string
-  const cleanHtml = DOMPurify.sanitize(parsedHtml, {
-    ALLOW_UNKNOWN_PROTOCOLS: false,
-  })
+  const cleanHtml = sanitizeHtml(parsedHtml)
 
   return (
     <div

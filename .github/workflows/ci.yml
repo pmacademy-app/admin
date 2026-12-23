@@ -1,6 +1,6 @@
-# CI for the admin console. The check job lints, typechecks, tests and builds every
-# push and pull request. On a push to main, production is deployed only after the
-# check passed: Vercel's own git deploy for main is turned off in vercel.json.
+# CI for the admin console. The check job audits the dependencies, then lints, typechecks,
+# tests and builds every push and pull request. On a push to main, production is deployed only
+# after the check passed: Vercel's own git deploy for main is turned off in vercel.json.
 name: CI
 
 on:
@@ -29,6 +29,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Stops on any high or critical advisory that is not accepted in
+      # scripts/ci/npm-audit-allowlist.json. A newly published advisory therefore also
+      # stops a production deploy, until it is fixed or accepted.
+      - name: Dependency audit
+        run: npm run audit:gate
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
