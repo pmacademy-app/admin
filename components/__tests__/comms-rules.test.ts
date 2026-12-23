@@ -7,6 +7,7 @@ import { readFutureTime } from '@/components/admin/communications/DateTimeField'
 import { canRetryEmail, explainFailure, explainSkip } from '@/components/admin/communications/email-status'
 import { describeSendPace } from '@/components/admin/communications/send-pace'
 import { describeSendProblem } from '@/components/admin/communications/send-problem'
+import { broadcastStanding, emailOutcome, inAppOutcome, noteStanding } from '@/components/admin/communications/send-outcome'
 import { canContinue, continueLabel, describeLeft, describeUnfinished } from '@/components/admin/communications/send-state'
 import { filterTemplates } from '@/components/admin/communications/template-filter'
 import { toTabId } from '@/app/admin/(console)/communications/tabs'
@@ -34,8 +35,14 @@ describe('why a send was refused', () => {
     expect(problem('MISSING_VARIABLES', { missingVariables: ['badgeName', 'xp'] }).message).toContain('badgeName, xp')
   })
 
-  it('asks once more for an old send, and asks to read an edited message again', () => {
-    expect(problem('STALE_BROADCAST').isStale).toBe(true)
+  it('asks once more for an old one, and leaves it to the server whether it ever started', () => {
+    expect(problem('STALE_BROADCAST', { startedAt: '2026-12-01T00:00:00.000Z' })).toEqual({
+      message: 'Server text.',
+      isStale: true,
+    })
+  })
+
+  it('asks to read an edited message again', () => {
     expect(problem('CONTENT_CHANGED', { templateUpdatedAt: 'x' })).toMatchObject({ isContentChanged: true })
     expect(problem('CONTENT_CHANGED', { templateUpdatedAt: 'x' }).message).toMatch(/^The template was edited/)
     expect(problem('CONTENT_CHANGED', {}).message).toMatch(/^It was edited/)
@@ -44,6 +51,36 @@ describe('why a send was refused', () => {
   it('says when to try again after too many sends, and passes on what it does not know', () => {
     expect(problem('RATE_LIMITED', { resetInMs: 41_200 }).message).toContain('Try again in 42 seconds')
     expect(problem('SOMETHING_NEW').message).toBe('Server text.')
+  })
+})
+
+describe('what is left to do after a send', () => {
+  const email = (status: string) => emailOutcome({ status, isComplete: false, queued: 5, notQueued: 2, remaining: 9 } as never)
+  const inApp = (status: string) => inAppOutcome({ status, isComplete: false, delivered: 5, failed: 2, remaining: 9 } as never)
+
+  it('can go on while people are left, but not after it was cancelled', () => {
+    expect(email('sending').canContinue).toBe(true)
+    expect(inApp('sending').canContinue).toBe(true)
+    expect(email('cancelled').canContinue).toBe(false)
+    expect(inApp('cancelled').canContinue).toBe(false)
+  })
+
+  it('does not promise another try after it was cancelled', () => {
+    expect(JSON.stringify(email('sending').rows)).toContain('Continuing tries them again')
+    expect(JSON.stringify([email('cancelled').rows, inApp('cancelled').rows])).not.toContain('Continuing')
+  })
+
+  it('says the same for one that was looked up', () => {
+    const broadcast = (status: string) => broadcastStanding({ status, total_recipients: 9, sent_count: 4, skipped_count: 0, failed_count: 0 } as never)
+    const note = (status: string) => noteStanding({ status, totalTargeted: 9, totalDelivered: 4 } as never)
+    for (const status of ['sending', 'failed']) {
+      expect(broadcast(status).canContinue).toBe(true)
+      expect(note(status).canContinue).toBe(true)
+    }
+    for (const status of ['cancelled', 'completed', 'scheduled']) {
+      expect(broadcast(status).canContinue).toBe(false)
+      expect(note(status).canContinue).toBe(false)
+    }
   })
 })
 

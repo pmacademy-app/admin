@@ -1,12 +1,12 @@
 import type { ApiError } from '@/lib/api/client'
-import { formatDateTime, pluralize } from '@/lib/admin/format'
+import { pluralize } from '@/lib/admin/format'
 
 /** Why a send, a schedule or a save was refused, and what the person can do about it. */
 export interface SendProblem {
   message: string
   /** The audience is a different size now. Ask again with this number. */
   currentCount?: number
-  /** The send started long ago. Going on needs a second yes. */
+  /** It has been waiting or half sent for more than 48 hours. Going on needs a second yes. */
   isStale?: true
   /** The message or its template was edited since it was opened. It has to be read again first. */
   isContentChanged?: true
@@ -29,7 +29,7 @@ function describeAudienceChange(currentCount: number, expectedCount: number): st
  * admin, so only the ones that need a number or a date of this screen are rewritten.
  */
 export function describeSendProblem(error: ApiError, expectedCount: number): SendProblem {
-  const { currentCount, missingVariables, startedAt, resetInMs } = error.extra ?? {}
+  const { currentCount, missingVariables, resetInMs } = error.extra ?? {}
 
   switch (error.code) {
     case 'AUDIENCE_CHANGED':
@@ -37,13 +37,9 @@ export function describeSendProblem(error: ApiError, expectedCount: number): Sen
       return { message: describeAudienceChange(currentCount, expectedCount), currentCount }
     case 'AUDIENCE_EMPTY':
       return { message: error.message, currentCount: 0 }
-    case 'STALE_BROADCAST': {
-      const since = typeof startedAt === 'string' ? ` on ${formatDateTime(startedAt)}` : ' more than 48 hours ago'
-      return {
-        message: `This send started${since} and did not finish. Press the button again if you still want to send it.`,
-        isStale: true,
-      }
-    }
+    case 'STALE_BROADCAST':
+      // Only the server knows whether it ever started.
+      return { message: error.message, isStale: true }
     case 'CONTENT_CHANGED':
       return {
         message: `${'templateUpdatedAt' in (error.extra ?? {}) ? 'The template' : 'It'} was edited after you opened this. Nothing was sent. Read it again, then send it.`,
@@ -62,3 +58,27 @@ export function describeSendProblem(error: ApiError, expectedCount: number): Sen
   }
   return { message: error.message }
 }
+
+export type MessageNoun = 'email' | 'note'
+export type SendAction = 'send' | 'schedule'
+
+const STILL: Record<string, string> = { scheduled: 'still scheduled', paused: 'still paused' }
+
+/** The answer said nothing certain, and the server was asked again: nothing has happened yet. */
+export function describeWaiting(noun: MessageNoun, status: string, cause?: ApiError): string {
+  let reason = 'The server did not answer.'
+  if (cause?.code === 'INVALID_STATUS') reason = 'That did not work just now.'
+  else if (cause?.kind === 'http') reason = cause.message
+  return `${reason} The ${noun} is ${STILL[status] ?? 'still a draft'}. Press the button to try again: nobody gets it twice.`
+}
+
+const outcomeOf = (noun: MessageNoun, action: SendAction) =>
+  `whether the ${noun} ${action === 'send' ? 'went out' : 'is scheduled'}`
+
+/** Neither the send nor the look-up after it got an answer. */
+export const describeUnsure = (noun: MessageNoun, action: SendAction) =>
+  `The server does not answer, so it is not known ${outcomeOf(noun, action)}. Check again, or reload the page and look in the list.`
+
+/** The same for someone who leaves without checking. */
+export const describeLeftUnsure = (noun: MessageNoun, action: SendAction) =>
+  `It is not known ${outcomeOf(noun, action)}. Reload the page and look in the list before you do anything else with it.`

@@ -1,39 +1,45 @@
 'use client'
 
 import * as React from 'react'
-import { apiPatch, type ApiResult } from '@/lib/api/client'
+import type { ApiResult } from '@/lib/api/client'
+
+export interface SavedDraft {
+  id: string
+  /** The version that was saved. Left out when the route does not tell. */
+  updatedAt?: string
+}
+
+export interface DraftRoutes<Body> {
+  create: (body: Body) => Promise<ApiResult<SavedDraft>>
+  update: (id: string, body: Body) => Promise<ApiResult<SavedDraft>>
+}
 
 /**
  * Saves a form as a draft before it is sent. A second try after a failed send changes the draft
  * that is already there, so nothing is created twice.
  */
 export function useSavedDraft<Body extends object>(
-  route: string,
-  /** Creates the draft and answers with its id. */
-  create: (body: Body) => Promise<ApiResult<string>>
+  { create, update }: DraftRoutes<Body>,
+  /** What the form holds before anything was typed. */
+  emptyBody: Body
 ) {
-  const [saved, setSaved] = React.useState<{ id: string; content: string } | null>(null)
+  const [draft, setDraft] = React.useState<SavedDraft | null>(null)
+  const [content, setContent] = React.useState(() => JSON.stringify(emptyBody))
 
-  const save = async (body: Body): Promise<ApiResult<string>> => {
-    const content = JSON.stringify(body)
-    if (saved?.content === content) return { ok: true, data: saved.id, status: 200 }
+  const isUnsaved = (body: Body) => JSON.stringify(body) !== content
 
-    let result: ApiResult<string>
-    if (saved) {
-      const change = await apiPatch<unknown>(`${route}/${saved.id}`, body)
-      result = change.ok ? { ...change, data: saved.id } : change
-    } else {
-      result = await create(body)
+  const save = async (body: Body): Promise<ApiResult<SavedDraft>> => {
+    if (draft && !isUnsaved(body)) return { ok: true, data: draft, status: 200 }
+    const result = draft ? await update(draft.id, body) : await create(body)
+    if (result.ok) {
+      setDraft(result.data)
+      setContent(JSON.stringify(body))
     }
-    if (result.ok) setSaved({ id: result.data, content })
     return result
   }
 
-  return { isSaved: saved !== null, save }
-}
+  /** Someone else changed the draft: save the form again before it is sent. */
+  const saveAgain = () => setContent('')
 
-/** Marks the error of a send or a schedule that came after saving, so it says that the draft exists. */
-export function afterSaving<T>(result: ApiResult<T>): ApiResult<T> {
-  if (result.ok) return result
-  return { ok: false, error: { ...result.error, message: `Saved as a draft. ${result.error.message}` } }
+  return { draft, isUnsaved, save, saveAgain }
 }

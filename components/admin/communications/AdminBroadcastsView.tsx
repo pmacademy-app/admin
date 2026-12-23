@@ -3,9 +3,15 @@
 import * as React from 'react'
 import { Plus, Send } from 'lucide-react'
 import { AdminCreateBroadcastModal } from '@/components/admin/communications/AdminCreateBroadcastModal'
-import { BroadcastSendDialog, type BroadcastTarget } from '@/components/admin/communications/BroadcastSendDialog'
+import {
+  BROADCAST_ROUTE,
+  BroadcastSendDialog,
+  readBroadcast,
+  type BroadcastTarget,
+} from '@/components/admin/communications/BroadcastSendDialog'
 import { emailName } from '@/components/admin/communications/automation-copy'
-import { emailOutcome, SendResultDialog } from '@/components/admin/communications/SendResultDialog'
+import { SendResultDialog } from '@/components/admin/communications/SendResultDialog'
+import { broadcastStanding, emailOutcome, type SendOutcome } from '@/components/admin/communications/send-outcome'
 import { bulkSendDays } from '@/components/admin/communications/send-pace'
 import { people } from '@/components/admin/communications/send-problem'
 import {
@@ -36,7 +42,6 @@ import type {
 import type { AdminTemplateListItem } from '@/lib/admin/communications-service'
 import { formatDateTime, pluralize } from '@/lib/admin/format'
 
-const ROUTE = '/api/admin/emails/broadcasts'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const STOPPABLE: readonly BroadcastStatus[] = ['scheduled', 'sending', 'paused', 'failed']
@@ -154,7 +159,7 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
   const [cutOff, setCutOff] = React.useState<string[]>([])
   /** Cancelled, but some waiting emails could not be stopped. Cancelling again finishes it. */
   const [halfStopped, setHalfStopped] = React.useState<string[]>([])
-  const [sent, setSent] = React.useState<{ target: BroadcastTarget; result: ExecuteBroadcastResult } | null>(null)
+  const [sent, setSent] = React.useState<{ target: BroadcastTarget; outcome: SendOutcome } | null>(null)
 
   if (!list) return <AdminErrorState title="The broadcasts could not be loaded" />
 
@@ -171,10 +176,24 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
     setIsCreating(true)
   }
 
+  const targetOf = (broadcast: BroadcastRecord): BroadcastTarget => ({
+    id: broadcast.id,
+    name: broadcast.name,
+    templateKey: broadcast.template_key,
+    templateName: emailName(broadcast.template_key),
+    filters: broadcast.recipient_filters,
+    fixedCount: broadcast.status === 'draft' ? null : broadcast.total_recipients,
+    alreadyQueued: ['draft', 'scheduled'].includes(broadcast.status) ? null : broadcast.sent_count,
+    seen: {
+      expectedUpdatedAt: broadcast.updated_at,
+      expectedTemplateUpdatedAt: templates?.find(({ key }) => key === broadcast.template_key)?.liveUpdatedAt,
+    },
+  })
+
   const showResult = (sentTarget: BroadcastTarget, result: ExecuteBroadcastResult) => {
     if (!result.isComplete) setCutOff((ids) => [...ids, sentTarget.id])
     setSent({
-      result,
+      outcome: emailOutcome(result),
       target: {
         ...sentTarget,
         fixedCount: result.recipientCount,
@@ -185,6 +204,19 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
     refresh()
   }
 
+  /** The answer to a send got lost: shows where the broadcast stands instead. */
+  const showStanding = (broadcast: BroadcastRecord) => {
+    setSent({ outcome: broadcastStanding(broadcast), target: targetOf(broadcast) })
+    refresh()
+  }
+
+  const checkAgain = async () => {
+    if (!sent) return
+    const result = await readBroadcast(sent.target.id)
+    if (result.ok) showStanding(result.data)
+    else toast(result.error.message, 'error')
+  }
+
   const continueSending = () => {
     if (sent) setTarget(sent.target)
     setSent(null)
@@ -192,8 +224,8 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
 
   const stop = async ({ broadcast, isDelete }: StopQuestion) => {
     const result = isDelete
-      ? await apiDelete<{ message: string }>(`${ROUTE}/${broadcast.id}`)
-      : await apiPost<{ message: string }>(`${ROUTE}/${broadcast.id}/cancel`, {})
+      ? await apiDelete<{ message: string }>(`${BROADCAST_ROUTE}/${broadcast.id}`)
+      : await apiPost<{ message: string }>(`${BROADCAST_ROUTE}/${broadcast.id}/cancel`, {})
     if (result.ok) {
       setHalfStopped((ids) => ids.filter((id) => id !== broadcast.id))
       toast(result.data.message, 'success')
@@ -261,25 +293,7 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
         return (
           <div className="flex flex-wrap justify-end gap-2">
             {sendLabel && (
-              <AdminButton
-                size="sm"
-                icon={Send}
-                onClick={() =>
-                  setTarget({
-                    id: broadcast.id,
-                    name: broadcast.name,
-                    templateKey: broadcast.template_key,
-                    templateName: emailName(broadcast.template_key),
-                    filters: broadcast.recipient_filters,
-                    fixedCount: broadcast.status === 'draft' ? null : broadcast.total_recipients,
-                    alreadyQueued: ['draft', 'scheduled'].includes(broadcast.status) ? null : broadcast.sent_count,
-                    seen: {
-                      expectedUpdatedAt: broadcast.updated_at,
-                      expectedTemplateUpdatedAt: templates?.find(({ key }) => key === broadcast.template_key)?.liveUpdatedAt,
-                    },
-                  })
-                }
-              >
+              <AdminButton size="sm" icon={Send} onClick={() => setTarget(targetOf(broadcast))}>
                 {sendLabel}
               </AdminButton>
             )}
@@ -336,6 +350,8 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
         onClose={() => setIsCreating(false)}
         templates={templates ?? []}
         onSent={showResult}
+        onMoved={showStanding}
+        onUnsure={(message) => toast(message, 'error')}
         onSaved={(message) => {
           toast(message, 'success')
           refresh()
@@ -346,6 +362,8 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
         target={target}
         onClose={() => setTarget(null)}
         onSent={showResult}
+        onMoved={showStanding}
+        onUnsure={(message) => toast(message, 'error')}
         onContentChanged={(message) => {
           toast(message, 'error')
           refresh()
@@ -362,9 +380,10 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
         onConfirm={async () => question && stop(question)}
       />
       <SendResultDialog
-        outcome={sent && emailOutcome(sent.result)}
+        outcome={sent && sent.outcome}
         onClose={() => setSent(null)}
         onContinue={continueSending}
+        onCheckAgain={checkAgain}
       />
     </AdminSection>
   )

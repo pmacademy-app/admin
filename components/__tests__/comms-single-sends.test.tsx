@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({ apiPost: vi.fn(), apiPatch: vi.fn(), apiDelete: 
 vi.mock('@/lib/api/client', async (original) => ({ ...(await original<object>()), ...api }))
 vi.mock('next/navigation', () => import('./helpers/live-navigation'))
 
+import { AdminEmailDashboard } from '@/components/admin/communications/AdminEmailDashboard'
 import { AdminInAppNotificationView } from '@/components/admin/communications/AdminInAppNotificationView'
 import { AdminQueueView } from '@/components/admin/communications/AdminQueueView'
 import { SendProductionEmailModal } from '@/components/admin/communications/SendProductionEmailModal'
@@ -18,6 +19,16 @@ import type { AdminEmailHistoryItem } from '@/lib/admin/communications-service'
 import type { InAppBroadcastItem } from '@/lib/admin/in-app-manager-service'
 
 const NOW = '2026-12-23T06:00:00.000Z'
+const COUNTS = {
+  pending: 0,
+  retrying: 0,
+  processing: 0,
+  overdue: 0,
+  delivered24h: 0,
+  failed24h: 0,
+  oldestPendingCreatedAt: null,
+  allTime: { total: 0, delivered: 0, failed: 0, deadLetter: 0, suppressed: 0, skipped: 0 },
+}
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/admin/communications')
@@ -101,6 +112,19 @@ describe('AdminQueueView', () => {
     expect(pageText()).toContain('Unavailable')
   })
 
+  it('does not say that nothing is waiting when it could not count', async () => {
+    await show()
+    expect(pageText()).not.toContain('Nothing is waiting')
+    expect(pageText()).toContain('The number could not be read')
+  })
+
+  it('does not say that nothing is waiting while emails are being sent', async () => {
+    await show({ ...COUNTS, processing: 3 })
+    expect(pageText()).not.toContain('Nothing is waiting')
+    await show(COUNTS)
+    expect(pageText()).toContain('Nothing is waiting')
+  })
+
   it('does not report a success when nothing went back into the queue', async () => {
     api.apiPost.mockResolvedValue(ok({ message: 'No emails went back.', retried: 0 }))
     await show()
@@ -109,6 +133,26 @@ describe('AdminQueueView', () => {
     await wait()
     const toast = all('p').find((el) => el.textContent === 'No emails went back.')
     expect(toast?.parentElement?.className).not.toContain('success')
+  })
+})
+
+describe('AdminEmailDashboard', () => {
+  const show = (metrics: Parameters<typeof AdminEmailDashboard>[0]['metrics']) =>
+    render(
+      <AdminToastProvider>
+        <AdminEmailDashboard metrics={metrics} volume={[]} status="" search="" history={null} />
+      </AdminToastProvider>
+    )
+
+  it('only says that emails go out when it knows that some are waiting', async () => {
+    await show(null)
+    expect(pageText()).not.toContain('Going out with the next run')
+    expect(pageText()).toContain('The number could not be read')
+    await show(COUNTS)
+    expect(pageText()).not.toContain('Going out with the next run')
+    expect(pageText()).toContain('Nothing is waiting')
+    await show({ ...COUNTS, pending: 2 })
+    expect(pageText()).toContain('Going out with the next run')
   })
 })
 

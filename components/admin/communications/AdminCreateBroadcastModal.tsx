@@ -2,8 +2,10 @@
 
 import * as React from 'react'
 import {
+  BROADCAST_ROUTE,
   describeQueueing,
   executeBroadcast,
+  readBroadcast,
   type BroadcastTarget,
   type SeenVersions,
 } from '@/components/admin/communications/BroadcastSendDialog'
@@ -17,11 +19,9 @@ import {
 } from '@/components/admin/communications/BroadcastSteps'
 import { SendWizard, type FormErrors, type SendChannel } from '@/components/admin/communications/SendWizard'
 import { describeSendPace } from '@/components/admin/communications/send-pace'
-import { apiPost } from '@/lib/api/client'
-import type { ExecuteBroadcastResult } from '@/lib/admin/broadcast-service'
+import { apiPatch, apiPost } from '@/lib/api/client'
+import type { BroadcastRecord, ExecuteBroadcastResult } from '@/lib/admin/broadcast-service'
 import type { AdminTemplateListItem } from '@/lib/admin/communications-service'
-
-const ROUTE = '/api/admin/emails/broadcasts'
 
 function check(step: number, form: BroadcastForm): FormErrors<BroadcastField> {
   const errors: FormErrors<BroadcastField> = {}
@@ -34,11 +34,12 @@ function check(step: number, form: BroadcastForm): FormErrors<BroadcastField> {
   return errors
 }
 
-const CHANNEL: SendChannel<BroadcastForm, BroadcastField, { data: ExecuteBroadcastResult }, SeenVersions> = {
+type Answer = { data: ExecuteBroadcastResult }
+
+const CHANNEL: SendChannel<BroadcastForm, BroadcastField, Answer, BroadcastRecord, SeenVersions> = {
   title: 'New email broadcast',
   description: 'One email to many people.',
   noun: 'email',
-  route: ROUTE,
   emptyForm: { name: '', note: '', templateKey: '', audienceMode: 'filtered', filters: {}, picked: [] },
   check,
   draftOf: (form) => ({
@@ -47,10 +48,19 @@ const CHANNEL: SendChannel<BroadcastForm, BroadcastField, { data: ExecuteBroadca
     template_key: form.templateKey,
     recipient_filters: broadcastFilters(form),
   }),
+  // Always makes a new broadcast, so it cannot come back with someone else's text.
   create: async (body) => {
-    const result = await apiPost<{ data: { id: string } }>(ROUTE, body)
-    return result.ok ? { ...result, data: result.data.data.id } : result
+    const result = await apiPost<{ data: BroadcastRecord }>(BROADCAST_ROUTE, body)
+    if (!result.ok) return result
+    const { id, updated_at } = result.data.data
+    return { ...result, data: { id, updatedAt: updated_at } }
   },
+  update: async (id, body) => {
+    const result = await apiPatch(`${BROADCAST_ROUTE}/${id}`, body)
+    return result.ok ? { ...result, data: { id } } : result
+  },
+  read: readBroadcast,
+  scheduledAtOf: ({ scheduled_at }) => scheduled_at,
   audienceOf: broadcastAudience,
   laterHint: 'For up to 300 people. The list of people is fixed when you schedule it.',
   timeHint: 'The learner site queues the emails within 5 minutes of this time.',
@@ -60,8 +70,7 @@ const CHANNEL: SendChannel<BroadcastForm, BroadcastField, { data: ExecuteBroadca
   // SCHEDULE_LIMIT in lib/admin/broadcast-service.ts.
   scheduleLimit: 300,
   execute: executeBroadcast,
-  schedule: (id, scheduledAt, { expectedCount, expectedTemplateUpdatedAt }) =>
-    apiPost(`${ROUTE}/${id}/schedule`, { scheduledAt, expectedCount, expectedTemplateUpdatedAt }),
+  schedule: (id, scheduledAt, request) => apiPost(`${BROADCAST_ROUTE}/${id}/schedule`, { scheduledAt, ...request }),
 }
 
 export interface AdminCreateBroadcastModalProps {
@@ -69,6 +78,10 @@ export interface AdminCreateBroadcastModalProps {
   onClose: () => void
   templates: AdminTemplateListItem[]
   onSent: (target: BroadcastTarget, result: ExecuteBroadcastResult) => void
+  /** It is on its way or over, although the answer did not say so. */
+  onMoved: (broadcast: BroadcastRecord) => void
+  /** Closed without knowing whether it went out. */
+  onUnsure: (message: string) => void
   /** A draft was saved, or a broadcast was scheduled. */
   onSaved: (message: string) => void
   /** The template was edited in the meantime: load the templates again. */

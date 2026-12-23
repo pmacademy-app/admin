@@ -9,6 +9,26 @@ export const refused = (code: string, message: string, extra?: Record<string, un
   error: { kind: 'http' as const, code, message, status: 409, extra },
 })
 
+/** What the client answers when the request, or the answer to it, never arrived. */
+export const lost = {
+  ok: false as const,
+  error: {
+    kind: 'network' as const,
+    code: 'NETWORK_ERROR',
+    message: 'Could not reach the server. Check your connection and try again.',
+    status: 0,
+  },
+}
+
+/** `type` for a textarea. */
+export async function write(area: HTMLTextAreaElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+  await act(async () => {
+    setValue?.call(area, value)
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
 export async function choose(select: HTMLSelectElement, value: string) {
   await act(async () => {
     select.value = value

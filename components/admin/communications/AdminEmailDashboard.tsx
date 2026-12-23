@@ -25,6 +25,14 @@ function deliveryRate({ delivered24h, failed24h }: AdminEmailQueueMetrics): stri
   return finished > 0 ? `${Math.round((delivered24h / finished) * 100)}%` : '-'
 }
 
+const waitingOf = ({ pending, retrying, processing }: AdminEmailQueueMetrics) => pending + retrying + processing
+
+function describeWaiting(metrics: AdminEmailQueueMetrics | null): string {
+  if (!metrics) return 'The number could not be read'
+  if (metrics.overdue > 0) return `${metrics.overdue} overdue. See the Queue tab.`
+  return waitingOf(metrics) > 0 ? 'Going out with the next run' : 'Nothing is waiting'
+}
+
 function VolumeChart({ volume }: { volume: AdminEmailVolumePoint[] }) {
   if (!volume.some((day) => day.sent > 0)) {
     return (
@@ -60,8 +68,8 @@ export function AdminEmailDashboard({ metrics, volume, ...log }: AdminEmailDashb
         />
         <AdminKpiCard
           title="Waiting now"
-          value={metrics && metrics.pending + metrics.retrying + metrics.processing}
-          subtitle={metrics?.overdue ? `${metrics.overdue} overdue. See the Queue tab.` : 'Going out with the next run'}
+          value={metrics && waitingOf(metrics)}
+          subtitle={describeWaiting(metrics)}
         />
       </div>
 

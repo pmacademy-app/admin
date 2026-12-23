@@ -19,14 +19,19 @@ const RETRY_ALL_ROUTE = '/api/admin/emails/queue/retry-all'
 
 const waitingOf = ({ pending, retrying, processing }: AdminEmailQueueMetrics) => pending + retrying + processing
 
+function describeWaiting(metrics: AdminEmailQueueMetrics | null): string {
+  if (!metrics) return 'The number could not be read'
+  if (metrics.oldestPendingCreatedAt) return `Oldest since ${formatDateTime(metrics.oldestPendingCreatedAt)}`
+  return waitingOf(metrics) > 0 ? 'Going out right now' : 'Nothing is waiting'
+}
+
 function QueueNumbers({ metrics }: { metrics: AdminEmailQueueMetrics | null }) {
-  const oldest = metrics?.oldestPendingCreatedAt
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
       <AdminKpiCard
         title="Waiting now"
         value={metrics && waitingOf(metrics)}
-        subtitle={oldest ? `Oldest since ${formatDateTime(oldest)}` : 'Nothing is waiting'}
+        subtitle={describeWaiting(metrics)}
       />
       <AdminKpiCard
         title="Overdue now"

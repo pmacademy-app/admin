@@ -89,7 +89,7 @@ beforeEach(() => {
   router.refresh.mockReset()
   api.apiDelete.mockReset()
   api.apiPatch.mockReset()
-  api.apiGet.mockReset().mockResolvedValue(ok({}))
+  api.apiGet.mockReset().mockResolvedValue(ok({ data: broadcast({ id: 'new-1' }) }))
   api.apiPost.mockReset().mockImplementation(async (url: string, body: unknown) => {
     if (url === `${ROUTE}/recipient-count`) return ok({ count: people })
     if (url === `${ROUTE}/recipient-sample`) return ok({ sample: [{ id: 'u1', name: 'Asha', email: 'asha@example.test' }] })

@@ -11,6 +11,7 @@ import {
 import { ANNOUNCEMENT_TYPES } from '@/components/admin/communications/announcement-state'
 import { RadioCards } from '@/components/admin/communications/Choices'
 import { DateTimeField } from '@/components/admin/communications/DateTimeField'
+import { useCloseGuard } from '@/components/admin/communications/use-close-guard'
 import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminInput, AdminSelect, AdminTextarea } from '@/components/admin/ui/AdminControls'
@@ -209,6 +210,7 @@ function EditorForm({
   const [errors, setErrors] = React.useState<AnnouncementErrors>({})
   const [failure, setFailure] = React.useState<string | null>(null)
   const [isSaving, setIsSaving] = React.useState(false)
+  const { close, question } = useCloseGuard(JSON.stringify(form) !== JSON.stringify(original), onClose)
 
   const save = async () => {
     const found = checkAnnouncement(form, original)
@@ -240,40 +242,43 @@ function EditorForm({
   }
 
   return (
-    <AdminModal
-      open
-      onClose={onClose}
-      busy={isSaving}
-      size="lg"
-      title={announcement ? 'Edit announcement' : 'New announcement'}
-      description="A banner at the top of the learner site. No email is sent."
-      footer={
-        <>
-          <AdminButton disabled={isSaving} onClick={onClose}>
-            Cancel
-          </AdminButton>
-          <AdminButton variant="primary" busy={isSaving} onClick={() => void save()}>
-            {SAVE_LABEL[form.timing]}
-          </AdminButton>
-        </>
-      }
-    >
-      {announcement?.status === 'active' && (
-        <AdminAlert
-          variant="info"
-          title="This announcement is published"
-          description="Learners see your changes as soon as you save."
-        />
-      )}
-      {failure && <AdminAlert variant="danger" announce title={failure} />}
-      <ContentFields {...fields} />
-      <BannerPreview form={form} />
-      <AudienceFields {...fields} />
-      <TimingFields {...fields} canPlan={original.timing !== 'keep'} />
-      <AdminField label="Learners can close it" hint="Off means it stays until it ends or you hide it.">
-        <AdminToggle pressed={form.dismissible} onPressedChange={(dismissible) => fields.onChange({ dismissible })} />
-      </AdminField>
-    </AdminModal>
+    <>
+      <AdminModal
+        open
+        onClose={close}
+        busy={isSaving}
+        size="lg"
+        title={announcement ? 'Edit announcement' : 'New announcement'}
+        description="A banner at the top of the learner site. No email is sent."
+        footer={
+          <>
+            <AdminButton disabled={isSaving} onClick={close}>
+              Cancel
+            </AdminButton>
+            <AdminButton variant="primary" busy={isSaving} onClick={() => void save()}>
+              {SAVE_LABEL[form.timing]}
+            </AdminButton>
+          </>
+        }
+      >
+        {announcement?.status === 'active' && (
+          <AdminAlert
+            variant="info"
+            title="This announcement is published"
+            description="Learners see your changes as soon as you save."
+          />
+        )}
+        {failure && <AdminAlert variant="danger" announce title={failure} />}
+        <ContentFields {...fields} />
+        <BannerPreview form={form} />
+        <AudienceFields {...fields} />
+        <TimingFields {...fields} canPlan={original.timing !== 'keep'} />
+        <AdminField label="Learners can close it" hint="Off means it stays until it ends or you hide it.">
+          <AdminToggle pressed={form.dismissible} onPressedChange={(dismissible) => fields.onChange({ dismissible })} />
+        </AdminField>
+      </AdminModal>
+      {question}
+    </>
   )
 }
 

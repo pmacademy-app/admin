@@ -4,8 +4,17 @@ import * as React from 'react'
 import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
-import { describeSendProblem, people } from '@/components/admin/communications/send-problem'
-import type { ApiResult } from '@/lib/api/client'
+import type { SavedMessage, SendAttempt } from '@/components/admin/communications/send-attempt'
+import {
+  describeLeftUnsure,
+  describeSendProblem,
+  describeUnsure,
+  describeWaiting,
+  people,
+  type MessageNoun,
+  type SendAction,
+} from '@/components/admin/communications/send-problem'
+import type { ApiError } from '@/lib/api/client'
 
 /** Above this many people the exact number has to be typed. */
 const TYPE_TO_CONFIRM_ABOVE = 50
@@ -22,10 +31,12 @@ export interface SendRequest {
   confirmStale?: true
 }
 
-export interface SendConfirmDialogProps<Data> {
+export interface SendConfirmDialogProps<Data, Item extends SavedMessage> {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
+  noun: MessageNoun
+  action?: SendAction
   /** Channel, what is sent, when. The number of people is added by the dialog. */
   facts: SendFact[]
   /** How many people get it. `null` while it is being counted. */
@@ -38,9 +49,13 @@ export interface SendConfirmDialogProps<Data> {
   refusal?: (count: number) => string | null
   /** The button, with the number in it: "Send to 287 people now". */
   confirmLabel: (who: string) => string
-  /** Does the work. A failed result keeps the dialog open with the reason. */
-  onConfirm: (request: SendRequest) => Promise<ApiResult<Data>>
+  /** Does the work. The dialog stays open with the reason when nothing happened. */
+  onConfirm: (request: SendRequest) => Promise<SendAttempt<Data, Item>>
   onDone: (data: Data) => void
+  /** It is on its way or over, although the answer did not say so. The dialog closes, and this shows where it stands. */
+  onMoved: (item: Item) => void
+  /** Closed without knowing what became of it. */
+  onUnsure: (message: string) => void
   /** The content is not what the admin saw. The dialog closes, and this shows the new content. */
   onContentChanged: (message: string) => void
   /** The message itself, to read before confirming. */
@@ -48,10 +63,12 @@ export interface SendConfirmDialogProps<Data> {
 }
 
 /** The last step before a message goes to real people: what, to how many, and when. */
-export function SendConfirmDialog<Data>({
+export function SendConfirmDialog<Data, Item extends SavedMessage>({
   open,
   onOpenChange,
   title,
+  noun,
+  action = 'send',
   facts,
   count,
   countFailed = false,
@@ -61,31 +78,31 @@ export function SendConfirmDialog<Data>({
   confirmLabel,
   onConfirm,
   onDone,
+  onMoved,
+  onUnsure,
   onContentChanged,
   children,
-}: SendConfirmDialogProps<Data>) {
+}: SendConfirmDialogProps<Data, Item>) {
   // The server answers with a new number when the audience changed since it was counted.
   const [newCount, setNewCount] = React.useState<number | null>(null)
   const [isStale, setIsStale] = React.useState(false)
+  /** Set while nobody knows what became of the last press. The button then only looks it up. */
+  const [unsure, setUnsure] = React.useState<{ checkAgain: () => Promise<SendAttempt<never, Item>> } | null>(null)
+  const isLeftUnsure = React.useRef(false)
   const [wasOpen, setWasOpen] = React.useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
     setNewCount(null)
     setIsStale(false)
+    setUnsure(null)
   }
 
   const total = newCount ?? count
   const who = total === null ? 'everyone' : people(total)
   const refused = total === null ? null : (refusal?.(total) ?? null)
 
-  const handleConfirm = async () => {
-    if (total === null) return
-    const result = await onConfirm({ expectedCount: total, ...(isStale ? { confirmStale: true as const } : {}) })
-    if (result.ok) {
-      onDone(result.data)
-      return
-    }
-    const problem = describeSendProblem(result.error, total)
+  const handleRefusal = (error: ApiError, confirmed: number) => {
+    const problem = describeSendProblem(error, confirmed)
     if (problem.isContentChanged) {
       onContentChanged(problem.message)
       return
@@ -95,13 +112,45 @@ export function SendConfirmDialog<Data>({
     return { error: problem.message }
   }
 
+  const handleConfirm = async () => {
+    if (total === null) return
+    const attempt = unsure
+      ? await unsure.checkAgain()
+      : await onConfirm({ expectedCount: total, ...(isStale ? { confirmStale: true as const } : {}) })
+    isLeftUnsure.current = attempt.kind === 'unsure'
+    setUnsure(attempt.kind === 'unsure' ? attempt : null)
+
+    switch (attempt.kind) {
+      case 'done':
+        onDone(attempt.data)
+        return
+      case 'moved':
+        onMoved(attempt.item)
+        return
+      case 'refused':
+        return handleRefusal(attempt.error, total)
+      case 'waiting':
+        return { error: describeWaiting(noun, attempt.item.status, attempt.cause) }
+      case 'unsure':
+        return { error: describeUnsure(noun, action) }
+    }
+  }
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next && isLeftUnsure.current) onUnsure(describeLeftUnsure(noun, action))
+    isLeftUnsure.current = false
+    onOpenChange(next)
+  }
+
+  const needsTyping = total !== null && total > TYPE_TO_CONFIRM_ABOVE && !refused && !unsure
+
   return (
     <AdminConfirmDialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       title={title}
-      confirmLabel={confirmLabel(who)}
-      confirmText={total !== null && total > TYPE_TO_CONFIRM_ABOVE && !refused ? String(total) : undefined}
+      confirmLabel={unsure ? 'Check again' : confirmLabel(who)}
+      confirmText={needsTyping ? String(total) : undefined}
       confirmDisabled={!total || refused !== null}
       onConfirm={handleConfirm}
     >
@@ -123,7 +172,7 @@ export function SendConfirmDialog<Data>({
       )}
       {total === 0 && <p className="text-sm text-admin-fg">Nobody matches this audience, so there is nothing to send.</p>}
       {refused && <AdminAlert variant="warning" title={refused} />}
-      {total && !refused ? (
+      {total && !refused && !unsure ? (
         <p className="text-sm leading-relaxed text-admin-fg-muted">{consequence(total)}</p>
       ) : null}
     </AdminConfirmDialog>

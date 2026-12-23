@@ -4,7 +4,13 @@ import * as React from 'react'
 import { Bell, Plus, Send } from 'lucide-react'
 import { AdminCreateInAppNotificationModal } from '@/components/admin/communications/AdminCreateInAppNotificationModal'
 import { AdminEditInAppNotificationModal } from '@/components/admin/communications/AdminEditInAppNotificationModal'
-import { NOTE_ROUTE, NoteSendDialog, type SendableNote } from '@/components/admin/communications/NoteSendDialog'
+import {
+  NOTE_ROUTE,
+  NoteSendDialog,
+  readNote,
+  type SendableNote,
+} from '@/components/admin/communications/NoteSendDialog'
+import { inAppOutcome, noteStanding, type SendOutcome } from '@/components/admin/communications/send-outcome'
 import { people } from '@/components/admin/communications/send-problem'
 import {
   canContinue,
@@ -13,7 +19,7 @@ import {
   describeUnfinished,
   type StartedMessage,
 } from '@/components/admin/communications/send-state'
-import { inAppOutcome, SendResultDialog } from '@/components/admin/communications/SendResultDialog'
+import { SendResultDialog } from '@/components/admin/communications/SendResultDialog'
 import { useAdminToast } from '@/components/admin/shell/admin-toast'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
@@ -128,7 +134,7 @@ export function AdminInAppNotificationView({ list, status, search, loadedAt }: A
   const [editing, setEditing] = React.useState<InAppBroadcastItem | null>(null)
   const [sending, setSending] = React.useState<SendableNote | null>(null)
   const [question, setQuestion] = React.useState<StopQuestion | null>(null)
-  const [sent, setSent] = React.useState<{ note: SendableNote; result: ExecuteInAppResult } | null>(null)
+  const [sent, setSent] = React.useState<{ note: SendableNote; outcome: SendOutcome } | null>(null)
   /** Sends from this page that ended with people left. */
   const [cutOff, setCutOff] = React.useState<string[]>([])
   const [busyId, setBusyId] = React.useState<string | null>(null)
@@ -152,9 +158,21 @@ export function AdminInAppNotificationView({ list, status, search, loadedAt }: A
     if (!result.isComplete) setCutOff((ids) => [...ids, note.id])
     setSent({
       note: { ...note, status: result.status, totalDelivered: result.delivered, updatedAt: undefined },
-      result,
+      outcome: inAppOutcome(result),
     })
     refresh()
+  }
+  /** The answer to a send got lost: shows where the note stands instead. */
+  const showStanding = (note: InAppBroadcastItem) => {
+    setSent({ note, outcome: noteStanding(note) })
+    refresh()
+  }
+
+  const checkAgain = async () => {
+    if (!sent) return
+    const result = await readNote(sent.note.id)
+    if (result.ok) showStanding(result.data)
+    else toast(result.error.message, 'error')
   }
 
   const continueSending = () => {
@@ -333,6 +351,8 @@ export function AdminInAppNotificationView({ list, status, search, loadedAt }: A
         open={isCreating}
         onClose={() => setIsCreating(false)}
         onSent={showResult}
+        onMoved={showStanding}
+        onUnsure={(message) => toast(message, 'error')}
         onSaved={showSaved}
         onContentChanged={refresh}
       />
@@ -341,6 +361,8 @@ export function AdminInAppNotificationView({ list, status, search, loadedAt }: A
         note={sending}
         onClose={() => setSending(null)}
         onSent={showResult}
+        onMoved={showStanding}
+        onUnsure={(message) => toast(message, 'error')}
         onContentChanged={(message) => {
           toast(message, 'error')
           refresh()
@@ -355,9 +377,10 @@ export function AdminInAppNotificationView({ list, status, search, loadedAt }: A
         onConfirm={async () => question && stop(question)}
       />
       <SendResultDialog
-        outcome={sent && inAppOutcome(sent.result)}
+        outcome={sent && sent.outcome}
         onClose={() => setSent(null)}
         onContinue={continueSending}
+        onCheckAgain={checkAgain}
       />
     </div>
   )
