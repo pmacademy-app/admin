@@ -12,8 +12,9 @@ import { adminErrorMessage } from '@/lib/errors/api-response'
 import { invalidateLeaderboardCache } from '@/lib/leaderboard-db'
 import { revalidateLearner } from '@/lib/learner-revalidate'
 import { logSystemError } from '@/lib/monitoring/logger'
-import { revalidatePublicPortfolio } from '@/lib/portfolio-revalidate'
-import { deleteAccount, resetProgress } from '@/lib/settings/settings-service'
+import { capstoneOgCardPaths, portfolioOgCardPaths } from '@/lib/og/revalidate-capstone-cards'
+import { publicPortfolioPaths, revalidatePublicPortfolio } from '@/lib/portfolio-revalidate'
+import { deleteAccount, ProgressResetError, resetProgress } from '@/lib/settings/settings-service'
 import { createServiceRoleClient } from '@/lib/supabase'
 
 /** Deletes and resets share one budget: ten per admin per 15 minutes, refused if the limiter is down. */
@@ -67,6 +68,26 @@ async function loadConfirmedTarget(id: string, typedEmail: string) {
     )
   }
   return target
+}
+
+/**
+ * Purges what the learner site cached about someone's progress, in one request: their own pages,
+ * the public portfolio with its capstone pages, and the share cards. True only when the learner
+ * site confirmed it. Without that, deleted capstones can stay public for up to an hour.
+ */
+async function purgeLearnerProgress(username: string | null): Promise<boolean> {
+  const result = await revalidateLearner({
+    paths: [
+      '/academy',
+      '/dashboard',
+      '/progress',
+      '/capstones',
+      ...(username
+        ? [...publicPortfolioPaths(username), ...portfolioOgCardPaths(username), ...capstoneOgCardPaths(username)]
+        : []),
+    ],
+  })
+  return result === 'sent'
 }
 
 export const GET = withRoute(
@@ -211,14 +232,34 @@ export const POST = withRoute(
       try {
         await resetProgress(createServiceRoleClient(), id, scope)
       } catch (resetError) {
-        await logAdminAction(admin.userId, admin.email, auditAction, 'user', id, { ...details, outcome: 'failed' })
-        throw resetError
+        const progress =
+          resetError instanceof ProgressResetError
+            ? { cleared: resetError.cleared, notCleared: resetError.notCleared }
+            : {}
+        await logAdminAction(admin.userId, admin.email, auditAction, 'user', id, {
+          ...details,
+          outcome: 'failed',
+          ...progress,
+        })
+        if (!(resetError instanceof ProgressResetError)) throw resetError
+
+        void logSystemError({
+          severity: 'error',
+          category: 'db',
+          operation: 'admin.users.reset_progress',
+          message: `Progress reset stopped partway for ${id}: ${resetError.message}`,
+          userId: id,
+          details: progress,
+        })
+        revalidatePath('/admin/users')
+        if (resetError.cleared.length > 0) await purgeLearnerProgress(target.username)
+        throw new RouteError(500, 'RESET_INCOMPLETE', resetError.explanation, progress)
       }
 
       revalidatePath('/admin/users')
-      await revalidateLearner({ paths: ['/academy', '/dashboard', '/progress', '/capstones'] })
+      const learnerCachePurged = await purgeLearnerProgress(target.username)
 
-      return NextResponse.json({ success: true, resetUserId: id, ...details })
+      return NextResponse.json({ success: true, resetUserId: id, ...details, learnerCachePurged })
     } catch (error: unknown) {
       if (error instanceof RouteError) throw error
       const message = adminErrorMessage(error, 'Could not finish the reset. Some progress may already be cleared, so check and try again.')

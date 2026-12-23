@@ -81,4 +81,41 @@ describe('curriculum numbers', () => {
     db.failing.set(table, { message: 'timeout' })
     expect((await CurriculumService.getLessonDetail('l1')).failed).toBe(true)
   })
+
+  describe('ratings', () => {
+    const rating = (n: number, value: number, lesson_id = 'l1'): FakeRow => ({
+      id: `r${lesson_id}${String(n).padStart(5, '0')}`,
+      lesson_id,
+      type: 'lesson_rating',
+      rating: value,
+      tags: [],
+      content: null,
+      created_at: '2026-12-01T00:00:00Z',
+    })
+
+    it('counts every rating of the module, and reads no other module', async () => {
+      db.tables.user_feedback = [
+        ...Array.from({ length: 1_500 }, (_, i) => rating(i, i < 1_000 ? 5 : 1)),
+        rating(1, 1, 'another-module-1'),
+      ]
+      const { module, ratingsFailed } = await CurriculumService.getModuleDetail('foundations')
+      expect(ratingsFailed).toBe(false)
+      expect(module?.lessons[0]).toMatchObject({ clarityScore: 3.7, feedbackCount: 1_500 })
+      for (const query of db.queriesFor('user_feedback')) {
+        expect(query.filters).toContainEqual({ op: 'in', column: 'lesson_id', value: ['l1', 'l2'] })
+      }
+    })
+
+    it('says so when they cannot be read, and keeps the numbers that can', async () => {
+      db.failing.set('user_feedback', { message: 'timeout' })
+      const page = await CurriculumService.getModuleDetail('foundations')
+      expect(page).toMatchObject({ failed: false, ratingsFailed: true, module: { learnersStarted: 1_500 } })
+      expect(page.module?.lessons[0].clarityScore).toBeNull()
+
+      const lesson = await CurriculumService.getLessonDetail('l1')
+      expect(lesson).toMatchObject({ failed: true, ratingsFailed: true, lesson: { clarityScore: null, completions: 1_500 } })
+      // Not "0 ratings": the number is not known.
+      expect(lesson.lesson?.feedbackCount).toBeUndefined()
+    })
+  })
 })

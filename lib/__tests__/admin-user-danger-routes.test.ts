@@ -14,6 +14,7 @@ const strictAudit = vi.hoisted(() => vi.fn())
 const audit = vi.hoisted(() => vi.fn())
 const resetProgress = vi.hoisted(() => vi.fn())
 const deleteAccount = vi.hoisted(() => vi.fn())
+const revalidateLearner = vi.hoisted(() => vi.fn())
 const steps: string[] = []
 
 vi.mock('@/lib/supabase', () => ({ createServiceRoleClient: () => db }))
@@ -26,13 +27,17 @@ vi.mock('@/lib/rate-limit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/rate-limit')>()),
   evaluatePersistentRateLimit: limiter,
 }))
-vi.mock('@/lib/settings/settings-service', () => ({ resetProgress, deleteAccount }))
-vi.mock('@/lib/learner-revalidate', () => ({ revalidateLearner: vi.fn() }))
-vi.mock('@/lib/portfolio-revalidate', () => ({ revalidatePublicPortfolio: vi.fn() }))
+vi.mock('@/lib/settings/settings-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/settings/settings-service')>()),
+  resetProgress,
+  deleteAccount,
+}))
+vi.mock('@/lib/learner-revalidate', () => ({ revalidateLearner }))
 vi.mock('@/lib/leaderboard-db', () => ({ invalidateLeaderboardCache: vi.fn() }))
 vi.mock('@/lib/monitoring/logger', () => ({ logSystemError: vi.fn() }))
 
 const { DELETE, POST } = await import('@/app/api/admin/users/[id]/route')
+const { ProgressResetError } = await import('@/lib/settings/settings-service')
 
 const user = (id: string, extra: FakeRow = {}): FakeRow => ({
   id,
@@ -71,6 +76,7 @@ beforeEach(() => {
     steps.push(`reset ${id} ${scope}`)
   })
   deleteAccount.mockReset().mockResolvedValue(undefined)
+  revalidateLearner.mockReset().mockResolvedValue('sent')
 })
 
 /** The three actions, each with a body that is right apart from the email. */
@@ -138,6 +144,59 @@ describe('delete', () => {
       'user',
       'ann',
       expect.objectContaining({ outcome: 'failed' })
+    )
+  })
+})
+
+describe('after a reset', () => {
+  const run = () => reset('ann', { action: 'reset_module', moduleSlug: 'growth', confirmEmail: 'ann@example.test' })
+  const purged = () => revalidateLearner.mock.calls.flatMap(([input]) => input.paths as string[])
+
+  it('takes the deleted capstones off the public portfolio, not only out of the academy', async () => {
+    const body = await (await run()).json()
+    expect(purged()).toEqual(expect.arrayContaining(['/academy', '/p/ann', '/p/ann/capstones/metrics', '/api/og/portfolio/ann']))
+    // The learner site refuses a purge of more than 50 paths.
+    for (const [input] of revalidateLearner.mock.calls) expect(input.paths.length).toBeLessThanOrEqual(50)
+    expect(body).toMatchObject({ success: true, learnerCachePurged: true })
+  })
+
+  it.each(['failed', 'skipped'])('says so when the pages could not be refreshed: %s', async (result) => {
+    revalidateLearner.mockResolvedValue(result)
+    const response = await run()
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ success: true, learnerCachePurged: false })
+  })
+
+  it('works for a person without a username', async () => {
+    db.tables.users[0].username = null
+    expect((await run()).status).toBe(200)
+    expect(purged().some((path) => path.startsWith('/p/'))).toBe(false)
+  })
+
+  it('says what was cleared and what was not when it stopped partway', async () => {
+    resetProgress.mockRejectedValue(new ProgressResetError(new Error('secret db text'), ['lesson progress', 'capstones'], ['badges']))
+    const response = await run()
+    expect(response.status).toBe(500)
+
+    const body = await response.json()
+    expect(body).toMatchObject({
+      success: false,
+      code: 'RESET_INCOMPLETE',
+      cleared: ['lesson progress', 'capstones'],
+      notCleared: ['badges'],
+    })
+    expect(body.error).toBe(
+      'The reset stopped before it finished. Cleared: lesson progress, capstones. Not cleared: badges. It is safe to run it again.'
+    )
+    // What was cleared must not stay public either.
+    expect(purged()).toContain('/p/ann')
+    expect(audit).toHaveBeenCalledWith(
+      'admin-1',
+      'admin@example.test',
+      'admin_reset_module',
+      'user',
+      'ann',
+      expect.objectContaining({ outcome: 'failed', cleared: ['lesson progress', 'capstones'], notCleared: ['badges'] })
     )
   })
 })

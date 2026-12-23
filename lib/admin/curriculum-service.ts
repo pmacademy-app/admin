@@ -16,7 +16,11 @@ import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { CURRICULUM_MODULE_META, getCurriculumModuleMeta } from './curriculum-meta'
 import { fetchRowsByPerson } from './rows-by-person'
 import { computeQuizAvgScore } from './users-aggregation'
-import { getAllLessonsQualityMetrics, getLessonQualityMetrics } from '@/lib/feedback/lesson-feedback-service'
+import {
+  getAllLessonsQualityMetrics,
+  getLessonQualityMetrics,
+  type LessonQualityMetrics,
+} from '@/lib/feedback/lesson-feedback-service'
 import type {
   AdminCurriculumOverview,
   AdminLessonDetail,
@@ -141,30 +145,33 @@ export class CurriculumService {
    * Module detail payload (spec §4.3–4.4): module header + lesson table.
    *
    * Returns `module: null` when the slug does not exist in the curriculum
-   * (the page renders notFound). Completion stats degrade to zero on DB failure.
+   * (the page renders notFound). Completion stats degrade to zero on DB failure (`failed`).
+   * `ratingsFailed` is separate: a missing rating then means "not known", not "no ratings".
    */
   public static async getModuleDetail(moduleSlug: string): Promise<{
     module: AdminModuleDetail | null
     failed: boolean
+    ratingsFailed: boolean
   }> {
     const curriculum = await fetchCurriculumData()
     const lessons = curriculum?.lessons || []
     const moduleLessons = lessons
       .filter((l) => l.module === moduleSlug)
       .sort((a, b) => a.order - b.order)
-    if (moduleLessons.length === 0) return { module: null, failed: false }
+    if (moduleLessons.length === 0) return { module: null, failed: false, ratingsFailed: false }
 
     const supabase = createServiceRoleClient()
-    const [compiledLessons, completed, qualityMetrics] = await Promise.all([
+    const lessonIds = moduleLessons.map((l) => l.id)
+    const [compiledLessons, completed, ratings] = await Promise.all([
       this.fetchAllCompiledLessons(moduleLessons),
-      orFailed(fetchCompletedRows(supabase, moduleLessons.map((l) => l.id)), [], 'completed lessons'),
-      getAllLessonsQualityMetrics(supabase),
+      orFailed(fetchCompletedRows(supabase, lessonIds), [], 'completed lessons'),
+      orFailed(getAllLessonsQualityMetrics(supabase, lessonIds), new Map(), 'lesson ratings'),
     ])
     const { value: completedRows, failed } = completed
 
     const stats = buildModuleCompletionStats(moduleLessons, completedRows)
     const compiledMap = new Map(compiledLessons.map((l) => [l.id, l]))
-    const lessonOverviews = buildLessonOverviews(moduleLessons, stats, compiledMap, qualityMetrics)
+    const lessonOverviews = buildLessonOverviews(moduleLessons, stats, compiledMap, ratings.value)
     const learnersStarted = stats.get(moduleSlug)?.learnersStarted || 0
     const avgCompletionPct =
       lessonOverviews.length > 0
@@ -189,6 +196,7 @@ export class CurriculumService {
         lessons: lessonOverviews,
       },
       failed,
+      ratingsFailed: ratings.failed,
     }
   }
 
@@ -197,21 +205,23 @@ export class CurriculumService {
    *
    * Returns `lesson: null` when the lesson id does not exist in the curriculum
    * (the page renders notFound). Completion/quiz stats degrade to zero on DB
-   * failure — the preview itself is static content and always renders.
+   * failure: the preview itself is static content and always renders. `ratingsFailed` says that
+   * the rating is not known, which is not the same as no ratings.
    */
   public static async getLessonDetail(lessonId: string): Promise<{
     lesson: AdminLessonDetail | null
     failed: boolean
+    ratingsFailed: boolean
   }> {
     const [curriculum, compiled] = await Promise.all([fetchCurriculumData(), fetchCompiledLesson(lessonId)])
     const lessons = curriculum?.lessons || []
     const meta = lessons.find((l) => l.id === lessonId)
-    if (!compiled || !meta) return { lesson: null, failed: false }
+    if (!compiled || !meta) return { lesson: null, failed: false, ratingsFailed: false }
 
     const moduleLessons = lessons.filter((l) => l.module === meta.module)
     const supabase = createServiceRoleClient()
 
-    const [completed, answers, qualityMetrics, feedback] = await Promise.all([
+    const [completed, answers, ratings, feedback] = await Promise.all([
       orFailed(fetchCompletedRows(supabase, moduleLessons.map((l) => l.id)), [], 'completed lessons'),
       orFailed(
         fetchAllRows<{ is_correct: boolean }>((from, to) =>
@@ -220,7 +230,7 @@ export class CurriculumService {
         [],
         'quiz answers'
       ),
-      getLessonQualityMetrics(supabase, lessonId),
+      orFailed<LessonQualityMetrics | null>(getLessonQualityMetrics(supabase, lessonId), null, 'lesson ratings'),
       orFailed(fetchRecentFeedback(supabase, lessonId), [], 'lesson feedback'),
     ])
     const completedRows = completed.value
@@ -258,14 +268,15 @@ export class CurriculumService {
         quizAvgScore: computeQuizAvgScore(answers.value),
         status: 'published',
         blocks: compiled.blocks as Array<Record<string, unknown>>,
-        clarityScore: qualityMetrics.averageClarityScore,
-        clarityPct: qualityMetrics.clarityPct,
-        feedbackCount: qualityMetrics.totalFeedback,
-        flaggedIssuesCount: qualityMetrics.flaggedIssuesCount,
-        needsReview: qualityMetrics.needsReview,
+        clarityScore: ratings.value?.averageClarityScore ?? null,
+        clarityPct: ratings.value?.clarityPct ?? null,
+        feedbackCount: ratings.value?.totalFeedback,
+        flaggedIssuesCount: ratings.value?.flaggedIssuesCount,
+        needsReview: ratings.value?.needsReview,
         recentFeedback: feedback.value,
       },
-      failed: completed.failed || answers.failed || feedback.failed,
+      failed: completed.failed || answers.failed || ratings.failed || feedback.failed,
+      ratingsFailed: ratings.failed,
     }
   }
 }

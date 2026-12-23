@@ -15,6 +15,8 @@ export interface TestimonialItem {
   id: string
   userId: string | null
   authorName: string
+  /** The author could not be looked up, so `authorName` is a stand-in, not their name. */
+  authorLookupFailed?: boolean
   authorRole: string
   sourceEvent: string
   content: string
@@ -77,7 +79,10 @@ export interface AdminPrivateFeedbackItem {
   userId: string | null
   authorName: string
   authorEmail: string | null
+  /** False for a deleted account. Only says something when `authorLookupFailed` is false. */
   userExists: boolean
+  /** The sender could not be looked up: name, email and whether the account exists are unknown. */
+  authorLookupFailed?: boolean
   category: string
   sourceEvent: string
   content: string
@@ -102,20 +107,27 @@ type FeedbackUserRow = { id: string; name?: string | null; username?: string | n
 const PRIVATE_FEEDBACK_COLUMNS = 'id, user_id, category, source_event, content, rating, status, created_at'
 
 export class FeedbackAdminService {
-  /** Looks up author rows for a set of user ids in chunked `.in()` reads (no per-row queries). */
+  /**
+   * Looks up author rows for a set of user ids in chunked `.in()` reads (no per-row queries).
+   * Null when they could not be read, which is not the same as deleted.
+   */
   private static async fetchAuthors(
     supabase: ReturnType<typeof createServiceRoleClient>,
     userIds: string[]
-  ): Promise<FeedbackUserRow[]> {
+  ): Promise<FeedbackUserRow[] | null> {
     const uniqueIds = [...new Set(userIds)]
     const rows: FeedbackUserRow[] = []
     const CHUNK = 500
     for (let i = 0; i < uniqueIds.length; i += CHUNK) {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('users')
         .select('id, name, username, email')
         .in('id', uniqueIds.slice(i, i + CHUNK))
-      if (data) rows.push(...(data as unknown as FeedbackUserRow[]))
+      if (error) {
+        console.warn('[FeedbackAdminService] Authors could not be read:', error)
+        return null
+      }
+      rows.push(...((data ?? []) as unknown as FeedbackUserRow[]))
     }
     return rows
   }
@@ -127,10 +139,12 @@ export class FeedbackAdminService {
   ): Promise<TestimonialItem[]> {
     const userIds = rows.map((t) => t.user_id).filter(Boolean) as string[]
     const userMap = new Map<string, { name: string; username: string }>()
+    let lookupFailed = false
 
     if (userIds.length > 0) {
       const uList = await this.fetchAuthors(supabase, userIds)
-      uList.forEach((u) => {
+      lookupFailed = uList === null
+      uList?.forEach((u) => {
         userMap.set(u.id, {
           name: u.name?.trim() || u.username?.trim() || (u.email ? u.email.split('@')[0] : '') || 'Learner',
           username: u.username?.trim() || `user_${u.id.substring(0, 6)}`,
@@ -141,10 +155,14 @@ export class FeedbackAdminService {
     return rows.map((item) => {
       const itemExt = item as unknown as TestimonialRow & { author_name?: string; author_role?: string }
       const userMeta = item.user_id ? userMap.get(item.user_id) : null
+      const authorLookupFailed = lookupFailed && Boolean(item.user_id) && !itemExt.author_name
       return {
         id: item.id,
         userId: item.user_id,
-        authorName: itemExt.author_name || userMeta?.name || (item.user_id ? 'Deleted Learner' : 'Prodily Learner'),
+        authorName: authorLookupFailed
+          ? 'Learner'
+          : itemExt.author_name || userMeta?.name || (item.user_id ? 'Deleted Learner' : 'Prodily Learner'),
+        authorLookupFailed,
         authorRole: itemExt.author_role || 'Prodily Learner',
         sourceEvent: item.source_event,
         content: item.content,
@@ -164,10 +182,12 @@ export class FeedbackAdminService {
   ): Promise<AdminPrivateFeedbackItem[]> {
     const userIds = rows.map((f) => f.user_id).filter(Boolean) as string[]
     const userMap = new Map<string, { name: string; email: string }>()
+    let lookupFailed = false
 
     if (userIds.length > 0) {
       const uList = await this.fetchAuthors(supabase, userIds)
-      uList.forEach((u) => {
+      lookupFailed = uList === null
+      uList?.forEach((u) => {
         userMap.set(u.id, {
           name: u.name?.trim() || u.username?.trim() || (u.email ? u.email.split('@')[0] : '') || 'Learner',
           email: u.email || '',
@@ -177,12 +197,16 @@ export class FeedbackAdminService {
 
     return rows.map((f) => {
       const userInfo = f.user_id ? userMap.get(f.user_id) : null
+      const authorLookupFailed = lookupFailed && Boolean(f.user_id)
+      const missingName = authorLookupFailed ? 'Learner' : f.user_id ? 'Deleted Learner' : 'Anonymous Learner'
       return {
         id: f.id,
         userId: f.user_id,
-        authorName: userInfo ? userInfo.name : (f.user_id ? 'Deleted Learner' : 'Anonymous Learner'),
+        authorName: userInfo ? userInfo.name : missingName,
         authorEmail: userInfo ? userInfo.email : null,
-        userExists: Boolean(userInfo),
+        // Unknown counts as existing, so nobody is called deleted and the link to them stays.
+        userExists: Boolean(userInfo) || authorLookupFailed,
+        authorLookupFailed,
         category: f.category,
         sourceEvent: f.source_event,
         content: f.content,

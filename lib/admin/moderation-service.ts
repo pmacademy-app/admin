@@ -142,6 +142,18 @@ export type CapstoneStatusFilter = (typeof CAPSTONE_STATUS_FILTERS)[number]
 export const PORTFOLIO_STATUS_FILTERS = ['pending', 'verified', 'all'] as const
 export type PortfolioStatusFilter = (typeof PORTFOLIO_STATUS_FILTERS)[number]
 
+/** Set when the learner could not be looked up: name, username and public link are then unknown. */
+interface LearnerLookup {
+  learnerLookupFailed?: boolean
+}
+export type ModerationCapstoneListRow = AdminCapstoneListRow & LearnerLookup
+export type ModerationCapstoneRow = AdminCapstoneRow & LearnerLookup
+
+export type ModerationPortfolioRow = AdminPortfolioRow & {
+  /** The capstones could not be counted, so `capstoneCount` is 0 only as a stand-in. */
+  capstoneCountFailed?: boolean
+}
+
 export interface AdminPortfolioCounts {
   /** All public portfolios, ignoring the tab and the search (the view's KPI row). */
   all: number
@@ -234,6 +246,12 @@ let feedbackColumnsMissingUntil = 0
 
 type QueryError = { code?: string; message?: string } | null
 
+/** The people found for a list. `failed` means one that is missing may still exist. */
+interface FoundUsers {
+  users: Map<string, UserRow>
+  failed: boolean
+}
+
 /**
  * True when a query failed because the feedback columns do not exist, which is then remembered
  * for a few minutes. 42703 comes from Postgres, PGRST204 from an API that has not loaded the new
@@ -286,27 +304,34 @@ const isAsExpected = (now: CapstoneReviewState, expected: ExpectedCapstone): boo
   (expected.expectedIsPublic === undefined || expected.expectedIsPublic === now.isPublic)
 
 export class ModerationService {
-  /** Resolves learner display names for a set of user ids (targeted, bounded query). */
+  /**
+   * Resolves learner display names for a set of user ids (targeted, bounded query). A failed read
+   * does not throw: the submissions are still worth showing without the names.
+   */
   private static async fetchUsersByIds(
     supabase: ReturnType<typeof createServiceRoleClient>,
     userIds: string[]
-  ): Promise<Map<string, UserRow>> {
+  ): Promise<FoundUsers> {
     const uniqueIds = [...new Set(userIds)]
-    if (uniqueIds.length === 0) return new Map()
-    const userMap = new Map<string, UserRow>()
+    const users = new Map<string, UserRow>()
+    let failed = false
     // Chunked `.in()` to stay well under PostgREST's URL-length limit.
     const CHUNK = 500
     for (let i = 0; i < uniqueIds.length; i += CHUNK) {
       const chunk = uniqueIds.slice(i, i + CHUNK)
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('users')
         .select('id, name, username, email, is_portfolio_public')
         .in('id', chunk)
+      if (error) {
+        console.warn('[ModerationService] Learners could not be read:', error)
+        failed = true
+      }
       for (const row of (data || []) as unknown as UserRow[]) {
-        userMap.set(row.id, row)
+        users.set(row.id, row)
       }
     }
-    return userMap
+    return { users, failed }
   }
 
   /** Resolves a learner display name from a user row (or a fallback). */
@@ -318,13 +343,14 @@ export class ModerationService {
    * Maps a submission row onto the list shape (learner name + module titles). The essay is
    * read here only to count its words; it is not part of the result.
    */
-  private static toCapstoneListRow(s: CapstoneSubmissionRow, userMap: Map<string, UserRow>): AdminCapstoneListRow {
-    const user = s.user_id ? userMap.get(s.user_id) : undefined
+  private static toCapstoneListRow(s: CapstoneSubmissionRow, found: FoundUsers): ModerationCapstoneListRow {
+    const user = s.user_id ? found.users.get(s.user_id) : undefined
     const definition = getCapstoneDefinition(s.module_slug)
     return {
       id: s.id,
       userId: s.user_id,
       learnerName: this.resolveLearnerName(user, 'Learner'),
+      learnerLookupFailed: found.failed && Boolean(s.user_id) && !user,
       moduleSlug: s.module_slug,
       moduleTitle: definition?.moduleTitle || s.module_slug,
       capstoneTitle: definition?.title || s.module_slug,
@@ -338,8 +364,8 @@ export class ModerationService {
   }
 
   /** The full admin capstone shape, essay included, for the review drawer. */
-  private static toCapstoneRow(s: CapstoneSubmissionRow, userMap: Map<string, UserRow>): AdminCapstoneRow {
-    return { ...this.toCapstoneListRow(s, userMap), content: s.content }
+  private static toCapstoneRow(s: CapstoneSubmissionRow, found: FoundUsers): ModerationCapstoneRow {
+    return { ...this.toCapstoneListRow(s, found), content: s.content }
   }
 
   /**
@@ -359,7 +385,7 @@ export class ModerationService {
    */
   public static async getCapstonesPage(
     params: ModerationPageParams = {}
-  ): Promise<ModerationPage<AdminCapstoneListRow>> {
+  ): Promise<ModerationPage<ModerationCapstoneListRow>> {
     const { page, pageSize, from, to } = normalizeModerationPaging(params.page, params.pageSize)
     const status = normalizeModerationStatus(params.status, CAPSTONE_STATUS_FILTERS, 'all')
     const supabase = createServiceRoleClient()
@@ -415,13 +441,13 @@ export class ModerationService {
         ...((awaitingRows.data || []) as unknown as CapstoneSubmissionRow[]),
         ...((restRows.data || []) as unknown as CapstoneSubmissionRow[]),
       ]
-      const userMap = await this.fetchUsersByIds(
+      const found = await this.fetchUsersByIds(
         supabase,
         rows.map((s) => s.user_id).filter((id): id is string => Boolean(id))
       )
 
       return {
-        items: rows.map((s) => this.toCapstoneListRow(s, userMap)),
+        items: rows.map((s) => this.toCapstoneListRow(s, found)),
         total: awaitingTotal + restTotal,
         page,
         pageSize,
@@ -440,7 +466,7 @@ export class ModerationService {
    */
   public static async getCapstoneById(
     id: string
-  ): Promise<{ capstone: AdminCapstoneRow | null; failed: boolean }> {
+  ): Promise<{ capstone: ModerationCapstoneRow | null; failed: boolean }> {
     if (typeof id !== 'string' || !UUID_RE.test(id)) return { capstone: null, failed: false }
     const supabase = createServiceRoleClient()
     try {
@@ -452,8 +478,8 @@ export class ModerationService {
       if (error) throw error
       if (!data) return { capstone: null, failed: false }
       const row = data as unknown as CapstoneSubmissionRow
-      const userMap = await this.fetchUsersByIds(supabase, row.user_id ? [row.user_id] : [])
-      return { capstone: this.toCapstoneRow(row, userMap), failed: false }
+      const found = await this.fetchUsersByIds(supabase, row.user_id ? [row.user_id] : [])
+      return { capstone: this.toCapstoneRow(row, found), failed: false }
     } catch (err) {
       console.warn('[ModerationService] getCapstoneById failed:', err)
       return { capstone: null, failed: true }
@@ -760,22 +786,29 @@ export class ModerationService {
     }
   }
 
-  /** Counts each user's visible capstones (submitted/reviewed, not private), in chunked `.in()` reads. */
+  /**
+   * Counts each user's visible capstones (submitted/reviewed, not private), in chunked `.in()` reads.
+   * Null when they could not be read.
+   */
   private static async fetchPublicCapstoneCounts(
     supabase: ReturnType<typeof createServiceRoleClient>,
     userIds: string[]
-  ): Promise<Map<string, number>> {
+  ): Promise<Map<string, number> | null> {
     const capstoneCountMap = new Map<string, number>()
     const uniqueIds = [...new Set(userIds)]
     const CHUNK = 500
     for (let i = 0; i < uniqueIds.length; i += CHUNK) {
       const chunk = uniqueIds.slice(i, i + CHUNK)
-      const { data: capstoneData } = await supabase
+      const { data: capstoneData, error } = await supabase
         .from('capstone_submissions')
         .select('user_id')
         .in('user_id', chunk)
         .in('status', ['submitted', 'reviewed'])
         .neq('is_public', false)
+      if (error) {
+        console.warn('[ModerationService] Public capstones could not be counted:', error)
+        return null
+      }
 
       for (const row of (capstoneData || []) as unknown as { user_id: string }[]) {
         if (row.user_id) {
@@ -786,7 +819,7 @@ export class ModerationService {
     return capstoneCountMap
   }
 
-  private static toPortfolioRow(u: UserRow, capstoneCountMap: Map<string, number>): AdminPortfolioRow {
+  private static toPortfolioRow(u: UserRow, capstoneCountMap: Map<string, number> | null): ModerationPortfolioRow {
     return {
       userId: u.id,
       learnerName: this.resolveLearnerName(u, 'Learner'),
@@ -797,7 +830,8 @@ export class ModerationService {
       isPublic: true,
       isFellow: Boolean(u.is_fellow),
       joinedAt: u.created_at || '',
-      capstoneCount: capstoneCountMap.get(u.id) || 0,
+      capstoneCount: capstoneCountMap?.get(u.id) || 0,
+      capstoneCountFailed: capstoneCountMap === null,
     }
   }
 
@@ -815,7 +849,7 @@ export class ModerationService {
    */
   public static async getPortfoliosPage(
     params: ModerationPageParams & { q?: string | null } = {}
-  ): Promise<ModerationPage<AdminPortfolioRow> & { counts: AdminPortfolioCounts }> {
+  ): Promise<ModerationPage<ModerationPortfolioRow> & { counts: AdminPortfolioCounts }> {
     const { page, pageSize, from, to } = normalizeModerationPaging(params.page, params.pageSize)
     const status = normalizeModerationStatus(params.status, PORTFOLIO_STATUS_FILTERS, 'pending')
     const q = typeof params.q === 'string' ? params.q.trim() : ''

@@ -1,3 +1,4 @@
+import { fetchAllRows, type PageResult } from '@/lib/db/pagination'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/database'
 
@@ -109,7 +110,7 @@ export async function recordLessonFeedback(
   // 1. Check for existing feedback within the last 24 hours to prevent duplicate ballot-stuffing
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
-  const { data: recentExisting } = (await (supabase
+  const { data: recentExisting, error: lookupError } = (await (supabase
     .from('user_feedback') as unknown as DBChain)
     .select('id, rating, tags, content, created_at')
     .eq('user_id', userId)
@@ -120,7 +121,14 @@ export async function recordLessonFeedback(
     .limit(1)
     .maybeSingle()) as unknown as {
       data: { id: string; rating: number; tags: string[]; content: string; created_at: string } | null
+      error: unknown
     }
+
+  // Without this answer a second rating would be stored next to the first.
+  if (lookupError) {
+    console.error('[lesson-feedback-service] Error reading existing feedback:', lookupError)
+    throw new Error('Failed to record lesson feedback.')
+  }
 
   if (recentExisting) {
     // Update the existing submission within the 24-hour window
@@ -195,7 +203,8 @@ export async function recordLessonFeedback(
 }
 
 /**
- * Retrieves the learner's most recent feedback for a lesson (if any).
+ * Retrieves the learner's most recent feedback for a lesson (if any). Throws when it cannot be
+ * read: that is not the same as "never rated".
  */
 export async function getLearnerLessonFeedback(
   supabase: SupabaseClient<Database>,
@@ -204,178 +213,127 @@ export async function getLearnerLessonFeedback(
 ): Promise<LessonFeedbackRecord | null> {
   if (!userId || !lessonId) return null
 
-  try {
-    const { data } = (await (supabase
-      .from('user_feedback') as unknown as DBChain)
-      .select('id, user_id, lesson_id, rating, tags, content, created_at')
-      .eq('user_id', userId)
-      .eq('lesson_id', lessonId.trim())
-      .eq('type', 'lesson_rating')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()) as unknown as {
-        data: {
-          id: string
-          user_id: string
-          lesson_id: string
-          rating: number | null
-          tags: string[] | null
-          content: string | null
-          created_at: string
-        } | null
-      }
-
-    if (!data || data.rating === null) return null
-
-    return {
-      id: data.id,
-      userId: data.user_id,
-      lessonId: data.lesson_id,
-      rating: data.rating,
-      tags: Array.isArray(data.tags) ? data.tags : [],
-      comment: data.content && data.content.trim() ? data.content.trim() : null,
-      createdAt: data.created_at,
+  const { data, error } = (await (supabase
+    .from('user_feedback') as unknown as DBChain)
+    .select('id, user_id, lesson_id, rating, tags, content, created_at')
+    .eq('user_id', userId)
+    .eq('lesson_id', lessonId.trim())
+    .eq('type', 'lesson_rating')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()) as unknown as {
+      data: {
+        id: string
+        user_id: string
+        lesson_id: string
+        rating: number | null
+        tags: string[] | null
+        content: string | null
+        created_at: string
+      } | null
+      error: { message: string } | null
     }
-  } catch (err) {
-    console.warn('[lesson-feedback-service] Warning fetching learner feedback:', err)
-    return null
+
+  if (error) throw new Error(`Lesson feedback could not be read: ${error.message}`)
+  if (!data || data.rating === null) return null
+
+  return {
+    id: data.id,
+    userId: data.user_id,
+    lessonId: data.lesson_id,
+    rating: data.rating,
+    tags: Array.isArray(data.tags) ? data.tags : [],
+    comment: data.content && data.content.trim() ? data.content.trim() : null,
+    createdAt: data.created_at,
+  }
+}
+
+type RatingRow = { rating: number | null; tags: string[] | null }
+
+/** The metrics of one lesson's ratings, or null when none of them has a valid rating. */
+function summarizeRatings(lessonId: string, rows: RatingRow[]): LessonQualityMetrics | null {
+  const validRatings = rows
+    .map((r) => r.rating)
+    .filter((r): r is number => typeof r === 'number' && r >= 1 && r <= 5)
+  if (validRatings.length === 0) return null
+
+  const sum = validRatings.reduce((acc, r) => acc + r, 0)
+  const avg = Math.round((sum / validRatings.length) * 10) / 10 // 1 decimal place
+  const helpfulCount = validRatings.filter((r) => r >= 4).length
+
+  const flaggedCount = rows.filter((row) => {
+    const isLowRating = typeof row.rating === 'number' && row.rating <= 2
+    const hasIssueTag = Array.isArray(row.tags) && row.tags.some((t) => ISSUE_TAGS.has(t as FeedbackTag))
+    return isLowRating || hasIssueTag
+  }).length
+
+  return {
+    lessonId,
+    averageClarityScore: avg,
+    clarityPct: Math.round((helpfulCount / validRatings.length) * 100),
+    totalFeedback: validRatings.length,
+    flaggedIssuesCount: flaggedCount,
+    // Master Plan criteria: clarity < 3.5 automatically flags for review
+    needsReview: avg < 3.5,
   }
 }
 
 /**
- * Computes aggregated quality metrics for a single lesson.
+ * Computes aggregated quality metrics for a single lesson. Throws when they cannot be read.
  */
 export async function getLessonQualityMetrics(
   supabase: SupabaseClient<Database>,
   lessonId: string
 ): Promise<LessonQualityMetrics> {
-  const defaultMetrics: LessonQualityMetrics = {
-    lessonId,
-    averageClarityScore: null,
-    clarityPct: null,
-    totalFeedback: 0,
-    flaggedIssuesCount: 0,
-    needsReview: false,
-  }
-
-  try {
-    const { data: rows } = (await (supabase
-      .from('user_feedback') as unknown as DBChain)
+  const rows = await fetchAllRows<RatingRow>((from, to) =>
+    (supabase.from('user_feedback') as unknown as DBChain)
       .select('rating, tags')
       .eq('lesson_id', lessonId.trim())
-      .eq('type', 'lesson_rating')) as unknown as {
-        data: Array<{ rating: number | null; tags: string[] | null }> | null
-      }
-
-    if (!rows || rows.length === 0) {
-      return defaultMetrics
-    }
-
-    const validRatings = rows
-      .map((r) => r.rating)
-      .filter((r): r is number => typeof r === 'number' && r >= 1 && r <= 5)
-
-    if (validRatings.length === 0) {
-      return defaultMetrics
-    }
-
-    const sum = validRatings.reduce((acc, r) => acc + r, 0)
-    const avg = Math.round((sum / validRatings.length) * 10) / 10 // 1 decimal place
-
-    const helpfulCount = validRatings.filter((r) => r >= 4).length
-    const clarityPct = Math.round((helpfulCount / validRatings.length) * 100)
-
-    let flaggedCount = 0
-    for (const row of rows) {
-      const isLowRating = typeof row.rating === 'number' && row.rating <= 2
-      const hasIssueTag = Array.isArray(row.tags) && row.tags.some((t) => ISSUE_TAGS.has(t as FeedbackTag))
-      if (isLowRating || hasIssueTag) {
-        flaggedCount += 1
-      }
-    }
-
-    // Master Plan criteria: clarity < 3.5 automatically flags for review
-    const needsReview = avg < 3.5
-
-    return {
+      .eq('type', 'lesson_rating')
+      .order('id')
+      .range(from, to) as unknown as PromiseLike<PageResult<RatingRow>>
+  )
+  return (
+    summarizeRatings(lessonId, rows) ?? {
       lessonId,
-      averageClarityScore: avg,
-      clarityPct,
-      totalFeedback: validRatings.length,
-      flaggedIssuesCount: flaggedCount,
-      needsReview,
+      averageClarityScore: null,
+      clarityPct: null,
+      totalFeedback: 0,
+      flaggedIssuesCount: 0,
+      needsReview: false,
     }
-  } catch (err) {
-    console.warn('[lesson-feedback-service] Error calculating quality metrics:', err)
-    return defaultMetrics
-  }
+  )
 }
 
 /**
- * Fetches all lesson quality metrics mapped by lesson_id for Admin Curriculum workspace.
+ * Fetches lesson quality metrics mapped by lesson_id for Admin Curriculum workspace: those of
+ * `lessonIds` (one module's lessons at most, the list goes in the URL), or of every lesson.
+ * Throws when they cannot be read.
  */
 export async function getAllLessonsQualityMetrics(
-  supabase: SupabaseClient<Database>
+  supabase: SupabaseClient<Database>,
+  lessonIds?: string[]
 ): Promise<Map<string, LessonQualityMetrics>> {
-  const result = new Map<string, LessonQualityMetrics>()
-
-  try {
-    const { data: rows } = (await (supabase
-      .from('user_feedback') as unknown as DBChain)
+  type LessonRatingRow = RatingRow & { lesson_id: string }
+  const rows = await fetchAllRows<LessonRatingRow>((from, to) => {
+    const ratings = (supabase.from('user_feedback') as unknown as DBChain)
       .select('lesson_id, rating, tags')
       .eq('type', 'lesson_rating')
-      .not('lesson_id', 'is', null)) as unknown as {
-        data: Array<{ lesson_id: string; rating: number | null; tags: string[] | null }> | null
-      }
+    const wanted = lessonIds ? ratings.in('lesson_id', lessonIds) : ratings.not('lesson_id', 'is', null)
+    return wanted.order('id').range(from, to) as unknown as PromiseLike<PageResult<LessonRatingRow>>
+  })
 
-    if (!rows || rows.length === 0) {
-      return result
-    }
-
-    // Group by lesson_id
-    const grouped = new Map<string, Array<{ rating: number | null; tags: string[] | null }>>()
-    for (const r of rows) {
-      if (!r.lesson_id) continue
-      const list = grouped.get(r.lesson_id) || []
-      list.push(r)
-      grouped.set(r.lesson_id, list)
-    }
-
-    for (const [lessonId, lessonRows] of grouped.entries()) {
-      const validRatings = lessonRows
-        .map((r) => r.rating)
-        .filter((r): r is number => typeof r === 'number' && r >= 1 && r <= 5)
-
-      if (validRatings.length === 0) continue
-
-      const sum = validRatings.reduce((acc, r) => acc + r, 0)
-      const avg = Math.round((sum / validRatings.length) * 10) / 10
-
-      const helpfulCount = validRatings.filter((r) => r >= 4).length
-      const clarityPct = Math.round((helpfulCount / validRatings.length) * 100)
-
-      let flaggedCount = 0
-      for (const row of lessonRows) {
-        const isLowRating = typeof row.rating === 'number' && row.rating <= 2
-        const hasIssueTag = Array.isArray(row.tags) && row.tags.some((t) => ISSUE_TAGS.has(t as FeedbackTag))
-        if (isLowRating || hasIssueTag) {
-          flaggedCount += 1
-        }
-      }
-
-      result.set(lessonId, {
-        lessonId,
-        averageClarityScore: avg,
-        clarityPct,
-        totalFeedback: validRatings.length,
-        flaggedIssuesCount: flaggedCount,
-        needsReview: avg < 3.5,
-      })
-    }
-
-    return result
-  } catch (err) {
-    console.warn('[lesson-feedback-service] Error calculating all quality metrics:', err)
-    return result
+  const byLesson = new Map<string, LessonRatingRow[]>()
+  for (const row of rows) {
+    const list = byLesson.get(row.lesson_id)
+    if (list) list.push(row)
+    else byLesson.set(row.lesson_id, [row])
   }
+
+  const result = new Map<string, LessonQualityMetrics>()
+  for (const [lessonId, lessonRows] of byLesson) {
+    const metrics = summarizeRatings(lessonId, lessonRows)
+    if (metrics) result.set(lessonId, metrics)
+  }
+  return result
 }

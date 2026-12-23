@@ -5,6 +5,7 @@ import { AdminConsoleService } from './service'
 import { createInAppNotification } from '../notifications/in-app/service'
 import { calculatePortfolioReadiness } from '../portfolio-readiness'
 import { isFellowEligible, type FellowRequestRowStatus } from '../fellow'
+import { PublicError } from '../errors/public-error'
 import {
   normalizeModerationPaging,
   normalizeModerationStatus,
@@ -42,11 +43,14 @@ export interface AdminFellowRequestItem {
   reviewedBy: string | null
   reviewedAt: string | null
   rejectionReason: string | null
-  isEligible: boolean
-  isPortfolioPublic: boolean
-  readinessCompletedCount: number
+  /** The next five are about the learner now. `null` means it could not be read, never "no" or 0. */
+  isEligible: boolean | null
+  isPortfolioPublic: boolean | null
+  readinessCompletedCount: number | null
   readinessTotalCount: number
-  isFellow: boolean
+  isFellow: boolean | null
+  /** The learner or their public capstones could not be read, so some of the above is `null`. */
+  lookupFailed?: boolean
   /**
    * The learner's Fellow history, oldest first (admin R6 C4). Empty when the history read
    * failed — a history problem never fails the queue.
@@ -186,12 +190,18 @@ export class FellowRequestAdminService {
           is_portfolio_public: boolean
           is_fellow: boolean
         }> | null
+        error: unknown
       }>,
       (supabase.from('capstone_submissions') as unknown as DBChain)
         .select('user_id, is_public')
         .in('user_id', userIds)
-        .eq('is_public', true) as unknown as Promise<{ data: Array<{ user_id: string }> | null }>,
+        .eq('is_public', true) as unknown as Promise<{ data: Array<{ user_id: string }> | null; error: unknown }>,
     ])
+    if (usersRes.error || capstonesRes.error) {
+      console.warn('[FellowRequestAdminService] Request details could not be read:', usersRes.error ?? capstonesRes.error)
+    }
+    const isUserKnown = !usersRes.error
+    const isReadinessKnown = isUserKnown && !capstonesRes.error
 
     const historyByUser = await historyPromise
 
@@ -226,11 +236,12 @@ export class FellowRequestAdminService {
         reviewedBy: row.reviewed_by,
         reviewedAt: row.reviewed_at,
         rejectionReason: row.rejection_reason,
-        isEligible: isFellowEligible(readiness),
-        isPortfolioPublic: Boolean(user?.is_portfolio_public),
-        readinessCompletedCount: readiness.completedCount,
+        isEligible: isReadinessKnown ? isFellowEligible(readiness) : null,
+        isPortfolioPublic: isUserKnown ? Boolean(user?.is_portfolio_public) : null,
+        readinessCompletedCount: isReadinessKnown ? readiness.completedCount : null,
         readinessTotalCount: readiness.totalCount,
-        isFellow: Boolean(user?.is_fellow),
+        isFellow: isUserKnown ? Boolean(user?.is_fellow) : null,
+        lookupFailed: !isReadinessKnown,
         history: historyByUser.get(row.user_id) ?? [],
       }
     })
@@ -324,6 +335,9 @@ export class FellowRequestAdminService {
    *
    * Approval reuses `AdminConsoleService.toggleUserFellowStatus`, which also announces it
    * (`fellow.granted`, in-app and email), so only a rejection sends its own message here.
+   *
+   * Throws a 409 `PublicError` for a rejection of someone who is a Fellow already: they would be
+   * told they were not approved while the title stays on their portfolio.
    */
   public static async reviewRequest(
     adminUserId: string,
@@ -349,6 +363,20 @@ export class FellowRequestAdminService {
       if (error) return { status: 'failed' }
       if (!(learner as { is_portfolio_public?: boolean } | null)?.is_portfolio_public) {
         return { status: 'portfolio_private' }
+      }
+    }
+
+    if (decision === 'rejected') {
+      const { data: learner, error } = await (supabase.from('users') as unknown as DBChain)
+        .select('is_fellow')
+        .eq('id', request.user_id)
+        .maybeSingle()
+      if (error) return { status: 'failed' }
+      if ((learner as { is_fellow?: boolean } | null)?.is_fellow) {
+        throw new PublicError(
+          'This person is already a PM Fellow, so the request cannot be declined. Approve it to close it, or remove the Fellow title first.',
+          { status: 409, code: 'ALREADY_FELLOW' }
+        )
       }
     }
 
@@ -378,6 +406,26 @@ export class FellowRequestAdminService {
     }
     if (decision === 'rejected') await this.notifyRejected(request.user_id, requestId, reason)
     return { status: 'ok' }
+  }
+
+  /**
+   * Gives the title by approving the request this person has waiting, so it does not stay in the
+   * queue after they became a Fellow. Null when nothing is waiting (at most one can be, a unique
+   * index sees to that): then nothing was done and the caller grants the title itself.
+   */
+  public static async approveWaitingRequest(
+    adminUserId: string,
+    adminEmail: string,
+    userId: string
+  ): Promise<FellowReviewOutcome | null> {
+    const { data, error } = await (createServiceRoleClient().from('fellow_requests') as unknown as DBChain)
+      .select('id')
+      .eq('user_id', userId)
+      .eq('status', 'pending')
+      .maybeSingle()
+    if (error) return { status: 'failed' }
+    const waiting = data as { id: string } | null
+    return waiting ? this.reviewRequest(adminUserId, adminEmail, waiting.id, 'approved') : null
   }
 
   private static async grantFellowStatus(userId: string): Promise<boolean> {

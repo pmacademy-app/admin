@@ -1,4 +1,5 @@
 import { CURRICULUM_LESSON_COUNT, countCompletedModules } from '@/lib/curriculum-registry'
+import { getCapstoneSlugForModule } from '@/config/capstones'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../supabase'
 import { getTotalXp } from '../xp/xp-service'
@@ -16,111 +17,111 @@ function throwIfResetFailed(error: { message: string } | null, step: string): vo
 }
 
 /**
- * Resets user lesson progress, quiz attempts, flashcard SRS, reflections, and capstone submissions.
+ * A reset that stopped partway. There is no transaction around it, so what was cleared before the
+ * failure stays cleared. Every step only deletes, so running the reset again finishes it.
+ */
+export class ProgressResetError extends Error {
+  constructor(
+    cause: unknown,
+    readonly cleared: string[],
+    readonly notCleared: string[]
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+    this.name = 'ProgressResetError'
+  }
+
+  /** Copy for the person who asked for the reset. The message is for the logs. */
+  get explanation(): string {
+    const cleared = this.cleared.length > 0 ? `Cleared: ${this.cleared.join(', ')}. ` : ''
+    return `The reset stopped before it finished. ${cleared}Not cleared: ${this.notCleared.join(', ')}. It is safe to run it again.`
+  }
+}
+
+interface ResetStep {
+  what: string
+  run: () => Promise<void>
+}
+
+const clear = (what: string, query: () => PromiseLike<{ error: { message: string } | null }>): ResetStep => ({
+  what,
+  run: async () => throwIfResetFailed((await query()).error, what),
+})
+
+function moduleResetSteps(supabase: SupabaseClient<Database>, userId: string, moduleSlug: string): ResetStep[] {
+  const lessonIds = getLessonIdsForModule(moduleSlug)
+  // Growth's capstone is stored under another slug (`metrics`).
+  const capstoneSlug = getCapstoneSlugForModule(moduleSlug)
+  const capstones = clear('capstones', () =>
+    supabase.from('capstone_submissions').delete().eq('user_id', userId).eq('module_slug', capstoneSlug)
+  )
+
+  if (lessonIds.length === 0) {
+    // Fallback for legacy slug pattern
+    return [
+      clear('lesson progress', () =>
+        supabase.from('user_lesson_progress').delete().eq('user_id', userId).ilike('lesson_id', `%${moduleSlug}%`)
+      ),
+      capstones,
+    ]
+  }
+
+  return [
+    clear('lesson progress', () =>
+      supabase.from('user_lesson_progress').delete().eq('user_id', userId).in('lesson_id', lessonIds)
+    ),
+    clear('quiz attempts', () =>
+      supabase.from('quiz_attempts').delete().eq('user_id', userId).in('lesson_id', lessonIds)
+    ),
+    clear('flashcards', () =>
+      supabase.from('user_flashcard_srs').delete().eq('user_id', userId).in('lesson_id', lessonIds)
+    ),
+    clear('reflections', () =>
+      supabase
+        .from('reflections')
+        .delete()
+        .eq('user_id', userId)
+        .in('lesson_id', [...lessonIds, `capstone-${capstoneSlug}`])
+    ),
+    capstones,
+  ]
+}
+
+function fullResetSteps(supabase: SupabaseClient<Database>, userId: string): ResetStep[] {
+  return [
+    clear('lesson progress', () => supabase.from('user_lesson_progress').delete().eq('user_id', userId)),
+    clear('quiz attempts', () => supabase.from('quiz_attempts').delete().eq('user_id', userId)),
+    clear('capstones', () => supabase.from('capstone_submissions').delete().eq('user_id', userId)),
+    clear('flashcards', () => supabase.from('user_flashcard_srs').delete().eq('user_id', userId)),
+    clear('reflections', () => supabase.from('reflections').delete().eq('user_id', userId)),
+  ]
+}
+
+/**
+ * Resets user lesson progress, quiz attempts, flashcard SRS, reflections, and capstone submissions,
+ * then takes back the badges that depended on them.
  * If moduleSlug is provided (and not 'all'), resets progress for canonical lessons in that module.
- * Throws on the first failed delete.
+ * Stops at the first step that fails and throws a `ProgressResetError` that says how far it got.
  */
 export async function resetProgress(
   supabase: SupabaseClient<Database>,
   userId: string,
   moduleSlug?: string
 ): Promise<void> {
-  if (moduleSlug && moduleSlug !== 'all') {
-    const lessonIds = getLessonIdsForModule(moduleSlug)
+  const isFullReset = !moduleSlug || moduleSlug === 'all'
+  const steps: ResetStep[] = [
+    ...(isFullReset ? fullResetSteps(supabase, userId) : moduleResetSteps(supabase, userId, moduleSlug)),
+    // Last: what a learner still earned is counted from what the steps before left.
+    { what: 'badges', run: () => synchronizeProgressBadges(supabase, userId, isFullReset) },
+  ]
 
-    // 1. Delete lesson progress for canonical lesson IDs in this module
-    if (lessonIds.length > 0) {
-      const { error: pErr } = await supabase
-        .from('user_lesson_progress')
-        .delete()
-        .eq('user_id', userId)
-        .in('lesson_id', lessonIds)
-
-      throwIfResetFailed(pErr, 'module lesson progress')
-
-      const { error: qErr } = await supabase
-        .from('quiz_attempts')
-        .delete()
-        .eq('user_id', userId)
-        .in('lesson_id', lessonIds)
-
-      throwIfResetFailed(qErr, 'module quiz attempts')
-
-      const { error: fErr } = await supabase
-        .from('user_flashcard_srs')
-        .delete()
-        .eq('user_id', userId)
-        .in('lesson_id', lessonIds)
-
-      throwIfResetFailed(fErr, 'module flashcards')
-
-      const reflectionKeys = [...lessonIds, `capstone-${moduleSlug}`]
-      const { error: rErr } = await supabase
-        .from('reflections')
-        .delete()
-        .eq('user_id', userId)
-        .in('lesson_id', reflectionKeys)
-
-      throwIfResetFailed(rErr, 'module reflections')
-    } else {
-      // Fallback for legacy slug pattern
-      const { error: legacyErr } = await supabase
-        .from('user_lesson_progress')
-        .delete()
-        .eq('user_id', userId)
-        .ilike('lesson_id', `%${moduleSlug}%`)
-
-      throwIfResetFailed(legacyErr, 'module lesson progress')
+  for (const [index, step] of steps.entries()) {
+    try {
+      await step.run()
+    } catch (cause) {
+      const names = steps.map(({ what }) => what)
+      throw new ProgressResetError(cause, names.slice(0, index), names.slice(index))
     }
-
-    // 2. Delete capstone submissions for this module specifically
-    const { error: cErr } = await supabase
-      .from('capstone_submissions')
-      .delete()
-      .eq('user_id', userId)
-      .eq('module_slug', moduleSlug)
-      
-    throwIfResetFailed(cErr, 'module capstones')
-  } else {
-    // Delete all lesson progress and quiz attempts for full reset
-    const { error: pErr } = await supabase
-      .from('user_lesson_progress')
-      .delete()
-      .eq('user_id', userId)
-
-    throwIfResetFailed(pErr, 'lesson progress')
-
-    const { error: qErr } = await supabase
-      .from('quiz_attempts')
-      .delete()
-      .eq('user_id', userId)
-
-    throwIfResetFailed(qErr, 'quiz attempts')
-
-    const { error: cErr } = await supabase
-      .from('capstone_submissions')
-      .delete()
-      .eq('user_id', userId)
-
-    throwIfResetFailed(cErr, 'capstones')
-
-    const { error: fErr } = await supabase
-      .from('user_flashcard_srs')
-      .delete()
-      .eq('user_id', userId)
-
-    throwIfResetFailed(fErr, 'flashcards')
-
-    const { error: rErr } = await supabase
-      .from('reflections')
-      .delete()
-      .eq('user_id', userId)
-      
-    throwIfResetFailed(rErr, 'reflections')
   }
-
-  // Synchronize progress-derived badges so that reset learning state does not leave orphaned achievements
-  await synchronizeProgressBadges(supabase, userId, !moduleSlug || moduleSlug === 'all')
 }
 
 export const PROGRESS_DERIVED_BADGE_KEYS = [
@@ -134,83 +135,70 @@ export const PROGRESS_DERIVED_BADGE_KEYS = [
   'pm_academy_graduate',
 ] as const
 
+/** The progress badges that what is left of a learner's progress no longer earns. Throws when it cannot be read. */
+async function badgeKeysNoLongerEarned(supabase: SupabaseClient<Database>, userId: string): Promise<string[]> {
+  const { data: progressRows, error: progressError } = await supabase
+    .from('user_lesson_progress')
+    .select('lesson_id, status, quiz_score, quiz_attempts')
+    .eq('user_id', userId)
+  throwIfResetFailed(progressError, 'badges')
+
+  const { data: capstones, error: capstonesError } = await supabase
+    .from('capstone_submissions')
+    .select('id')
+    .eq('user_id', userId)
+    .in('status', ['submitted', 'reviewed'])
+  throwIfResetFailed(capstonesError, 'badges')
+
+  const completed = (progressRows ?? []).filter((p) => p.status === 'completed')
+  const lessonsCount = completed.length
+  // Real modules (every registry lesson done), not lessons / 10.
+  const modulesCount = countCompletedModules(completed.map((p) => p.lesson_id))
+  const perfectFirstAttempt = completed.filter(
+    (p) => p.quiz_attempts === 1 && (p.quiz_score ?? 0) === 100
+  ).length
+  const perfectQuiz = completed.filter((p) => (p.quiz_score ?? 0) === 100).length
+  const capstonesCount = capstones?.length ?? 0
+
+  const revokedKeys: string[] = []
+  if (lessonsCount < 1) revokedKeys.push('first_lesson')
+  if (modulesCount < 1) revokedKeys.push('module_complete')
+  if (lessonsCount < 30) revokedKeys.push('curriculum_explorer')
+  if (lessonsCount < CURRICULUM_LESSON_COUNT || capstonesCount < 9) revokedKeys.push('pm_academy_graduate')
+  if (perfectFirstAttempt < 1) revokedKeys.push('first_perfect_quiz')
+  if (perfectQuiz < 10) revokedKeys.push('quiz_master')
+  if (capstonesCount < 1) revokedKeys.push('first_capstone')
+  if (capstonesCount < 9) revokedKeys.push('capstones_all')
+  return revokedKeys
+}
+
 /**
  * Re-evaluates and resets progress-derived badges when learning progress is reset.
  * Account-level achievements (portfolio_published, streaks, XP milestones) are intentionally preserved.
+ * Throws when a read or the delete fails: a count that could not be read is not zero, and treating
+ * it as zero would take badges the learner still has a right to.
  */
 export async function synchronizeProgressBadges(
   supabase: SupabaseClient<Database>,
   userId: string,
   isFullReset: boolean
 ): Promise<void> {
-  try {
-    if (isFullReset) {
-      const { data: dbBadges } = await supabase
-        .from('badges')
-        .select('id')
-        .in('key', [...PROGRESS_DERIVED_BADGE_KEYS])
+  const revokedKeys = isFullReset
+    ? [...PROGRESS_DERIVED_BADGE_KEYS]
+    : await badgeKeysNoLongerEarned(supabase, userId)
+  if (revokedKeys.length === 0) return
 
-      if (dbBadges && dbBadges.length > 0) {
-        const badgeIds = dbBadges.map((b) => b.id)
-        await supabase
-          .from('user_badges')
-          .delete()
-          .eq('user_id', userId)
-          .in('badge_id', badgeIds)
-      }
-      return
-    }
+  const { data: badges, error: badgesError } = await supabase.from('badges').select('id').in('key', revokedKeys)
+  throwIfResetFailed(badgesError, 'badges')
+  const badgeIds = (badges ?? []).map((badge) => badge.id)
+  if (badgeIds.length === 0) return
 
-    // Module-specific reset: evaluate remaining completed lessons & capstones
-    const { data: progressRows } = await supabase
-      .from('user_lesson_progress')
-      .select('lesson_id, status, quiz_score, quiz_attempts')
-      .eq('user_id', userId)
-
-    const completed = (progressRows || []).filter((p) => p.status === 'completed')
-    const lessonsCount = completed.length
-    // Real modules (every registry lesson done), not lessons / 10.
-    const modulesCount = countCompletedModules(completed.map((p) => p.lesson_id))
-    const perfectFirstAttempt = completed.filter(
-      (p) => p.quiz_attempts === 1 && (p.quiz_score ?? 0) === 100
-    ).length
-    const perfectQuiz = completed.filter((p) => (p.quiz_score ?? 0) === 100).length
-
-    const { data: capstones } = await supabase
-      .from('capstone_submissions')
-      .select('id')
-      .eq('user_id', userId)
-      .in('status', ['submitted', 'reviewed'])
-    const capstonesCount = capstones?.length ?? 0
-
-    const revokedKeys: string[] = []
-    if (lessonsCount < 1) revokedKeys.push('first_lesson')
-    if (modulesCount < 1) revokedKeys.push('module_complete')
-    if (lessonsCount < 30) revokedKeys.push('curriculum_explorer')
-    if (lessonsCount < CURRICULUM_LESSON_COUNT || capstonesCount < 9) revokedKeys.push('pm_academy_graduate')
-    if (perfectFirstAttempt < 1) revokedKeys.push('first_perfect_quiz')
-    if (perfectQuiz < 10) revokedKeys.push('quiz_master')
-    if (capstonesCount < 1) revokedKeys.push('first_capstone')
-    if (capstonesCount < 9) revokedKeys.push('capstones_all')
-
-    if (revokedKeys.length > 0) {
-      const { data: dbBadges } = await supabase
-        .from('badges')
-        .select('id')
-        .in('key', revokedKeys)
-
-      if (dbBadges && dbBadges.length > 0) {
-        const badgeIds = dbBadges.map((b) => b.id)
-        await supabase
-          .from('user_badges')
-          .delete()
-          .eq('user_id', userId)
-          .in('badge_id', badgeIds)
-      }
-    }
-  } catch (err) {
-    console.warn('[settings-service] Warning synchronizing progress badges on reset:', err)
-  }
+  const { error: deleteError } = await supabase
+    .from('user_badges')
+    .delete()
+    .eq('user_id', userId)
+    .in('badge_id', badgeIds)
+  throwIfResetFailed(deleteError, 'badges')
 }
 
 /**

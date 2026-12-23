@@ -13,7 +13,7 @@ const { state, logAdminAction, revalidateLearner, dispatch, createInAppNotificat
   state: { db: null as unknown as CappedDb },
   logAdminAction: vi.fn(async (...args: unknown[]) => args.length > 0),
   revalidateLearner: vi.fn(async (input: { paths?: string[] }): Promise<string> => (input ? 'sent' : 'skipped')),
-  dispatch: vi.fn(async (event: { type?: string }) => ({ delivered: Boolean(event) })),
+  dispatch: vi.fn(async (event: { event?: string }) => ({ delivered: Boolean(event) })),
   createInAppNotification: vi.fn(async (params: { idempotencyKey?: string }) => ({ ok: Boolean(params) })),
 }))
 
@@ -34,6 +34,7 @@ vi.mock('@/lib/admin/route-failure', () => ({ logAdminRouteFailure: vi.fn(async 
 import { POST as reviewCapstone } from '@/app/api/admin/capstones/[id]/review/route'
 import { PATCH as changeFeedback } from '@/app/api/admin/feedback/[id]/route'
 import { PATCH as reviewFellow } from '@/app/api/admin/fellow-requests/[id]/route'
+import { POST as setFellow } from '@/app/api/admin/users/[id]/fellow-status/route'
 import { POST as setBadge } from '@/app/api/admin/users/[id]/portfolio-verification/route'
 import { logAdminRouteFailure } from '@/lib/admin/route-failure'
 import { AdminConsoleService } from '@/lib/admin/service'
@@ -370,6 +371,90 @@ describe('Fellow request review', () => {
     expect((await call(reviewFellow, 'PATCH', 'r1', { decision: 'approved' })).status).toBe(400)
     state.db.failing.set('fellow_requests', { message: 'timeout' })
     expect((await call(reviewFellow, 'PATCH', ID, { decision: 'approved' })).status).toBe(500)
+  })
+})
+
+// A title given from the user page left the person's own request waiting. Declining it later told a
+// current Fellow that they were not approved.
+describe('Fellow title given directly', () => {
+  const row = () => state.db.tables.fellow_requests[0]
+  const user = () => state.db.tables.users[0]
+  const grant = () => call(setFellow, 'POST', 'learner-1', { isFellow: true })
+  const audits = () => logAdminAction.mock.calls.map((args) => args[2])
+  const announcements = () => dispatch.mock.calls.filter(([{ event }]) => event === 'fellow.granted')
+
+  beforeEach(() => {
+    state.db.tables.fellow_requests = [
+      { id: ID, user_id: 'learner-1', status: 'pending', reviewed_by: null, reviewed_at: null, rejection_reason: null },
+    ]
+  })
+
+  it('approves the request that was waiting, and announces it once', async () => {
+    expect(await grant()).toMatchObject({ status: 200, body: { success: true, isFellow: true } })
+    expect(user().is_fellow).toBe(true)
+    expect(row()).toMatchObject({ status: 'approved', reviewed_by: 'admin-1' })
+    expect(audits()).toEqual(['fellow_request_approved'])
+
+    await grant()
+    expect(announcements()).toHaveLength(1)
+  })
+
+  it('closes the request of someone who already is a Fellow without a second announcement', async () => {
+    user().is_fellow = true
+    expect((await grant()).status).toBe(200)
+    expect(row().status).toBe('approved')
+    expect(announcements()).toHaveLength(0)
+  })
+
+  it('works as before without a waiting request', async () => {
+    row().status = 'rejected'
+    expect((await grant()).status).toBe(200)
+    expect(user().is_fellow).toBe(true)
+    expect(row().status).toBe('rejected')
+    expect(audits()).toEqual(['grant_fellow_status'])
+  })
+
+  it('gives nothing when the request cannot be looked up', async () => {
+    state.db.failing.set('fellow_requests', { message: 'timeout' })
+    expect((await grant()).status).toBe(500)
+    expect(user().is_fellow).toBe(false)
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('gives nothing that could not be recorded, and nothing to a private portfolio', async () => {
+    logAdminAction.mockResolvedValueOnce(false)
+    expect(await grant()).toMatchObject({ status: 503, body: { code: 'AUDIT_FAILED' } })
+
+    user().is_portfolio_public = false
+    const result = await grant()
+    expect(result.status).toBe(400)
+    expect(result.body.error).toContain('must be public')
+    expect(user().is_fellow).toBe(false)
+    expect(row().status).toBe('pending')
+  })
+
+  it('leaves the request alone when the title is taken away', async () => {
+    user().is_fellow = true
+    expect((await call(setFellow, 'POST', 'learner-1', { isFellow: false })).status).toBe(200)
+    expect(user().is_fellow).toBe(false)
+    expect(row().status).toBe('pending')
+  })
+
+  it('does not decline the request of a current Fellow', async () => {
+    user().is_fellow = true
+    const result = await call(reviewFellow, 'PATCH', ID, { decision: 'rejected', rejectionReason: 'Not yet.' })
+    expect(result).toMatchObject({ status: 409, body: { code: 'ALREADY_FELLOW' } })
+    expect(result.body.error).toContain('already a PM Fellow')
+    expect(row().status).toBe('pending')
+    expect(createInAppNotification).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('does not decline when it cannot be known whether they are a Fellow', async () => {
+    state.db.failing.set('users', { message: 'timeout' })
+    expect((await call(reviewFellow, 'PATCH', ID, { decision: 'rejected' })).status).toBe(500)
+    expect(row().status).toBe('pending')
+    expect(createInAppNotification).not.toHaveBeenCalled()
   })
 })
 
