@@ -117,14 +117,14 @@ describe('getBuildersPage', () => {
     expect(q.order[0]).toEqual({ column: 'created_at', ascending: false })
   })
 
-  it('applies page, type, date range and status=all', async () => {
+  it('applies page, type, status=all, and whole India days like the dates in the list', async () => {
     await getBuildersPage({ status: 'all', type: 'research_insights', from: '2026-11-01', to: '2026-11-30', page: '3' })
     const q = calls[0]
     expect(q.range).toEqual([50, 74])
     expect(eqValue(q, 'status')).toBeUndefined()
     expect(eqValue(q, 'contribution_type')).toBe('research_insights')
-    expect(q.filters).toContainEqual({ column: 'created_at', op: 'gte', value: '2026-11-01T00:00:00.000Z' })
-    expect(q.filters).toContainEqual({ column: 'created_at', op: 'lte', value: '2026-11-30T23:59:59.999Z' })
+    expect(q.filters).toContainEqual({ column: 'created_at', op: 'gte', value: '2026-10-31T18:30:00.000Z' })
+    expect(q.filters).toContainEqual({ column: 'created_at', op: 'lt', value: '2026-11-30T18:30:00.000Z' })
   })
 
   it('escapes the search term and matches reference, title, name and email', async () => {

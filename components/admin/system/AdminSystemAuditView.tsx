@@ -10,7 +10,7 @@ import { auditTargetLabel } from '@/components/admin/system/audit-target'
 import { usePreviousWhileLoading, useUrlFilters } from '@/components/admin/system/use-system-list'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
-import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
+import { AdminDateFilter } from '@/components/admin/ui/AdminDateFilter'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminPagination } from '@/components/admin/ui/AdminPagination'
 import type { AdminAuditEntry } from '@/lib/admin/types'
@@ -109,14 +109,14 @@ export function AdminSystemAuditView() {
           className="max-md:col-span-2 md:w-48"
         />
         <AdminField label="From" className="md:w-40">
-          <AdminDatePicker
+          <AdminDateFilter
             value={url.get('from')}
             max={url.get('to') || undefined}
             onValueChange={(from) => url.setFilter({ from })}
           />
         </AdminField>
         <AdminField label="To" className="md:w-40">
-          <AdminDatePicker
+          <AdminDateFilter
             value={url.get('to')}
             min={url.get('from') || undefined}
             onValueChange={(to) => url.setFilter({ to })}

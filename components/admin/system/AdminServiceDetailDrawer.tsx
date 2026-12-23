@@ -6,19 +6,19 @@ import { AdminDetailItem } from '@/components/admin/ui/AdminDetailItem'
 import { AdminDrawer } from '@/components/admin/ui/AdminDrawer'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
-import type { AdminSystemServiceDetail } from '@/lib/admin/types'
+import type { AdminSystemRecentError, AdminSystemServiceDetail } from '@/lib/admin/types'
 import { formatDateTime } from '@/lib/admin/format'
 
-function RecentErrors({ detail }: { detail: AdminSystemServiceDetail }) {
-  if (detail.recentErrorsFailed) {
+function RecentErrors({ errors, failed }: { errors: AdminSystemRecentError[]; failed?: boolean }) {
+  if (failed) {
     return <AdminLoadWarning message="Recent errors could not be read. There may be some." />
   }
-  if (detail.recentErrors.length === 0) {
+  if (errors.length === 0) {
     return <p className="text-xs text-admin-fg-muted">No errors on record for this service.</p>
   }
   return (
     <ul className="divide-y divide-admin-border rounded-lg border border-admin-border">
-      {detail.recentErrors.map((error) => (
+      {errors.map((error) => (
         <li key={error.id} className="space-y-1.5 p-3 text-xs">
           <div className="flex items-center justify-between gap-2">
             <AdminStatusBadge status={error.severity} tone={error.severity === 'warning' ? 'warning' : 'danger'} />
@@ -61,12 +61,14 @@ export function AdminServiceDetailDrawer({
 
           {detail.note && <p className="text-xs leading-relaxed text-admin-fg-muted">{detail.note}</p>}
 
-          <section aria-labelledby="service-errors" className="space-y-2">
-            <h3 id="service-errors" className="text-sm font-semibold text-admin-fg">
-              Newest errors
-            </h3>
-            <RecentErrors detail={detail} />
-          </section>
+          {detail.recentErrors && (
+            <section aria-labelledby="service-errors" className="space-y-2">
+              <h3 id="service-errors" className="text-sm font-semibold text-admin-fg">
+                Newest errors
+              </h3>
+              <RecentErrors errors={detail.recentErrors} failed={detail.recentErrorsFailed} />
+            </section>
+          )}
         </>
       )}
     </AdminDrawer>

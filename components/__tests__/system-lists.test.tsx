@@ -10,7 +10,7 @@ import { AdminSystemAlertsView } from '@/components/admin/system/AdminSystemAler
 import { AdminSystemAuditView } from '@/components/admin/system/AdminSystemAuditView'
 import { AdminSystemErrorsView } from '@/components/admin/system/AdminSystemErrorsView'
 import type { AdminAuditEntry, AdminErrorGroup } from '@/lib/admin/types'
-import { all, button, cleanup, click, deferred, one, render, wait } from './helpers/dom'
+import { all, button, cleanup, click, deferred, one, render, type, wait } from './helpers/dom'
 import { router } from './helpers/live-navigation'
 
 vi.mock('next/navigation', () => import('./helpers/live-navigation'))
@@ -305,6 +305,23 @@ describe('Audit log', () => {
     expect(new URLSearchParams(window.location.search).get('page')).toBe('2')
     expect(rows()).toHaveLength(1)
     expect(document.body.textContent).not.toContain('No actions')
+  })
+
+  it('asks for nothing while a year is being typed, and keeps what was typed', async () => {
+    serve(() => json({ success: true, entries: [], total: 0, page: 1, pageSize: 25, totalPages: 1 }))
+    await show(<AdminSystemAuditView />, 'tab=audit')
+    const from = all<HTMLInputElement>('input[type="date"]')[0]
+    for (const typed of ['0002-01-12', '0020-01-12', '0202-01-12']) {
+      await type(from, typed)
+      await wait(20)
+      expect(from.value).toBe(typed)
+    }
+    expect(requests).toHaveLength(1)
+    expect(window.location.search).toBe('?tab=audit')
+
+    await type(from, '2026-01-12')
+    await wait(20)
+    expect(requests.at(-1)?.url.searchParams.get('from')).toBe('2026-01-12')
   })
 
   it('sends plain days, which the server reads as India time', async () => {

@@ -222,6 +222,24 @@ describe('service details', () => {
     expect(details.email).toMatchObject({ recentErrors: [], recentErrorsFailed: true })
   })
 
+  it('claims nothing about errors it did not look up', async () => {
+    connect(() => ({ data: [], count: 0 }))
+    const { notifications } = await SystemService.getServiceDetails()
+    expect(notifications.recentErrors).toBeUndefined()
+    expect(notifications.note).toContain('no errors are listed here')
+  })
+
+  it('does not say a service has no errors when nothing could be read', async () => {
+    connect(() => {
+      throw new Error('no connection')
+    })
+    const { notifications, ...rest } = await SystemService.getServiceDetails()
+    expect(notifications.recentErrors).toBeUndefined()
+    for (const service of Object.values(rest)) {
+      expect(service, service.id).toMatchObject({ status: 'unknown', recentErrors: [], recentErrorsFailed: true })
+    }
+  })
+
   it('shows Brevo and general email errors on the email card, not only Resend', async () => {
     connect(() => ({ data: [], count: 0 }))
     await SystemService.getServiceDetails()

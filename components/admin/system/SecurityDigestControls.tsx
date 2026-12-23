@@ -48,10 +48,18 @@ export function SecurityDigestControls({
 }) {
   const router = useRouter()
   const [day, setDay] = useState(defaultDay)
+  const [shownDay, setShownDay] = useState(defaultDay)
   const [isAsking, setIsAsking] = useState(false)
   const [sendsAlert, setSendsAlert] = useState(false)
   const [generated, setGenerated] = useState<Generated | null>(null)
   const isValid = day !== '' && day <= maxDay
+
+  // Another day opened. The result of a run stays while its own day is on screen.
+  if (defaultDay !== shownDay) {
+    setShownDay(defaultDay)
+    setDay(defaultDay)
+    if (generated && generated.day !== defaultDay) setGenerated(null)
+  }
 
   const generate = async () => {
     setGenerated(null)

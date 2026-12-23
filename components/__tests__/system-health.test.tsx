@@ -10,7 +10,7 @@ import type {
   AdminSystemServiceDetail,
   AdminSystemServiceStatus,
 } from '@/lib/admin/types'
-import { all, button, cleanup, click, one, render, wait } from './helpers/dom'
+import { all, button, cleanup, click, deferred, one, render, wait } from './helpers/dom'
 
 vi.mock('next/navigation', () => import('./helpers/live-navigation'))
 
@@ -180,6 +180,14 @@ describe('System health', () => {
     expect(one('[role="dialog"]').textContent).toContain('Recent errors could not be read')
     expect(one('[role="dialog"]').textContent).not.toContain('No errors on record')
   })
+
+  it('says nothing about errors for a service whose errors nobody looked up', async () => {
+    const detail = { ...service(), metrics: [], note: 'Errors are not listed.' }
+    await show({}, { details: { database: detail as AdminSystemServiceDetail } })
+    await click(all('button').find((el) => el.textContent?.startsWith('Database'))!)
+    expect(one('[role="dialog"]').textContent).toContain('Errors are not listed.')
+    expect(one('[role="dialog"]').textContent).not.toMatch(/No errors|Newest errors/)
+  })
 })
 
 describe('Run now', () => {
@@ -198,6 +206,35 @@ describe('Run now', () => {
     expect(result.getAttribute('role')).toBe('alert')
     expect(result.textContent).toContain(error)
     expect(result.querySelector('svg')?.getAttribute('class')).toContain(tone)
+  })
+
+  it('keeps the result of each job when several run at once', async () => {
+    const answers = { 'process-email-queue': deferred<Response>(), 'process-broadcasts': deferred<Response>() }
+    const answer = (status: number, body: object) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    vi.stubGlobal('fetch', (url: string) => {
+      const name = url.split('/system/cron/')[1] as keyof typeof answers
+      return name ? answers[name].promise : Promise.resolve(answer(200, { success: true }))
+    })
+    const results = () => all('[role="alert"]').concat(all('[role="status"]')).map((el) => el.textContent)
+    const run = async (id: string) => {
+      await click(button(`Run now: Job ${id}`))
+      await click(button('Run now'))
+    }
+
+    await show({ cronJobs: [job('process-email-queue'), job('process-broadcasts')] })
+    await run('process-email-queue')
+    await run('process-broadcasts')
+    answers['process-email-queue'].resolve(answer(502, { success: false, error: 'The learner site refused the run.', code: 'CRON' }))
+    await wait()
+    answers['process-broadcasts'].resolve(answer(200, { success: true, dryRun: false, message: 'The job finished.' }))
+    await wait()
+    expect(results()).toEqual(['Job process-email-queueThe learner site refused the run.', 'Job process-broadcastsThe job finished.'])
+
+    // Running one again takes away its own old result and leaves the other.
+    answers['process-email-queue'] = deferred<Response>()
+    await run('process-email-queue')
+    expect(results()).toEqual(['Job process-broadcastsThe job finished.', expect.stringContaining('Running.')])
   })
 
   it('does not call a dry run finished', async () => {

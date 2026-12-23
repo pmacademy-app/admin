@@ -22,6 +22,7 @@ interface JobAnswer {
 
 interface Outcome {
   job: string
+  name: string
   variant: AdminAlertVariant
   message: string
 }
@@ -30,12 +31,12 @@ interface Outcome {
 const FINISHED = 'The job finished.'
 
 /** 504 means the job was reached and may still finish, so it is not a failure. */
-function outcomeOf(job: string, result: ApiResult<JobAnswer>): Outcome {
+function outcomeOf({ job, name }: CronJobHealth, result: ApiResult<JobAnswer>): Outcome {
   if (!result.ok) {
-    return { job, variant: result.error.status === 504 ? 'warning' : 'danger', message: result.error.message }
+    return { job, name, variant: result.error.status === 504 ? 'warning' : 'danger', message: result.error.message }
   }
   const { dryRun, message } = result.data
-  return { job, variant: message === FINISHED && !dryRun ? 'success' : 'info', message }
+  return { job, name, variant: message === FINISHED && !dryRun ? 'success' : 'info', message }
 }
 
 const COLUMNS: Column<CronJobHealth>[] = [
@@ -79,14 +80,15 @@ export function ScheduledJobs({ jobs }: { jobs: CronJobHealth[] }) {
   const { refresh } = useRefreshHealth()
   const [asking, setAsking] = React.useState<CronJobHealth | null>(null)
   const [running, setRunning] = React.useState<ReadonlySet<string>>(new Set())
-  const [outcome, setOutcome] = React.useState<Outcome | null>(null)
+  const [outcomes, setOutcomes] = React.useState<readonly Outcome[]>([])
 
-  const run = async ({ job, name }: CronJobHealth) => {
-    setOutcome(null)
+  const run = async (target: CronJobHealth) => {
+    const { job } = target
+    setOutcomes((shown) => shown.filter((outcome) => outcome.job !== job))
     setRunning((jobs) => new Set(jobs).add(job))
     const result = await apiPost<JobAnswer>(`/api/admin/system/cron/${job}`)
     setRunning((jobs) => new Set([...jobs].filter((other) => other !== job)))
-    setOutcome(outcomeOf(name, result))
+    setOutcomes((shown) => [...shown, outcomeOf(target, result)])
     void refresh()
   }
 
@@ -96,9 +98,9 @@ export function ScheduledJobs({ jobs }: { jobs: CronJobHealth[] }) {
       icon={Clock}
       description="These run on the learner site by themselves. A job is late when it has not succeeded for twice its usual time."
     >
-      {outcome && (
-        <AdminAlert announce variant={outcome.variant} title={outcome.job} description={outcome.message} />
-      )}
+      {outcomes.map(({ job, name, variant, message }) => (
+        <AdminAlert key={job} announce variant={variant} title={name} description={message} />
+      ))}
       {running.size > 0 && (
         <p role="status" className="text-xs text-admin-fg-muted">
           Running. This can take up to a minute.

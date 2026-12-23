@@ -195,6 +195,22 @@ describe('Generating a summary', () => {
     expect(document.body.textContent).toContain('The alert could not be delivered. Every admin got a notification.')
   })
 
+  it('keeps the result when the summary of another day opens, until the next day is chosen', async () => {
+    fake.seed('security_digests', [sampleDigest('2026-11-19'), sampleDigest('2026-11-18')])
+    apiPost.mockResolvedValue(result({ day: '2026-11-18', webhook: 'failed' }))
+    await type(one('input[type="date"]'), '2026-11-18')
+    await click(button('Generate now'))
+    await click(button('Generate'))
+
+    await renderPage({ day: '2026-11-18' })
+    expect(document.body.textContent).toContain('The alert could not be delivered.')
+    expect(one<HTMLInputElement>('input[type="date"]').value).toBe('2026-11-18')
+
+    await renderPage({ day: '2026-11-19' })
+    expect(document.body.textContent).not.toContain('The alert could not be delivered.')
+    expect(one<HTMLInputElement>('input[type="date"]').value).toBe('2026-11-19')
+  })
+
   it('keeps the question open with the reason when it fails', async () => {
     apiPost.mockResolvedValue({ ok: false, error: { message: 'The summary could not be saved.', status: 503 } })
     await click(button('Generate now'))

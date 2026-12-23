@@ -548,7 +548,8 @@ export interface AdminSystemServiceDetail {
   lastChecked: string
   summary: string
   metrics: Array<{ label: string; value: string }>
-  recentErrors: AdminSystemRecentError[]
+  /** Left out for a service whose errors are not recorded on their own, so nobody looked. */
+  recentErrors?: AdminSystemRecentError[]
   /** True when the errors could not be read: the empty list means unknown, not none. */
   recentErrorsFailed?: boolean
   note?: string

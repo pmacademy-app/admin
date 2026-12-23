@@ -28,6 +28,8 @@ import { readCount } from './count-rows'
 import { isMissingTableError } from './ops-signals'
 import { normalizeModerationPaging, runCountedPage, type RangeableCountQuery } from './moderation-service'
 import { buildIlikeOrFilter } from './search-filter'
+import { ADMIN_TIME_ZONE } from './format'
+import { dayBounds, isValidDay } from './security-digest/time'
 import { BUILDERS_SORTS, type BuildersFilters, type BuildersSort, type BuildersStatusFilter } from './builders-display'
 import {
   CONTRIBUTION_STATUSES,
@@ -48,7 +50,7 @@ interface DBChain extends PromiseLike<QueryResult> {
   update(values: Record<string, unknown>): DBChain
   eq(column: string, value: unknown): DBChain
   gte(column: string, value: unknown): DBChain
-  lte(column: string, value: unknown): DBChain
+  lt(column: string, value: unknown): DBChain
   or(filter: string): DBChain
   order(column: string, options?: { ascending?: boolean }): DBChain
   range(from: number, to: number): DBChain
@@ -83,17 +85,9 @@ export const BUILDERS_PAGE_SIZE = 25
 export const BUILDERS_AUDIT_TARGET = 'builder_contribution'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value)
-}
-
-/** A real calendar date in YYYY-MM-DD form, else null. */
-function normalizeDate(value: string | null | undefined): string | null {
-  if (!value || !DATE_RE.test(value)) return null
-  const parsed = new Date(`${value}T00:00:00.000Z`)
-  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value ? null : value
 }
 
 export interface BuildersPageParams {
@@ -115,8 +109,8 @@ export function normalizeBuildersFilters(params: BuildersPageParams = {}): Build
   return {
     status,
     type: isContributionType(params.type) ? params.type : null,
-    from: normalizeDate(params.from),
-    to: normalizeDate(params.to),
+    from: isValidDay(params.from) ? params.from : null,
+    to: isValidDay(params.to) ? params.to : null,
     q: typeof params.q === 'string' ? params.q.trim().slice(0, 100) : '',
     sort,
     page: normalizeModerationPaging(params.page, BUILDERS_PAGE_SIZE).page,
@@ -166,8 +160,8 @@ export async function getBuildersPage(params: BuildersPageParams = {}): Promise<
     let query = db.from('builder_contributions').select(LIST_COLUMNS, { count: 'exact' })
     if (filters.status !== 'all') query = query.eq('status', filters.status)
     if (filters.type) query = query.eq('contribution_type', filters.type)
-    if (filters.from) query = query.gte('created_at', `${filters.from}T00:00:00.000Z`)
-    if (filters.to) query = query.lte('created_at', `${filters.to}T23:59:59.999Z`)
+    if (filters.from) query = query.gte('created_at', dayBounds(filters.from, ADMIN_TIME_ZONE).startIso)
+    if (filters.to) query = query.lt('created_at', dayBounds(filters.to, ADMIN_TIME_ZONE).endIso)
     if (filters.q) query = query.or(buildIlikeOrFilter(BUILDERS_SEARCH_COLUMNS, filters.q))
     return query.order(order.column, { ascending: order.ascending }).order('id', { ascending: order.ascending })
   }

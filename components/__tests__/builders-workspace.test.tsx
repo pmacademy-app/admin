@@ -163,6 +163,16 @@ describe('Builders list', () => {
     expect(nav.push.mock.calls).toEqual(Array(2).fill([`/admin/builders?id=${ID}`, { scroll: false }]))
   })
 
+  it('filters by a whole date only, not by each digit of the year', async () => {
+    await render(<BuildersWorkspace {...props()} />)
+    await fill('Submitted from', '0002-01-12')
+    expect(nav.push).not.toHaveBeenCalled()
+    expect((field('Submitted from') as HTMLInputElement).value).toBe('0002-01-12')
+
+    await fill('Submitted from', '2026-01-12')
+    expect(nav.push.mock.calls).toEqual([['/admin/builders?from=2026-01-12', { scroll: false }]])
+  })
+
   it('labels every filter and clears them back to new contributions', async () => {
     nav.search = 'status=all&page=3'
     await render(<BuildersWorkspace {...props()} />)

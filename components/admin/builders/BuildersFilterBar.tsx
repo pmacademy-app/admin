@@ -2,7 +2,7 @@
 
 import React from 'react'
 import { FilterSearch, FilterSelect, SystemFilterBar } from '@/components/admin/system/SystemFilterBar'
-import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
+import { AdminDateFilter } from '@/components/admin/ui/AdminDateFilter'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import {
   CONTRIBUTION_STATUSES,
@@ -60,14 +60,14 @@ export function BuildersFilterBar({
         className="md:w-48"
       />
       <AdminField label="Submitted from" className="md:w-40">
-        <AdminDatePicker
+        <AdminDateFilter
           value={filters.from ?? ''}
           max={filters.to ?? undefined}
           onValueChange={(from) => onChange({ from: from || undefined })}
         />
       </AdminField>
       <AdminField label="Submitted to" className="md:w-40">
-        <AdminDatePicker
+        <AdminDateFilter
           value={filters.to ?? ''}
           min={filters.from ?? undefined}
           onValueChange={(to) => onChange({ to: to || undefined })}

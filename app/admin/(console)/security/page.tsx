@@ -42,7 +42,6 @@ export default async function AdminSecurityPage({ searchParams }: PageProps) {
       />
       {data.status === 'ok' && (
         <SecurityDigestControls
-          key={shownDay}
           defaultDay={shownDay}
           maxDay={localDay(now, timezone)}
           savedDays={data.history.map((digest) => digest.day)}

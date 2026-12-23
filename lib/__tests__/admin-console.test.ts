@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { SupabaseFake } from './helpers/supabase-fake'
 import { AdminConsoleService } from '../admin/service'
 import { lookupAdminStatus } from '../admin/authorization'
-import { ADMIN_NAV, ADMIN_NAV_BUILT, isAdminNavItemActive, getAdminSectionLabel, type AdminNavItem } from '../admin/navigation'
+import { ADMIN_NAV, isAdminNavItemActive, type AdminNavItem } from '../admin/navigation'
 import { LayoutDashboard, Users } from 'lucide-react'
 
 const fake = new SupabaseFake()
@@ -105,16 +105,16 @@ describe('Admin Console Unit Test Suite', () => {
     expect(await lookupAdminStatus(mockClient, 'user-1')).toBe('not_admin')
   })
 
-  it('ADMIN_NAV contains all primary workspaces with unique valid icons and built routes', () => {
+  it('ADMIN_NAV contains all primary workspaces', () => {
     expect(Array.isArray(ADMIN_NAV)).toBe(true)
     expect(ADMIN_NAV.length).toBeGreaterThanOrEqual(6)
 
-    const allBuiltItems = ADMIN_NAV_BUILT.flatMap((g) => g.items)
-    expect(allBuiltItems.length).toBeGreaterThanOrEqual(8)
+    const items = ADMIN_NAV.flatMap((g) => g.items)
+    expect(items.length).toBeGreaterThanOrEqual(8)
 
-    const dashboard = allBuiltItems.find((i) => i.href === '/admin')
-    const users = allBuiltItems.find((i) => i.href === '/admin/users')
-    const settings = allBuiltItems.find((i) => i.href === '/admin/settings')
+    const dashboard = items.find((i) => i.href === '/admin')
+    const users = items.find((i) => i.href === '/admin/users')
+    const settings = items.find((i) => i.href === '/admin/settings')
 
     expect(dashboard).toBeDefined()
     expect(users).toBeDefined()
@@ -128,21 +128,15 @@ describe('Admin Console Unit Test Suite', () => {
       '/admin/moderation',
       '/admin/builders',
     ])
-    expect(getAdminSectionLabel('/admin/builders')).toBe('Operations')
   })
 
   it('isAdminNavItemActive correctly resolves root dashboard, sub-routes, and parameter variants', () => {
-    const dashboardItem: AdminNavItem = { name: 'Dashboard', href: '/admin', built: true, icon: LayoutDashboard }
-    const usersItem: AdminNavItem = { name: 'Users', href: '/admin/users', built: true, icon: Users }
+    const dashboardItem: AdminNavItem = { name: 'Dashboard', href: '/admin', icon: LayoutDashboard }
+    const usersItem: AdminNavItem = { name: 'Users', href: '/admin/users', icon: Users }
 
     expect(isAdminNavItemActive(dashboardItem, '/admin')).toBe(true)
     expect(isAdminNavItemActive(dashboardItem, '/admin/users')).toBe(false)
     expect(isAdminNavItemActive(usersItem, '/admin/users')).toBe(true)
     expect(isAdminNavItemActive(usersItem, '/admin/users/usr-123')).toBe(true)
-
-    expect(getAdminSectionLabel('/admin/users')).toBe('Operations')
-    expect(getAdminSectionLabel('/admin/curriculum')).toBe('Learning')
-    expect(getAdminSectionLabel('/admin/system')).toBe('System')
-    expect(getAdminSectionLabel('/admin/settings')).toBe('Settings')
   })
 })

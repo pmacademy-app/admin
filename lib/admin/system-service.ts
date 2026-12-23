@@ -170,15 +170,15 @@ export class SystemService {
         lastChecked,
         summary: 'Unavailable',
         metrics: [],
-        recentErrors: [],
       }
+      const unread: RecentErrors = { recentErrors: [], recentErrorsFailed: true }
       return {
-        database: { ...fallback, id: 'database', label: 'Database' },
-        auth: { ...fallback, id: 'auth', label: 'Authentication' },
-        email: { ...fallback, id: 'email', label: 'Email' },
+        database: { ...fallback, ...unread, id: 'database', label: 'Database' },
+        auth: { ...fallback, ...unread, id: 'auth', label: 'Authentication' },
+        email: { ...fallback, ...unread, id: 'email', label: 'Email' },
         notifications: { ...fallback, id: 'notifications', label: 'Notifications' },
-        queue: { ...fallback, id: 'queue', label: 'Queue' },
-        scheduler: { ...fallback, id: 'scheduler', label: 'Scheduler' },
+        queue: { ...fallback, ...unread, id: 'queue', label: 'Queue' },
+        scheduler: { ...fallback, ...unread, id: 'scheduler', label: 'Scheduler' },
       }
     }
   }
@@ -238,8 +238,7 @@ export class SystemService {
       },
       notifications: {
         metrics: [metric('Events, 24 hours', signals.notificationEvents24h)],
-        recentErrors: [],
-        note: 'In-app notifications are written straight to the database, so they work whenever the database does. The event log is under Communications, In-app.',
+        note: 'In-app notifications are written straight to the database, so they need the database to work. Their errors are not recorded separately, so no errors are listed here. The event log is under Communications, In-app.',
       },
       scheduler: {
         metrics: (signals.cronJobs ?? []).map((job) => ({
