@@ -134,7 +134,7 @@ export function capstoneConflictText(current: CapstoneNow | undefined): { title:
     const when = current.reviewedAt ? ` on ${formatDate(current.reviewedAt)}` : ''
     return {
       title: `This was already reviewed${when}`,
-      description: `It was ${current.isPublic ? 'approved' : 'kept private'}. Your review was not saved.`,
+      description: `It is ${current.isPublic ? 'approved and public' : 'private'} now. Your review was not saved.`,
     }
   }
   return { title: 'This capstone changed', description: 'Your review was not saved. Check it again, then decide.' }

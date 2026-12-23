@@ -4,6 +4,7 @@ export type EmailAutomationKey =
   | 'auth.password_reset'
   | 'auth.email_change_verify'
   | 'learning.module_complete'
+  | 'learning.capstone_reviewed'
   | 'achievement.badge_earned'
   | 'achievement.level_up'
   | 'achievement.certificate'

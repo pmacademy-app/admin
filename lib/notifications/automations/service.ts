@@ -41,6 +41,7 @@ export const AUTOMATION_METADATA: Array<Omit<EmailAutomationMeta, 'enabled'>> = 
   { key: 'nudge.portfolio_ready', name: 'Portfolio Ready Nudge', description: 'Asks learners whose portfolio is ready but private to publish it (once, plus one reminder after 7 days; 30% holdout).', category: 'Scheduled', isCritical: false },
   { key: 'nudge.fellow_eligible', name: 'Fellow Eligible Nudge', description: 'Tells learners who qualify for PM Fellow (and were never rejected) to request it (once, plus one reminder; 30% holdout).', category: 'Scheduled', isCritical: false },
   { key: 'achievement.capstone_published', name: 'Capstone Published', description: 'Triggered when a reviewed capstone is published to the learner\'s portfolio.', category: 'Transactional', isCritical: false },
+  { key: 'learning.capstone_reviewed', name: 'Capstone Reviewed', description: 'Triggered when a review does not put the capstone on a public portfolio: approved but private, changes requested, or rejected.', category: 'Transactional', isCritical: false },
 
   // Scheduled Digests
   { key: 'learning.weekly_recap', name: 'Weekly Recap', description: 'Weekly summary email sent to active learners (Mondays 09:00 IST / 03:30 UTC).', category: 'Scheduled', isCritical: false },
@@ -62,6 +63,7 @@ export const DEFAULT_AUTOMATION_TOGGLES: Record<EmailAutomationKey, boolean> = {
   'auth.email_change_verify': true,
   'auth.welcome': true,
   'learning.module_complete': true,
+  'learning.capstone_reviewed': true,
   'achievement.badge_earned': true,
   'achievement.level_up': true,
   'achievement.certificate': true,

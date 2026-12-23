@@ -16,6 +16,8 @@ const reviewBodySchema = capstoneReviewSchema.and(
     /** The state on screen, so a decision someone else made since is never undone unseen. */
     expectedStatus: z.enum(['draft', 'submitted', 'reviewed']).optional(),
     expectedIsPublic: z.boolean().optional(),
+    /** False saves the review without an email. The learner still gets the note in the app. */
+    emailLearner: z.boolean().optional(),
   })
 )
 

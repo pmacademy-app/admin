@@ -34,6 +34,11 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     who: 'A learner who finishes a module or its capstone.',
     group: 'milestones',
   },
+  'learning.capstone_reviewed': {
+    name: 'Capstone reviewed',
+    who: 'A learner whose capstone was approved but is private, or needs changes.',
+    group: 'milestones',
+  },
   'achievement.badge_earned': { name: 'Badge earned', who: 'A learner who earns a badge.', group: 'milestones' },
   'achievement.level_up': { name: 'Level up', who: 'A learner who reaches a new level.', group: 'milestones' },
   'achievement.certificate': {

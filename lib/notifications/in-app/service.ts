@@ -269,7 +269,11 @@ export function buildInAppContentFromEvent(event: EventEnvelope<Record<string, u
         title: 'Capstone reviewed',
         body: published
           ? `The Prodily team reviewed your ${moduleTitle} capstone and published it to your portfolio.`
-          : `The Prodily team reviewed your ${moduleTitle} capstone. It stays in your portfolio; the public listing is off for now.`,
+          : payload.action === 'approve'
+            ? `The Prodily team approved your ${moduleTitle} capstone. It is private, so only you can see it.`
+            : payload.action === 'request_changes'
+              ? `The Prodily team asked for changes to your ${moduleTitle} capstone. Read the feedback, then send a new version.`
+              : `The Prodily team reviewed your ${moduleTitle} capstone. It stays in your portfolio; the public listing is off for now.`,
         actionUrl: pagePath ?? portfolioPath ?? capstoneUrl,
         ...withAction(
           pagePath && capstoneTitle

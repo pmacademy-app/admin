@@ -114,13 +114,14 @@ describe('capstone review', () => {
 
     expect(apiPost).toHaveBeenCalledWith('/api/admin/capstones/a/review', {
       action: 'approve',
+      emailLearner: true,
       scores: Object.fromEntries(requirements.map(({ id }) => [id, 3])),
       feedback: undefined,
       expectedSubmittedAt: '2026-01-01T00:00:00Z',
       expectedStatus: 'submitted',
       expectedIsPublic: false,
     })
-    expect(one('[role="dialog"] [role="status"]').textContent).toBe('Approved Learner a’s capstone')
+    expect(one('[role="dialog"] [role="status"]').textContent).toContain('Approved Learner a’s capstone')
     expect(toast).not.toHaveBeenCalled()
     expect(handlers.onNext).toHaveBeenCalledWith('b')
 
@@ -217,7 +218,7 @@ describe('capstone review', () => {
     await scoreEverything()
     await click(button('Approve'))
     expect(one('[role="alert"]').textContent).toContain('This was already reviewed on 3 Jan 2026')
-    expect(one('[role="alert"]').textContent).toContain('kept private')
+    expect(one('[role="alert"]').textContent).toContain('It is private now')
 
     await show([capstone('b')], capstone('a', { status: 'reviewed', reviewedAt: '2026-01-03T00:00:00Z' }))
     await click(button('Next: Learner b'))

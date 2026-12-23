@@ -15,6 +15,8 @@ export interface CapstonePublishedProps {
   casePageUrl?: string | null
   /** The capstone workspace, the fallback destination. */
   capstoneUrl?: string
+  /** What the reviewer wrote, if anything. */
+  feedback?: string
   appUrl?: string
   unsubscribeToken?: string
 }
@@ -43,6 +45,7 @@ export const CapstonePublished: React.FC<CapstonePublishedProps> = ({
   portfolioUrl = null,
   casePageUrl = null,
   capstoneUrl = `${BRAND.siteUrl}/capstones`,
+  feedback,
   unsubscribeToken,
 }) => {
   // Share the case study page when there is one, else the portfolio.
@@ -64,6 +67,11 @@ export const CapstonePublished: React.FC<CapstonePublishedProps> = ({
         Great work, {userName}! The {BRAND.company} team reviewed your <strong>{moduleTitle}</strong> capstone and
         published it.
       </p>
+      {feedback && (
+        <div style={{ backgroundColor: '#F9F8F6', borderLeft: '4px solid #15803D', padding: '12px 16px', margin: '16px 0', fontSize: '14px', color: '#171A17' }}>
+          <p style={{ margin: 0, fontStyle: 'italic' }}>&quot;{feedback}&quot;</p>
+        </div>
+      )}
 
       {intents ? (
         <>

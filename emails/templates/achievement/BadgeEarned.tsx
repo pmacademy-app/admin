@@ -10,6 +10,8 @@ export interface BadgeEarnedEmailProps {
   badgeName?: string
   badgeDescription?: string
   badgeIcon?: string
+  /** More badges earned at the same moment, so they need no email of their own. */
+  otherBadges?: { name: string; description: string }[]
   /** The learner's public portfolio; null or absent when it is private (no share links). */
   portfolioUrl?: string | null
   appUrl?: string
@@ -38,6 +40,7 @@ export const BadgeEarnedEmail: React.FC<BadgeEarnedEmailProps> = ({
   badgeName = 'First Step',
   badgeDescription = 'Completed your very first Prodily lesson',
   badgeIcon = '🏅',
+  otherBadges = [],
   portfolioUrl = null,
   appUrl = BRAND.siteUrl,
   unsubscribeToken,
@@ -54,6 +57,19 @@ export const BadgeEarnedEmail: React.FC<BadgeEarnedEmailProps> = ({
       </p>
 
       <BadgeDisplay badgeName={badgeName} badgeDescription={badgeDescription} badgeIcon={badgeIcon} />
+
+      {otherBadges.length > 0 && (
+        <>
+          <p style={{ fontSize: '14px', color: '#70685A', marginBottom: '8px' }}>You also earned:</p>
+          <ul style={{ margin: '0 0 20px', paddingLeft: '20px', fontSize: '14px', color: '#171A17' }}>
+            {otherBadges.map((badge) => (
+              <li key={badge.name} style={{ marginBottom: '6px' }}>
+                <strong>{badge.name}</strong>: {badge.description}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       {intents ? (
         <>

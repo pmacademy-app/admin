@@ -8,6 +8,10 @@ import { getCapstoneDefinition } from '@/config/capstones'
 
 let isConnectorsInitialized = false
 
+/** The reviewer can save a capstone review without an email. The in-app note is sent either way. */
+const wantsReviewEmail = (event: EventEnvelope<Record<string, unknown>>) =>
+  Boolean(event.userEmail) && event.payload.sendEmail !== false
+
 /**
  * Registers default system event handlers that map Notification Events to
  * In-App rows (primary channel) and Email Queue entries (secondary channel).
@@ -130,6 +134,9 @@ export function initializeNotificationConnectors(force: boolean = false): void {
 
   // 5. Achievement: badge.earned -> achievement.badge_earned
   d.registerHandler('badge.earned', 'connector.achievement.badge_earned', async (event: EventEnvelope<Record<string, unknown>>) => {
+    // Badges earned together share one email: the first one names the others.
+    if (event.payload.sendEmail === false) return
+    const otherBadges = (event.payload.otherBadges ?? []) as Array<{ key: string }>
     await enqueueNotificationItem({
       userId: event.userId,
       toEmail: event.userEmail,
@@ -141,6 +148,7 @@ export function initializeNotificationConnectors(force: boolean = false): void {
         badgeName: event.payload.badgeName,
         badgeDescription: event.payload.badgeDescription,
         badgeIcon: event.payload.badgeIcon || '🏅',
+        otherBadges: event.payload.otherBadges,
         // Share links only for a public portfolio (Growth R5 B4).
         portfolioUrl:
           event.payload.isPortfolioPublic === true && typeof event.payload.username === 'string' && event.payload.username
@@ -152,8 +160,9 @@ export function initializeNotificationConnectors(force: boolean = false): void {
       category: 'achievements',
       priorityLevel: 'medium',
       // One email per badge (the event id is per learner per badge), decided by the email_queue
-      // unique index rather than the (user, template, event type) lookup.
-      idempotencyKey: `badge-earned:${event.id}`,
+      // unique index rather than the (user, template, event type) lookup. The other badges are
+      // part of the key: a learner who earns one again must still hear about the new ones.
+      idempotencyKey: ['badge-earned:' + event.id, ...otherBadges.map(({ key }) => key)].join('+'),
     })
   })
 
@@ -261,8 +270,8 @@ export function initializeNotificationConnectors(force: boolean = false): void {
 
   // Growth R5 B5: capstone.reviewed (published) -> achievement.capstone_published
   d.registerHandler('capstone.reviewed', 'connector.achievement.capstone_published', async (event: EventEnvelope<Record<string, unknown>>) => {
-    // A rejection or unpublished review is not news worth an email.
-    if (event.payload.isPublished !== true || !event.userEmail) return
+    // Every other review gets `learning.capstone_reviewed` below, so a review sends one email.
+    if (event.payload.isPublished !== true || !wantsReviewEmail(event)) return
     const submissionId = typeof event.payload.submissionId === 'string' ? event.payload.submissionId : ''
     if (!submissionId) return
     const origin = process.env.LEARNER_SITE_URL?.replace(/\/$/, '') || BRAND.siteUrl
@@ -287,6 +296,7 @@ export function initializeNotificationConnectors(force: boolean = false): void {
             ? `${origin}${capstoneSharePath(username, moduleSlug)}`
             : null,
         capstoneUrl: moduleSlug ? `${origin}/capstones/${encodeURIComponent(moduleSlug)}` : `${origin}/capstones`,
+        feedback: typeof event.payload.feedback === 'string' ? event.payload.feedback : '',
       },
       eventId: event.id,
       eventType: event.event,
@@ -297,9 +307,9 @@ export function initializeNotificationConnectors(force: boolean = false): void {
     })
   })
 
-  // AG-27: capstone.reviewed -> learning.capstone_reviewed transactional notification
+  // AG-27: capstone.reviewed (not public) -> learning.capstone_reviewed transactional notification
   d.registerHandler('capstone.reviewed', 'connector.learning.capstone_reviewed', async (event: EventEnvelope<Record<string, unknown>>) => {
-    if (!event.userEmail) return
+    if (event.payload.isPublished === true || !wantsReviewEmail(event)) return
     const submissionId = typeof event.payload.submissionId === 'string' ? event.payload.submissionId : ''
     if (!submissionId) return
     const moduleSlug = typeof event.payload.moduleSlug === 'string' ? event.payload.moduleSlug : ''

@@ -227,6 +227,11 @@ interface CapstoneForReview {
 }
 
 /** What earlier reviews left on the row. Null when the database has nowhere to keep it. */
+interface ReviewHistoryEntry {
+  /** Whether the capstone was public before this review, or before the reviews that took it down. */
+  was_public?: boolean
+}
+
 interface StoredFeedback {
   revision_count: number | null
   review_history: unknown[] | null
@@ -490,10 +495,10 @@ export class ModerationService {
   /**
    * Reviews a capstone submission (spec §5.7, gap G3; review lifecycle closed in Phase 8.2).
    *
-   * The schema has no `rejected` status, so approve/reject maps onto the
-   * existing columns: approve → `status: 'reviewed'` + `is_public: true`;
-   * reject → `status: 'reviewed'` + `is_public: false` (kept private, not
-   * surfaced on the public portfolio). Every action is audit-logged.
+   * The schema has no `rejected` status. Every review sets `status: 'reviewed'`, and the decision
+   * itself is the last entry of `review_history`. Whether a capstone is public is the learner's
+   * choice: approving never publishes one they kept private. Rejecting or asking for changes takes
+   * it down (`is_public: false`). Every action is audit-logged.
    *
    * Phase 8.2 closes the loop: the first review stamps `reviewed_at`/`reviewed_by` (preserved on
    * any later approve/reject change so turnaround measures the *first* decision) and dispatches a
@@ -501,8 +506,8 @@ export class ModerationService {
    *   - `reviewed_at`/`reviewed_by` are only written when currently null, so repeating the action
    *     never moves the timestamp.
    *   - the notification is dispatched on the first transition into reviewed (the row was not
-   *     previously reviewed) and when a later review publishes a capstone that was not published
-   *     before (reject, then approve). Each dispatch carries a stable event id, so a repeated
+   *     previously reviewed) and when a later review brings back a capstone that an earlier one
+   *     took down (reject, then approve). Each dispatch carries a stable event id, so a repeated
    *     review never produces a duplicate: the published email is keyed per submission, and the
    *     in-app write is keyed by the event id. The publishing re-review has its own id
    *     (`capstone-reviewed-<id>-published`), so it adds one in-app row saying "published".
@@ -525,6 +530,7 @@ export class ModerationService {
       action: 'approve' | 'reject' | 'request_changes'
       scores?: Record<string, number>
       feedback?: string
+      emailLearner?: boolean
     } & ExpectedCapstone
   ): Promise<CapstoneReviewOutcome> {
     const supabase = createServiceRoleClient()
@@ -540,14 +546,18 @@ export class ModerationService {
       // reviewed yet, even when it still carries reviewed_at (a resubmission saved before the
       // resubmit path started clearing it).
       const alreadyReviewed = Boolean(current.reviewed_at) && current.status !== 'submitted'
-      // This review publishes a capstone that is not published yet (first approve, or an approve
-      // after an earlier reject). Approving an already published capstone again is not a change.
-      const publishedNow = action === 'approve' && !(current.status === 'reviewed' && current.is_public === true)
+      // The learner decides whether it is public. An approval only brings back what an earlier
+      // review of this same version took down.
+      const history = (Array.isArray(stored?.review_history) ? stored.review_history : []) as ReviewHistoryEntry[]
+      const tookDown = alreadyReviewed && history.at(-1)?.was_public === true
+      const isPublic = action === 'approve' && (current.is_public === true || tookDown)
+      // Approving a capstone that is approved and public already is not a change.
+      const publishedNow = isPublic && !(current.status === 'reviewed' && current.is_public === true)
       const reviewedAtIso = new Date().toISOString()
 
       // Always set status + visibility. Stamp reviewed_at/reviewed_by only on the first review so
       // the turnaround clock is not reset by a later approve or reject change.
-      const decision: Record<string, unknown> = { status: 'reviewed', is_public: action === 'approve' }
+      const decision: Record<string, unknown> = { status: 'reviewed', is_public: isPublic }
       if (!alreadyReviewed) {
         decision.reviewed_at = reviewedAtIso
         decision.reviewed_by = adminUserId
@@ -556,9 +566,10 @@ export class ModerationService {
         review_scores: review.scores ?? stored.review_scores ?? null,
         review_feedback: review.feedback ?? stored.review_feedback ?? null,
         review_history: [
-          ...(Array.isArray(stored.review_history) ? stored.review_history : []),
+          ...history,
           {
             action,
+            was_public: current.is_public === true || tookDown,
             scores: review.scores ?? null,
             feedback: review.feedback ?? null,
             reviewed_at: reviewedAtIso,
@@ -583,16 +594,19 @@ export class ModerationService {
 
       await logAdminAction(adminUserId, adminEmail, `capstone_${action}`, 'capstone_submission', submissionId, {
         action,
+        isPublic,
+        emailLearner: review.emailLearner !== false,
       })
 
       const revisionCount = stored?.revision_count ?? 0
-      // Notify the learner on the first review, or when a re-review publishes the capstone.
+      // Notify the learner on the first review, or when a re-review brings the capstone back.
       if ((!alreadyReviewed || publishedNow) && current.user_id) {
         await this.dispatchCapstoneReviewedNotification(supabase, {
           submissionId,
           userId: current.user_id,
           moduleSlug: current.module_slug,
-          isPublished: action === 'approve',
+          isPublished: isPublic,
+          sendEmail: review.emailLearner !== false,
           reviewedAt: reviewedAtIso,
           action,
           feedback: review.feedback,
@@ -606,7 +620,7 @@ export class ModerationService {
 
       return {
         status: 'ok',
-        isPublic: action === 'approve',
+        isPublic,
         feedbackStored,
         learnerCachePurged: await this.purgeCapstonePages(supabase, current.user_id, current.module_slug),
       }
@@ -697,11 +711,10 @@ export class ModerationService {
   }
 
   /**
-   * Dispatches the `capstone.reviewed` in-app notification to the submitting learner.
+   * Tells the learner about the review: a note in the app, and one email unless `sendEmail` is
+   * false (lib/notifications/events/connectors.ts picks which).
    *
-   * In-app only (Phase 8.2 scope): the notification is added to the in-app connector set, not the
-   * email connectors — the agreed review loop is an in-app close, and email is deliberately out of
-   * scope. The event id is derived from the submission id, so the in-app write path deduplicates a
+   * The event id is derived from the submission id, so the in-app write path deduplicates a
    * repeated review by its idempotency key even if the domain-level first-review guard is ever
    * bypassed. Failures are swallowed: a notification problem must never fail the review itself.
    *
@@ -716,6 +729,7 @@ export class ModerationService {
       userId: string
       moduleSlug: string
       isPublished: boolean
+      sendEmail: boolean
       reviewedAt: string
       action?: 'approve' | 'reject' | 'request_changes'
       feedback?: string
@@ -774,6 +788,7 @@ export class ModerationService {
           moduleSlug: input.moduleSlug,
           moduleTitle: definition?.moduleTitle || input.moduleSlug,
           isPublished: input.isPublished,
+          sendEmail: input.sendEmail,
           reviewedAt: input.reviewedAt,
           action: input.action,
           feedback: input.feedback,

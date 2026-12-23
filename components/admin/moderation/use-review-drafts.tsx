@@ -26,6 +26,8 @@ export interface ReviewDraft {
   wasRefused: boolean
   scores: RubricScores
   feedback: string
+  /** Send the learner an email about it. On for each new review. */
+  emailLearner: boolean
   /** The decision that was tried while something was missing. */
   tried: CapstoneDecision | null
   notice: ReviewNotice | null
@@ -44,7 +46,7 @@ function draftFor(id: string, capstone: ModerationCapstoneRow | null, stored: Re
       capstone.status === 'submitted' ? { variant: 'warning', ...newerVersionText(capstone.submittedAt) } : stored.notice
     return { ...stored, ...version, wasRefused: false, notice }
   }
-  return { capstoneId: id, ...version, wasRefused: false, scores: {}, feedback: '', tried: null, notice: null }
+  return { capstoneId: id, ...version, wasRefused: false, scores: {}, feedback: '', emailLearner: true, tried: null, notice: null }
 }
 
 /**
