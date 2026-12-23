@@ -16,9 +16,6 @@ export type AnnouncementType = 'info' | 'warning' | 'critical' | 'success'
 export type AnnouncementStatus = 'draft' | 'scheduled' | 'active' | 'paused' | 'expired'
 export type AnnouncementTarget = 'all' | 'cohort' | 'individual'
 
-export const SCHEDULED_NOTICE =
-  'Scheduled announcements do not go live by themselves yet. Come back at that time and publish it.'
-
 export interface SystemAnnouncementItem {
   id: string
   title: string

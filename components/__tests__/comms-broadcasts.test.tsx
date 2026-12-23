@@ -415,15 +415,12 @@ describe('a new broadcast', () => {
     expect(find('Launch')).toMatchObject({ disabled: true, text: 'Launch (cannot be sent yet)' })
   })
 
-  it('refuses to schedule for more than 300 people, and offers to send now', async () => {
+  it('can be scheduled for everyone, however many there are', async () => {
     people = 761
     await openLastStep()
-    expect(pageText()).not.toContain('at most 300 people')
     await click(radio('At a set time'))
-    expect(pageText()).toContain('can go to at most 300 people')
-    await click(button('Send now instead'))
-    expect(radio('Now').checked).toBe(true)
-    expect(pageText()).not.toContain('can go to at most 300 people')
+    expect(pageText()).toContain('761 people right now')
+    expect(pageText()).not.toContain('at most')
   })
 
   it('counts the people again for every new broadcast, however slow the machine is', async () => {

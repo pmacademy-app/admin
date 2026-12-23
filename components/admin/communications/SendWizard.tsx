@@ -61,8 +61,6 @@ export interface SendChannel<Form, Field extends string, Result, Item extends Sa
   /** What happens after confirming, for this many people. */
   sendConsequence: (count: number) => string
   scheduleConsequence: (count: number) => string
-  /** The most people a scheduled one can go to. The server enforces it. */
-  scheduleLimit: number
   execute: (id: string, request: ConfirmedRequest<Versions>) => Promise<ApiResult<Result>>
   schedule: (id: string, scheduledAt: string, request: ConfirmedRequest<Versions>) => Promise<ApiResult<unknown>>
 }
@@ -202,11 +200,6 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
     else setIsConfirming(true)
   }
 
-  const refusalOf = (count: number) =>
-    isLater && count > channel.scheduleLimit
-      ? `A scheduled ${noun} can go to at most ${channel.scheduleLimit} people. Send it now instead, or choose fewer people.`
-      : null
-
   const confirm = async (confirmed: SendRequest): Promise<SendAttempt<Finished<Result>, Item>> => {
     const saved = await saveUnlessMoved()
     if (saved.kind !== 'done') return saved
@@ -275,27 +268,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
         {step === 1 && renderPeople(stepProps)}
         {step === LAST && (
           <>
-            <AudiencePreview
-              request={channel.audienceOf(form)}
-              warningFor={(count) => {
-                const refusal = refusalOf(count)
-                return (
-                  refusal && (
-                    <AdminAlert
-                      variant="warning"
-                      announce
-                      className="mt-3"
-                      title={refusal}
-                      action={
-                        <AdminButton size="sm" onClick={() => setWhen('now')}>
-                          Send now instead
-                        </AdminButton>
-                      }
-                    />
-                  )
-                )
-              }}
-            />
+            <AudiencePreview request={channel.audienceOf(form)} />
             <RadioCards
               legend="When"
               value={when}
@@ -337,7 +310,6 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
         countFailed={audience.isFailed}
         onRetryCount={audience.retry}
         consequence={isLater ? channel.scheduleConsequence : channel.sendConsequence}
-        refusal={refusalOf}
         confirmLabel={(who) => (isLater ? `Schedule for ${who}` : `Send to ${who} now`)}
         onConfirm={confirm}
         onDone={finish}

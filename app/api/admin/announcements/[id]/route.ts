@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { updateAnnouncementSchema } from '@/lib/admin/announcement-schemas'
-import { AnnouncementsService, SCHEDULED_NOTICE } from '@/lib/admin/announcements-service'
+import { AnnouncementsService } from '@/lib/admin/announcements-service'
 import { auditFirst } from '@/lib/admin/comms-route'
 import { logAdminAction } from '@/lib/admin/guard'
 import { requireUuidParam } from '@/lib/admin/route-params'
@@ -36,11 +36,7 @@ export const PATCH = withRoute(
       title: announcement.title,
       status: announcement.status,
     })
-    return NextResponse.json({
-      success: true,
-      announcement,
-      ...(announcement.status === 'scheduled' ? { notice: SCHEDULED_NOTICE } : {}),
-    })
+    return NextResponse.json({ success: true, announcement })
   }
 )
 

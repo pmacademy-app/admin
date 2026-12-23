@@ -70,10 +70,10 @@ function DueAlert({ due }: { due: SystemAnnouncementItem[] }) {
       variant="warning"
       title={
         due.length === 1
-          ? `“${due[0].title}” is waiting for you to publish it`
-          : `${due.length} announcements are waiting for you to publish them`
+          ? `“${due[0].title}” should go live any minute`
+          : `${due.length} announcements should go live any minute`
       }
-      description="The planned time has passed. Announcements do not go live by themselves."
+      description="The learner site publishes them within 5 minutes of their time. If it takes longer, publish it yourself."
     />
   )
 }

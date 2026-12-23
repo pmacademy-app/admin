@@ -329,12 +329,12 @@ describe('scheduling', () => {
     expect((await BroadcastService.getBroadcast(ID))?.recipient_filters).toEqual({})
   })
 
-  it('refuses more people than the learner site can load, and says what to do', async () => {
-    db.tables.users = Array.from({ length: 301 }, (_, i) => person(i + 1))
-    const err = await refusal(BroadcastService.scheduleBroadcast(ID, '2099-01-01T09:00:00.000Z', { expectedCount: 301 }))
-    expect(err).toMatchObject({ status: 409, code: 'AUDIENCE_TOO_LARGE', extra: { currentCount: 301, limit: 300 } })
-    expect(err.message).toContain('Send now')
-    expect(row().status).toBe('draft')
+  it('takes everyone, however many there are', async () => {
+    db.tables.users = Array.from({ length: 761 }, (_, i) => person(i + 1))
+    const at = '2099-01-01T09:00:00.000Z'
+    expect(await BroadcastService.scheduleBroadcast(ID, at, { expectedCount: 761 })).toEqual({ recipientCount: 761 })
+    expect(row()).toMatchObject({ status: 'scheduled', total_recipients: 761 })
+    expect(new Set((row().recipient_filters as { userIds: string[] }).userIds).size).toBe(761)
   })
 
   it('does not store a change that nobody checked', async () => {

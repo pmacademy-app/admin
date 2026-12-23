@@ -62,13 +62,11 @@ const CHANNEL: SendChannel<BroadcastForm, BroadcastField, Answer, BroadcastRecor
   read: readBroadcast,
   scheduledAtOf: ({ scheduled_at }) => scheduled_at,
   audienceOf: broadcastAudience,
-  laterHint: 'For up to 300 people. The list of people is fixed when you schedule it.',
+  laterHint: 'The list of people is fixed when you schedule it.',
   timeHint: 'The learner site queues the emails within 5 minutes of this time.',
   sendConsequence: describeQueueing,
   scheduleConsequence: (count) =>
     `The list of people is fixed now. The learner site queues the emails at that time, and you can cancel it until then. ${describeSendPace(count)}`,
-  // SCHEDULE_LIMIT in lib/admin/broadcast-service.ts.
-  scheduleLimit: 300,
   execute: executeBroadcast,
   schedule: (id, scheduledAt, request) => apiPost(`${BROADCAST_ROUTE}/${id}/schedule`, { scheduledAt, ...request }),
 }

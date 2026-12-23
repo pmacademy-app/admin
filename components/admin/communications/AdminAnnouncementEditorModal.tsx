@@ -30,7 +30,7 @@ const ROUTE = '/api/admin/announcements'
 const SAVE_LABEL = { now: 'Publish now', later: 'Save plan', draft: 'Save draft', keep: 'Save changes' }
 const SAVED_TEXT = {
   now: 'Published. Learners see it now.',
-  later: 'Saved.',
+  later: 'Planned. It goes live by itself at that time.',
   draft: 'Saved as a draft. Nobody sees it yet.',
   keep: 'Changes saved.',
 }
@@ -166,25 +166,19 @@ function TimingFields({ form, errors, onChange, canPlan }: FieldsProps & { canPl
           options={[
             { value: 'draft', label: 'Not yet', hint: 'Saves a draft. Nobody sees it.' },
             { value: 'now', label: 'Now', hint: 'Learners see it as soon as you save.' },
-            { value: 'later', label: 'At a set time', hint: 'You publish it by hand at that time.' },
+            { value: 'later', label: 'At a set time', hint: 'It goes live by itself.' },
           ]}
         />
       )}
       {form.timing === 'later' && (
-        <>
-          <DateTimeField
-            label="Planned for"
-            value={form.startsAt}
-            onValueChange={(startsAt) => onChange({ startsAt })}
-            error={errors.startsAt}
-            required
-          />
-          <AdminAlert
-            variant="warning"
-            title="It does not go live by itself"
-            description="Come back at that time and press Publish in the list. Until then nobody sees it."
-          />
-        </>
+        <DateTimeField
+          label="Planned for"
+          value={form.startsAt}
+          onValueChange={(startsAt) => onChange({ startsAt })}
+          hint="The learner site publishes it within 5 minutes of this time. Until then nobody sees it."
+          error={errors.startsAt}
+          required
+        />
       )}
       <DateTimeField
         label="Ends"
@@ -224,15 +218,15 @@ function EditorForm({
     setFailure(null)
     const body = announcementBody(form, original)
     const result = announcement
-      ? await apiPatch<{ notice?: string }>(`${ROUTE}/${announcement.id}`, body)
-      : await apiPost<{ notice?: string }>(ROUTE, body)
+      ? await apiPatch(`${ROUTE}/${announcement.id}`, body)
+      : await apiPost(ROUTE, body)
     setIsSaving(false)
     if (!result.ok) {
       setFailure(result.error.message)
       showProblem()
       return
     }
-    onSaved([SAVED_TEXT[form.timing], result.data.notice].filter(Boolean).join(' '))
+    onSaved(SAVED_TEXT[form.timing])
     onClose()
   }
 

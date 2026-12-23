@@ -17,14 +17,7 @@ const LEFT_OUT = {
 } as const
 
 /** How many people get the message, and some of them by name, to check the filters did what was meant. */
-export function AudiencePreview({
-  request,
-  warningFor,
-}: {
-  request: AudienceRequest | null
-  /** Shown as soon as the number is known, when this many people is a problem. */
-  warningFor?: (count: number) => React.ReactNode
-}) {
+export function AudiencePreview({ request }: { request: AudienceRequest | null }) {
   const settled = useSettled(request)
   const isCurrent = JSON.stringify(settled) === JSON.stringify(request)
   // Without a question in between, filters that are put back would show their old number again.
@@ -52,8 +45,6 @@ export function AudiencePreview({
       <p className="text-xs leading-relaxed text-admin-fg-muted">
         {shown === 0 ? 'Remove a filter to reach someone.' : LEFT_OUT[request.channel]}
       </p>
-
-      {shown !== null && warningFor?.(shown)}
 
       {shown !== 0 && (
         <div className="mt-3 border-t border-admin-border pt-3">

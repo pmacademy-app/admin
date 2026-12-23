@@ -17,7 +17,6 @@ import type { SystemAnnouncementItem } from '@/lib/admin/announcements-service'
 import { toDateTimeLocalValue } from '@/lib/admin/format'
 
 const NOW = '2026-12-23T06:00:00.000Z'
-const NOTICE = 'Announcements do not go live by themselves.'
 
 const announcement = (over: Partial<SystemAnnouncementItem>): SystemAnnouncementItem => ({
   id: 'a1',
@@ -53,7 +52,7 @@ const edit = (title: string) => click(buttonIn(rowOf(title), 'Edit'))
 beforeEach(() => {
   window.history.replaceState(null, '', '/admin/communications?tab=announcements')
   api.apiPost.mockReset().mockResolvedValue(ok({ message: 'Published.' }))
-  api.apiPatch.mockReset().mockResolvedValue(ok({ notice: NOTICE }))
+  api.apiPatch.mockReset().mockResolvedValue(ok({}))
   api.apiDelete.mockReset().mockResolvedValue(ok({ message: 'Deleted.' }))
 })
 afterEach(cleanup)
@@ -98,13 +97,13 @@ describe('the editor', () => {
     expect(api.apiPost).not.toHaveBeenCalled()
   })
 
-  it('says before and after saving that a planned one has to be published by hand', async () => {
+  it('says before and after saving that a planned one goes live by itself', async () => {
     await show(announcement({ status: 'scheduled', scheduledAt: '2099-03-01T04:30:00.000Z' }))
     await edit('First')
-    expect(pageText()).toContain('It does not go live by itself')
+    expect(pageText()).toContain('publishes it within 5 minutes of this time')
     await click(button('Save plan'))
     await wait()
-    expect(pageText()).toContain(NOTICE)
+    expect(pageText()).toContain('Planned. It goes live by itself at that time.')
   })
 })
 
@@ -118,9 +117,9 @@ describe('the list', () => {
     )
     expect(rowOf('Running').textContent).toContain('Live')
     expect(rowOf('Over').textContent).toContain('Ended')
-    expect(rowOf('Planned').textContent).toContain('You have to publish it then')
+    expect(rowOf('Planned').textContent).toContain('It goes live by itself')
     expect(rowOf('Overdue').textContent).toContain('Nobody sees it yet')
-    expect(pageText()).toContain('“Overdue” is waiting for you to publish it')
+    expect(pageText()).toContain('“Overdue” should go live any minute')
   })
 
   it('publishes only after saying who sees it', async () => {

@@ -104,11 +104,6 @@ export const PROTECTED = [
   'lib/flashcards-service.ts',
   'lib/certificates/presentation.ts',
   'lib/academy/module-completion.ts',
-  // Fixed here and on the web branch fix/admin-overhaul-counterparts. Until that branch is merged,
-  // a sync would bring the old faults back: a growth reset that keeps its capstone, badges lost to
-  // a failed read, ratings cut off at 1,000. Once merged the copies are the same and these can go.
-  'lib/settings/settings-service.ts',
-  'lib/feedback/lesson-feedback-service.ts',
   // Self-hosted error monitoring (the shared details contract: stack, release, app, runtime,
   // source, user id, ignore list, regression, dedup on updated_at). The web repo implements the
   // same contract with app 'web', so these must not be overwritten with the web copies; the
