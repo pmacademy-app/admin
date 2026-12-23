@@ -91,6 +91,11 @@ describe('comparison window', () => {
     expect(previous.end.toISOString()).toBe('2026-11-30T10:00:00.000Z')
   })
 
+  it('does not build thousands of years of days for a mistyped year', () => {
+    expect(resolveRange('custom', '0002-12-10', '2026-12-12').start).toEqual(resolveRange('custom', '2020-01-01', '2026-12-12').start)
+    expect(resolveRange('custom', '0002-12-10', '0003-12-12')).toMatchObject({ start: resolveRange('30d').start })
+  })
+
   it('shows the last 30 days for a custom range that has not begun', () => {
     const { start, end } = resolveRange('30d')
     expect(resolveRange('custom', '2026-12-24', '2026-12-31')).toMatchObject({ start, end })

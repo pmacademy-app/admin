@@ -71,6 +71,16 @@ describe('AdminRangeSelector', () => {
     expect(nav.push).toHaveBeenCalledWith('/admin?range=custom&from=2026-12-10&to=2026-12-20', { scroll: false })
   })
 
+  it('does not load a range whose year is still being typed', async () => {
+    await render(<AdminRangeSelector />)
+    await click(button('Custom'))
+    const [from, to] = all<HTMLInputElement>('input[type="date"]')
+    await type(from, '0002-12-10')
+    await type(to, '2026-12-20')
+    await click(button('Apply'))
+    expect(nav.push).not.toHaveBeenCalled()
+  })
+
   it('offers no day after today in India', async () => {
     // 1:30 AM on 23 December in India; still 22 December in UTC.
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T20:00:00Z') })

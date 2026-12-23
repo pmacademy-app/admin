@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { ChevronDown } from 'lucide-react'
 import { AdminSelect } from '@/components/admin/ui/AdminControls'
-import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
+import { AdminDateFilter } from '@/components/admin/ui/AdminDateFilter'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { CheckChips, type ChoiceOption } from '@/components/admin/communications/Choices'
 import type { AdminUserFilters } from '@/lib/admin/types'
@@ -91,13 +91,13 @@ function DateRange({
     <fieldset className="min-w-0">
       <legend className="mb-1.5 text-xs font-semibold text-admin-fg">{legend}</legend>
       <div className="grid grid-cols-2 gap-2">
-        <AdminDatePicker
+        <AdminDateFilter
           aria-label={`${legend}, from`}
           value={from ?? ''}
           max={to}
           onValueChange={(value) => onChange({ from: value || undefined, to })}
         />
-        <AdminDatePicker
+        <AdminDateFilter
           aria-label={`${legend}, to`}
           value={to ?? ''}
           min={from}

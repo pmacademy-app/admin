@@ -139,6 +139,9 @@ export function parseLocalDateKey(key: string, timeZone: string = DASHBOARD_TIME
   return instantFromTzParts({ year, month, day, hour: 0, minute: 0, second: 0 }, timeZone)
 }
 
+/** No learner is older than this. It keeps a mistyped year from asking for thousands of years of days. */
+export const EARLIEST_DAY = '2020-01-01'
+
 /**
  * Resolves a range preset (plus optional custom bounds) into an inclusive window.
  *
@@ -185,14 +188,15 @@ export function resolveRange(
         const toDay = parseLocalDateKey(to, timeZone)
         const earlier = fromDay.getTime() <= toDay.getTime() ? fromDay : toDay
         const later = fromDay.getTime() <= toDay.getTime() ? toDay : fromDay
-        if (earlier.getTime() <= now.getTime()) {
+        if (earlier.getTime() <= now.getTime() && toDateKey(later, timeZone) >= EARLIEST_DAY) {
           const lastDayEnd = endOfDay(later, timeZone)
-          start = earlier
+          const firstDay = parseLocalDateKey(EARLIEST_DAY, timeZone)
+          start = earlier.getTime() > firstDay.getTime() ? earlier : firstDay
           end = lastDayEnd.getTime() < now.getTime() ? lastDayEnd : now
           break
         }
       }
-      // No bounds, or a range that has not begun: the last 30 calendar days.
+      // No bounds, or a range before the first learner or after today: the last 30 calendar days.
       end = now
       start = startOfLastDays(30, timeZone)
       break
