@@ -64,5 +64,6 @@ export const updateInAppSchema = z
     recipientFilters: audienceFiltersSchema,
     scheduledAt: isoDate.nullable(),
     expiresAt: isoDate.nullable(),
+    expectedCount: z.number().int().min(0),
   })
   .partial()

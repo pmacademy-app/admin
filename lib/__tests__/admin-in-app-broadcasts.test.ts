@@ -274,6 +274,38 @@ describe('creating', () => {
 })
 
 describe('changing', () => {
+  it('asks again when more people match than the admin saw while scheduling a draft', async () => {
+    expect(
+      await refusal(InAppManagerService.updateBroadcast(ID, { scheduledAt: TOMORROW, expectedCount: 20 }))
+    ).toMatchObject({ status: 409, code: 'AUDIENCE_CHANGED', extra: { currentCount: 25 } })
+    expect(row()).toMatchObject({ status: 'draft', scheduled_at: null })
+
+    await InAppManagerService.updateBroadcast(ID, { scheduledAt: TOMORROW, expectedCount: 25 })
+    expect(row()).toMatchObject({ status: 'scheduled', scheduled_at: TOMORROW })
+  })
+
+  it('still schedules from the edit form, which has no count', async () => {
+    await InAppManagerService.updateBroadcast(ID, { scheduledAt: TOMORROW })
+    expect(row().status).toBe('scheduled')
+  })
+
+  it('never returns an edited notification for a new one with its old text', async () => {
+    const hello = { title: 'News', body: 'Hello', audience: 'all' as const }
+    const first = await InAppManagerService.createBroadcast(hello)
+    await InAppManagerService.updateBroadcast(first.id, { body: 'Bye' })
+    const second = await InAppManagerService.createBroadcast(hello)
+    expect(second.id).not.toBe(first.id)
+    expect(second.body).toBe('Hello')
+    expect((await InAppManagerService.getBroadcast(first.id))?.body).toBe('Bye')
+  })
+
+  it('still returns the first one after a save that changed nothing', async () => {
+    const hello = { title: 'News', body: 'Hello', audience: 'all' as const }
+    const first = await InAppManagerService.createBroadcast(hello)
+    await InAppManagerService.updateBroadcast(first.id, { body: 'Hello', audience: 'all', recipientFilters: {} })
+    expect((await InAppManagerService.createBroadcast(hello)).id).toBe(first.id)
+  })
+
   it('goes back to draft when the scheduled time is removed', async () => {
     db.tables.in_app_broadcasts = [broadcast({ status: 'scheduled', scheduled_at: TOMORROW })]
     expect(await InAppManagerService.updateBroadcast(ID, { scheduledAt: null })).toMatchObject({ status: 'draft', scheduledAt: null })

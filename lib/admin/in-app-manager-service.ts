@@ -100,6 +100,8 @@ export interface UpdateInAppBroadcastInput {
   recipientFilters?: AdminUserFilters
   scheduledAt?: string | null
   expiresAt?: string | null
+  /** The number of people the admin saw. Checked when a time is set; the edit form does not send it. */
+  expectedCount?: number
 }
 
 export interface InAppBroadcastListResult {
@@ -260,16 +262,38 @@ function assertConfirmed(target: InAppTarget, currentCount: number, expectedCoun
   )
 }
 
-async function assertSchedulable(target: InAppTarget): Promise<void> {
+/** Checks that the learner site can send this at a set time, and that nobody joined since the admin looked. */
+async function assertSchedulable(target: InAppTarget, expectedCount?: number): Promise<void> {
   const currentCount = (await InAppManagerService.resolveRecipients(target)).length
   assertNotEmpty(currentCount)
-  if (currentCount <= SCHEDULE_LIMIT) return
+  if (currentCount <= SCHEDULE_LIMIT) {
+    if (expectedCount !== undefined) assertConfirmed(target, currentCount, expectedCount)
+    return
+  }
   throw new RouteError(
     409,
     'AUDIENCE_TOO_LARGE',
     `A scheduled notification can go to at most ${SCHEDULE_LIMIT} people, and this one would go to ${currentCount}. Send it now instead, or choose a smaller audience.`,
     { currentCount, limit: SCHEDULE_LIMIT }
   )
+}
+
+/** True when an edit changes what people read or who gets it. A new time alone does not count. */
+function isDifferentMessage(existing: InAppBroadcastItem, input: UpdateInAppBroadcastInput): boolean {
+  const fields = [
+    'title',
+    'body',
+    'category',
+    'priority',
+    'actionUrl',
+    'expiresAt',
+    'audience',
+    'targetUserId',
+    'targetCohortId',
+    'recipientFilters',
+  ] as const
+  const comparable = (value: unknown) => JSON.stringify(typeof value === 'string' ? value.trim() || null : (value ?? null))
+  return fields.some((field) => input[field] !== undefined && comparable(input[field]) !== comparable(existing[field]))
 }
 
 function assertNotStale(broadcast: InAppBroadcastItem, isConfirmed?: boolean): void {
@@ -538,7 +562,7 @@ export class InAppManagerService {
     }
     if (input.scheduledAt) {
       assertFuture(input.scheduledAt)
-      await assertSchedulable(target)
+      await assertSchedulable(target, expectedCount)
     } else if (input.status === 'sending') {
       assertConfirmed(target, (await this.resolveRecipients(target)).length, expectedCount)
     }
@@ -605,6 +629,8 @@ export class InAppManagerService {
     const patch: Record<string, unknown> = { ...content }
     if (input.expiresAt !== undefined) patch.expires_at = input.expiresAt
     if (isWaiting) Object.assign(patch, await this.planWaitingChanges(existing, input))
+    // The key is made from the first text. Left as it was, a new message with that text would get this one back.
+    if (isDifferentMessage(existing, input)) patch.idempotency_key = `inapp-bcast-edited-${id}-${Date.now()}`
 
     const wasSaved = await updateWhile(id, [existing.status], patch)
     if (!wasSaved) throw wrongStatus(existing.status, 'This notification just changed. Refresh and try again.')
@@ -653,7 +679,7 @@ export class InAppManagerService {
     // The edit form sends the stored time back without its seconds, so compare whole minutes.
     const minute = (value: string | null) => Math.floor(Date.parse(value ?? '') / 60_000)
     if (minute(input.scheduledAt) !== minute(existing.scheduledAt)) assertFuture(input.scheduledAt)
-    await assertSchedulable(target)
+    await assertSchedulable(target, input.expectedCount)
     return existing.status === 'draft' ? { ...patch, status: 'scheduled' } : patch
   }
 
