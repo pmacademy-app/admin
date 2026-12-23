@@ -75,6 +75,7 @@ interface Standing {
   scheduledAt: string | null
   /** The title once everyone on the list is done. */
   doneTitle: string
+  doneNotice: string
   /** What has been counted so far. A run counts at its end, so while it runs this can be too low. */
   counted: OutcomeRow[]
   /** At most this many people are left. */
@@ -82,10 +83,9 @@ interface Standing {
 }
 
 /** Where a message stands. The numbers of an unfinished one are not final, so it never shows a zero. */
-function describeStanding({ noun, status, scheduledAt, doneTitle, counted, left }: Standing) {
+function describeStanding({ noun, status, scheduledAt, doneTitle, doneNotice, counted, left }: Standing) {
   if (status === 'completed') {
-    const notice = 'The whole list is done, so there is nothing left to send.'
-    return { title: doneTitle, notice, rows: counted, isComplete: true, canContinue: false }
+    return { title: doneTitle, notice: doneNotice, rows: counted, isComplete: true, canContinue: false }
   }
 
   const rows = [...counted, { label: 'Still to go', count: left, note: 'At most this many.' }].filter(({ count }) => count > 0)
@@ -115,6 +115,7 @@ export function broadcastStanding(broadcast: BroadcastRecord): SendOutcome {
       status,
       scheduledAt: scheduled_at,
       doneTitle: `${pluralize(sent_count, 'email')} queued`,
+      doneNotice: 'The whole list is done. Emails that are still waiting in the queue go out by themselves.',
       counted: [
         { label: 'Queued', count: sent_count, note: 'Waiting to go out, or out already.' },
         { label: 'Left out', count: skipped_count, note: EMAIL_LEFT_OUT },
@@ -136,6 +137,7 @@ export function noteStanding(note: InAppBroadcastItem): SendOutcome {
       status,
       scheduledAt,
       doneTitle: `Delivered to ${people(totalDelivered)}`,
+      doneNotice: 'The whole list is done, so there is nothing left to send.',
       // Only a finished note tells that the others were left out on purpose.
       counted: status === 'completed' ? [delivered, { label: 'Left out', count: others, note: NOTE_LEFT_OUT }] : [delivered],
       left: others,

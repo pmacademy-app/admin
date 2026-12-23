@@ -83,6 +83,15 @@ describe('capstone review', () => {
     ])
   })
 
+  it('shows the work formatted, not with its marks', async () => {
+    const written = capstone('a', { content: '## 1. Problem Statement\n\n- **Core Job:** plan a week' })
+    await show([written], written)
+    const work = one('article')
+    expect(work.querySelector('h3')?.textContent).toBe('1. Problem Statement')
+    expect(work.querySelector('li')?.textContent).toBe('Core Job: plan a week')
+    expect(work.textContent).not.toMatch(/##|\*\*/)
+  })
+
   it('says what is missing instead of sending a half review', async () => {
     await show([capstone('a')], capstone('a'))
     await click(button('Approve'))
@@ -111,7 +120,8 @@ describe('capstone review', () => {
       expectedStatus: 'submitted',
       expectedIsPublic: false,
     })
-    expect(toast).toHaveBeenCalledWith('Approved Learner a’s capstone', 'success')
+    expect(one('[role="dialog"] [role="status"]').textContent).toBe('Approved Learner a’s capstone')
+    expect(toast).not.toHaveBeenCalled()
     expect(handlers.onNext).toHaveBeenCalledWith('b')
 
     // The next one starts without the scores of the last.
@@ -144,7 +154,7 @@ describe('capstone review', () => {
     await show([list[1]], list[1])
 
     // Still readable while the next capstone is on screen.
-    expect(one('[role="status"]').textContent).toContain('Decision saved for Learner a')
+    expect(one('[role="status"]').textContent).toContain('Approved Learner a’s capstone')
     expect(one('[role="status"]').textContent).toContain('could not be stored')
     expect(document.querySelector('[role="alert"]')).toBeNull()
   })

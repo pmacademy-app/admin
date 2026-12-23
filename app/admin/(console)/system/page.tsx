@@ -9,8 +9,10 @@ import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { AdminLinkTabs } from '@/components/admin/ui/AdminTabs'
 import { loadOpsSignals } from '@/lib/admin/ops-signals'
 import { SystemService } from '@/lib/admin/system-service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/system')
 
 const TABS = [
   { id: 'health', label: 'Health', icon: <Activity /> },

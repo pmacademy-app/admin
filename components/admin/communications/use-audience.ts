@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { apiPost, type ApiResult } from '@/lib/api/client'
-import { ApiRequestError, useSWR } from '@/lib/api/hooks'
+import { ApiRequestError } from '@/lib/api/hooks'
 import type { AdminUserFilters } from '@/lib/admin/types'
 import type { InAppAudienceType } from '@/lib/admin/in-app-manager-service'
 
@@ -49,12 +49,72 @@ async function samplePeople({ channel, ...body }: AudienceRequest): Promise<Audi
   return answer.sample ?? answer.users ?? []
 }
 
-/** Counting reads whole tables, and a stored number may be old: ask once, and ask again on every new question. */
-const FRESH = {
-  revalidateOnFocus: false,
-  revalidateOnReconnect: false,
-  shouldRetryOnError: false,
-  dedupingInterval: 0,
+type Answer<T> = { value: T } | { hasFailed: true }
+
+interface OpenQuestion<T> {
+  listeners: Set<(answer: Answer<T>) => void>
+  isAsking: boolean
+}
+
+/**
+ * Counting reads whole tables, so parts that ask the same thing while they are open together share
+ * one request and its answer. Nothing is kept after the last of them closed: an SWR cache would
+ * hand its old number to the next visit for as long as the new request has not started.
+ */
+function shareWhileOpen<T>(ask: (request: AudienceRequest) => Promise<T>) {
+  const open = new Map<string, OpenQuestion<T>>()
+
+  return function follow(key: string, listener: (answer: Answer<T>) => void) {
+    const question = open.get(key) ?? { listeners: new Set(), isAsking: false }
+    open.set(key, question)
+    question.listeners.add(listener)
+
+    if (!question.isAsking) {
+      question.isAsking = true
+      const tell = (answer: Answer<T>) => {
+        question.isAsking = false
+        question.listeners.forEach((listen) => listen(answer))
+      }
+      ask(JSON.parse(key) as AudienceRequest).then(
+        (value) => tell({ value }),
+        () => tell({ hasFailed: true })
+      )
+    }
+
+    return () => {
+      question.listeners.delete(listener)
+      // The next step of a wizard asks right after the one before it stopped: they share too.
+      queueMicrotask(() => {
+        if (question.listeners.size === 0 && open.get(key) === question) open.delete(key)
+      })
+    }
+  }
+}
+
+const followCount = shareWhileOpen(countPeople)
+const followSample = shareWhileOpen(samplePeople)
+
+/** The answer to this question, asked from the moment it is on screen. Never one from before that. */
+function useFreshAnswer<T>(follow: ReturnType<typeof shareWhileOpen<T>>, request: AudienceRequest | null) {
+  const key = request && JSON.stringify(request)
+  const [asked, setAsked] = React.useState<{ key: string | null; attempt: number; answer: Answer<T> | null }>({
+    key,
+    attempt: 0,
+    answer: null,
+  })
+  if (asked.key !== key) setAsked({ key, attempt: 0, answer: null })
+
+  const { attempt, answer } = asked
+  React.useEffect(() => {
+    if (key === null) return
+    return follow(key, (next) => setAsked({ key, attempt, answer: next }))
+  }, [follow, key, attempt])
+
+  return {
+    value: answer && 'value' in answer ? answer.value : null,
+    isFailed: answer !== null && 'hasFailed' in answer,
+    retry: () => setAsked({ key, attempt: attempt + 1, answer: null }),
+  }
 }
 
 export interface AudienceCount {
@@ -66,26 +126,13 @@ export interface AudienceCount {
 
 /** How many people get it right now. Pass `null` while there is no complete question to ask. */
 export function useAudienceCount(request: AudienceRequest | null): AudienceCount {
-  const { data, error, isValidating, mutate } = useSWR(
-    request && ['audience-count', JSON.stringify(request)],
-    () => countPeople(request!),
-    FRESH
-  )
-  return {
-    // The number of an earlier visit must never be confirmed.
-    count: isValidating ? null : (data ?? null),
-    isFailed: Boolean(error) && !isValidating,
-    retry: () => void mutate(),
-  }
+  const { value, ...rest } = useFreshAnswer(followCount, request)
+  return { count: value, ...rest }
 }
 
 export function useAudienceSample(request: AudienceRequest | null) {
-  const { data, error, isValidating, mutate } = useSWR(
-    request && ['audience-sample', JSON.stringify(request)],
-    () => samplePeople(request!),
-    FRESH
-  )
-  return { sample: data ?? null, isFailed: Boolean(error) && !isValidating, retry: () => void mutate() }
+  const { value, ...rest } = useFreshAnswer(followSample, request)
+  return { sample: value, ...rest }
 }
 
 /** Waits until someone stops changing filters before counting again. */

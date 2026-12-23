@@ -19,8 +19,10 @@ import {
   OverviewSystemSnapshotSkeleton,
 } from '@/components/admin/dashboard/OverviewSkeletons'
 import type { AdminDateRangeKey } from '@/lib/admin/types'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin')
 
 interface AdminDashboardPageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>

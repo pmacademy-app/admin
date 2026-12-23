@@ -23,6 +23,7 @@ import { useSavedDraft, type DraftRoutes, type SavedDraft } from '@/components/a
 import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminModal } from '@/components/admin/ui/AdminModal'
+import { useShowProblem } from '@/components/admin/ui/use-show-problem'
 import type { ApiResult } from '@/lib/api/client'
 import { formatDateTime } from '@/lib/admin/format'
 
@@ -128,6 +129,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
    * it. When the answer got lost it can still start late, so then it stays false.
    */
   const [nobodyGotIt, setNobodyGotIt] = React.useState(true)
+  const { formRef, showProblem } = useShowProblem()
   const { draft, isUnsaved, save, saveAgain } = useSavedDraft(channel, channel.draftOf(channel.emptyForm))
 
   const audience = useAudienceCount(open && isConfirming ? channel.audienceOf(form) : null)
@@ -178,6 +180,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
       showMoved(attempt.item)
     } else {
       setFailure(attempt.kind === 'refused' ? attempt.error.message : describeLeftUnsure(noun, 'send'))
+      showProblem()
     }
   }
 
@@ -186,6 +189,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
       const found = channel.check(step, form)
       setErrors(found)
       if (Object.keys(found).length === 0) setStep(step + 1)
+      else showProblem()
       return
     }
     if (when === 'draft') {
@@ -194,7 +198,8 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
     }
     const { error } = isLater ? readFutureTime(time) : { error: null }
     setTimeError(error)
-    if (!error) setIsConfirming(true)
+    if (error) showProblem()
+    else setIsConfirming(true)
   }
 
   const refusalOf = (count: number) =>
@@ -245,6 +250,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
       <AdminModal
         open={open}
         onClose={close}
+        bodyRef={formRef}
         busy={isSaving}
         size="lg"
         title={channel.title}
@@ -342,6 +348,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
         }}
         onContentChanged={(message) => {
           setFailure(message)
+          showProblem()
           setStep(0)
           saveAgain()
           onContentChanged()

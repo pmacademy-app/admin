@@ -31,8 +31,10 @@ import { EmailAutomationsService } from '@/lib/notifications/automations/service
 import { loadAutomationActivity } from './automation-activity'
 import { describeSending } from './sending-state'
 import { TABS, toTabId, type TabId } from './tabs'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/communications')
 
 const PAGE_SIZE = 25
 const CONTACT_LIMIT = 100

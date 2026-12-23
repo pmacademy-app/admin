@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useAdminToast } from '@/components/admin/shell/admin-toast'
 import {
   capstoneReach,
   decisionDone,
@@ -19,6 +18,7 @@ import type { ModerationCapstoneRow } from '@/lib/admin/moderation-service'
 export const FEEDBACK_ID = 'capstone-feedback'
 
 interface CapstoneReviewOptions {
+  isOpen: boolean
   capstone: ModerationCapstoneRow | null
   drafts: ReviewDrafts
   /** The decision is saved: show the next capstone, or this one as it is now. */
@@ -28,11 +28,12 @@ interface CapstoneReviewOptions {
 }
 
 /** The scores and feedback for the open capstone, and saving the decision. */
-export function useCapstoneReview({ capstone, drafts, onDecided, refresh }: CapstoneReviewOptions) {
-  const { toast } = useAdminToast()
+export function useCapstoneReview({ isOpen, capstone, drafts, onDecided, refresh }: CapstoneReviewOptions) {
   const [saving, setSaving] = useState<CapstoneDecision | null>(null)
-  // About the review just saved. It stays while the next capstone is on screen.
+  // About the review just saved. It stays while the next capstone is on screen. A toast would
+  // cover the buttons that decide on that one.
   const [lastSaved, setLastSaved] = useState<ReviewNotice | null>(null)
+  if (!isOpen && lastSaved) setLastSaved(null)
   const { draft, change, discard } = drafts
 
   const requirements = (capstone && getCapstoneDefinition(capstone.moduleSlug)?.requirements) || []
@@ -67,17 +68,13 @@ export function useCapstoneReview({ capstone, drafts, onDecided, refresh }: Caps
     setSaving(null)
 
     if (result.ok) {
-      const name = capstone.learnerName
       const reach = capstoneReach(capstone)
       const problem = decisionProblem(decision, reach, result.data)
-      toast(decisionDone(decision, name, reach, result.data), 'success')
-      setLastSaved(
-        problem && {
-          variant: problem.urgent ? 'warning' : 'info',
-          title: `Decision saved for ${name}`,
-          description: problem.text,
-        }
-      )
+      setLastSaved({
+        variant: !problem ? 'success' : problem.urgent ? 'warning' : 'info',
+        title: decisionDone(decision, capstone.learnerName, reach, result.data),
+        description: problem?.text,
+      })
       // Their next version starts with a blank review.
       discard([draft])
       onDecided()

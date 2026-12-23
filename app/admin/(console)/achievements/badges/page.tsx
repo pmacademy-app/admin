@@ -1,8 +1,10 @@
 import React from 'react'
 import { BadgesWorkspace } from '@/components/admin/achievements/BadgesWorkspace'
 import { AchievementsService } from '@/lib/admin/achievements-service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/achievements/badges')
 
 interface AdminBadgesPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>

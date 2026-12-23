@@ -15,10 +15,11 @@ interface FellowDeclineDialogProps {
   /** The dialog is open while there is one. */
   request: AdminFellowRequestItem | null
   onClose: () => void
+  finalFocus: () => HTMLElement | null
   onDecline: (request: AdminFellowRequestItem, reason: string) => Promise<ApiResult<unknown>>
 }
 
-export function FellowDeclineDialog({ request, onClose, onDecline }: FellowDeclineDialogProps) {
+export function FellowDeclineDialog({ request, onClose, finalFocus, onDecline }: FellowDeclineDialogProps) {
   const [reason, setReason] = useState('')
   const [seenId, setSeenId] = useState(request?.id)
   if (request && request.id !== seenId) {
@@ -34,6 +35,7 @@ export function FellowDeclineDialog({ request, onClose, onDecline }: FellowDecli
       description="They are told, and can ask again later."
       confirmLabel="Decline"
       tone="danger"
+      finalFocus={finalFocus}
       onConfirm={async () => {
         if (!request) return
         const result = await onDecline(request, reason.trim())

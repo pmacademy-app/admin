@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { button, cleanup, click, deferred, one, render, type, wait } from './helpers/dom'
+import { button, cleanup, click, deferred, one, press, render, type, wait } from './helpers/dom'
 import { buttonIn, choose, field, hasButton, ok, pageText, radio, refused, rowOf } from './helpers/comms'
 
 // A broadcast reaches hundreds of people: the number is confirmed, a double press sends once,
@@ -98,7 +98,10 @@ beforeEach(() => {
     return ok({ data: {}, message: 'Done.' })
   })
 })
-afterEach(cleanup)
+afterEach(async () => {
+  await cleanup()
+  vi.restoreAllMocks()
+})
 
 const show = (broadcasts: BroadcastRecord[], over: { total?: number; totalPages?: number; page?: number } = {}) =>
   render(
@@ -148,6 +151,61 @@ describe('sending a saved broadcast', () => {
     expect(send.disabled).toBe(true)
     await type(field('Type 287 to confirm'), '287')
     expect(send.disabled).toBe(false)
+  })
+
+  it('starts with the keyboard on Cancel, also the second time, and closes on Escape', async () => {
+    people = 287
+    await openConfirm()
+    await click(button('Cancel'))
+    await wait(20)
+
+    const send = buttonIn(rowOf('January welcome'), 'Send now')
+    send.focus()
+    await click(send)
+    await wait(40)
+    expect(field('Type 287 to confirm')).toBeTruthy()
+    expect(document.activeElement).toBe(button('Cancel'))
+
+    await press(document.activeElement!, 'Escape')
+    await wait(20)
+    expect(hasButton('Send to 287 people now')).toBe(false)
+  })
+
+  it('keeps the keyboard in the dialog when a failed count is asked for again', async () => {
+    const counting = deferred<unknown>()
+    let answer: () => unknown = () => refused('INTERNAL', 'No.')
+    const rest = api.apiPost.getMockImplementation()!
+    api.apiPost.mockImplementation(async (url: string, body: unknown) =>
+      url === `${ROUTE}/recipient-count` ? answer() : rest(url, body)
+    )
+    await openConfirm()
+    await wait(40)
+    const isInside = () => one('[role=alertdialog]').contains(document.activeElement)
+    expect(pageText()).toContain('The number of people could not be read')
+    expect(isInside()).toBe(true)
+
+    answer = () => counting.promise
+    button('Try again').focus()
+    await click(button('Try again'))
+    expect(pageText()).toContain('Counting…')
+    expect(isInside()).toBe(true)
+
+    counting.resolve(ok({ count: 287 }))
+    await wait(40)
+    expect(hasButton('Send to 287 people now')).toBe(true)
+    expect(isInside()).toBe(true)
+  })
+
+  it('keeps the keyboard in the dialog when the field it was in goes away', async () => {
+    people = 287
+    execute = () => refused('AUDIENCE_CHANGED', 'Changed.', { currentCount: 43 })
+    await openConfirm()
+    await type(field('Type 287 to confirm'), '287')
+    field('Type 287 to confirm').focus()
+    await click(button('Send to 287 people now'))
+    await wait(40)
+    expect(hasButton('Send to 43 people now')).toBe(true)
+    expect(one('[role=alertdialog]').contains(document.activeElement)).toBe(true)
   })
 
   it('sends once when the button is pressed twice', async () => {
@@ -255,6 +313,68 @@ describe('stopping a broadcast', () => {
 })
 
 describe('the list', () => {
+  const queued = (over: Partial<BroadcastRecord>) =>
+    broadcast({ status: 'completed', total_recipients: 700, sent_count: 700, completed_at: HOUR_AGO, ...over })
+
+  it('does not call a broadcast over while its emails are still going out', async () => {
+    await show([queued({})])
+    const row = rowOf('January welcome').textContent
+    expect(row).toContain('Probably still sending')
+    expect(row).toContain('Queued 23 Dec 2026, 10:30 AM')
+    expect(row).toContain('700 emails queued')
+    expect(row).not.toContain('Completed')
+    expect(row).not.toContain('Finished')
+  })
+
+  it('calls it completed when the last one must have gone out', async () => {
+    await show([queued({ completed_at: '2026-12-18T05:00:00.000Z' })])
+    const row = rowOf('January welcome').textContent
+    expect(row).toContain('Completed')
+    expect(row).not.toContain('still sending')
+    // Nobody knows when the last one went out. This is when they were queued.
+    expect(row).toContain('Queued 18 Dec 2026')
+  })
+
+  it('does not claim for days that three emails are still going out', async () => {
+    await show([queued({ total_recipients: 3, sent_count: 3 })])
+    expect(rowOf('January welcome').textContent).toContain('Completed')
+  })
+
+  describe('the numbers of a broadcast that is over', () => {
+    const old = { started_at: '2026-09-10T04:00:00.000Z', completed_at: '2026-09-10T05:00:00.000Z', total_recipients: 287, sent_count: 0, failed_count: 36 }
+
+    it.each([
+      ['completed', 'No record for 251 people'],
+      ['cancelled', 'No record for 251 people'],
+    ] as const)('say what is missing when it is %s', async (status, missing) => {
+      await show([queued({ ...old, status })])
+      expect(rowOf('January welcome').textContent).toContain(missing)
+    })
+
+    it('say it for one person', async () => {
+      await show([queued({ ...old, total_recipients: 37 })])
+      expect(rowOf('January welcome').textContent).toContain('No record for 1 person')
+    })
+
+    it.each([
+      ['they add up', queued({ total_recipients: 40, sent_count: 38, skipped_count: 1, failed_count: 1 })],
+      ['the total is not known', queued({ ...old, total_recipients: null })],
+      ['more were reached than counted', queued({ ...old, total_recipients: 30 })],
+      ['it is still being sent', broadcast({ ...old, status: 'sending', completed_at: null })],
+      ['it never started', broadcast({ total_recipients: 40 })],
+      ['it was cancelled before it started', broadcast({ status: 'cancelled', total_recipients: 40 })],
+    ])('stay as they are when %s', async (_, row) => {
+      await show([row])
+      expect(rowOf('January welcome').textContent).not.toContain('No record')
+    })
+  })
+
+  it('does not wait for a broadcast that queued nothing', async () => {
+    await show([queued({ sent_count: 0, skipped_count: 700 })])
+    expect(rowOf('January welcome').textContent).toContain('Completed')
+    expect(rowOf('January welcome').textContent).not.toContain('Stop')
+  })
+
   it('has pages, and keeps the page in the address', async () => {
     await show([broadcast()], { total: 60, totalPages: 3 })
     await click(button('Next page'))
@@ -304,6 +424,19 @@ describe('a new broadcast', () => {
     await click(button('Send now instead'))
     expect(radio('Now').checked).toBe(true)
     expect(pageText()).not.toContain('can go to at most 300 people')
+  })
+
+  it('counts the people again for every new broadcast, however slow the machine is', async () => {
+    // What waits for the next frame does not get it during this test.
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0)
+    await openLastStep()
+    expect(pageText()).toContain('40 people right now')
+    await cleanup()
+
+    people = 761
+    await openLastStep()
+    expect(pageText()).toContain('761 people right now')
+    expect(pageText()).not.toContain('40 people right now')
   })
 
   it('refuses a time that has passed', async () => {

@@ -5,8 +5,10 @@ import { AdminDashboardRefreshButton } from '@/components/admin/ui/AdminDashboar
 import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { formatDateTime } from '@/lib/admin/format'
 import { FunnelService } from '@/lib/admin/funnel-service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/analytics/funnel')
 
 /** Counted on the server from what learners did, so it also covers people who declined cookies. */
 export default async function AdminActivationFunnelPage() {

@@ -112,20 +112,19 @@ export function AdminSystemAlertsView() {
     }
   }
 
-  const selectAll = selectable.length > 0 && (
-    <SelectAlertCheckbox
-      label="Select all alerts on this page"
-      checked={allChosen}
-      partly={chosen.length > 0 && !allChosen}
-      onChange={toggleAll}
-    />
-  )
+  const canSelect = selectable.length > 0
+  const selectAll = {
+    label: 'Select all alerts on this page',
+    checked: allChosen,
+    partly: chosen.length > 0 && !allChosen,
+    onChange: toggleAll,
+  }
 
   const columns: Column<AdminErrorGroup>[] = [
     {
       header: (
         <span className="flex items-center gap-3">
-          {selectAll}
+          {canSelect && <SelectAlertCheckbox {...selectAll} />}
           Problem
         </span>
       ),
@@ -147,7 +146,8 @@ export function AdminSystemAlertsView() {
     ...ERROR_GROUP_COLUMNS,
   ]
 
-  const filtered = FILTERS.some((name) => url.get(name))
+  const activeCount = FILTERS.filter((name) => url.get(name)).length
+  const filtered = activeCount > 0
   const clearFilters = () => url.setFilter(Object.fromEntries(FILTERS.map((name) => [name, null])))
 
   return (
@@ -165,15 +165,20 @@ export function AdminSystemAlertsView() {
         and an acknowledged one within 7 days, or 24 hours when it is critical.
       </SystemTabIntro>
 
-      <SystemFilterBar onClear={filtered ? clearFilters : undefined}>
-        <FilterSelect
-          label="Show"
-          value={view}
-          onChange={(value) => url.setFilter({ view: value === 'attention' ? null : value })}
-          options={viewOptions(summary)}
-          allLabel={null}
-          className="max-md:col-span-2 md:w-52"
-        />
+      <SystemFilterBar
+        lead={
+          <FilterSelect
+            label="Show"
+            value={view}
+            onChange={(value) => url.setFilter({ view: value === 'attention' ? null : value })}
+            options={viewOptions(summary)}
+            allLabel={null}
+            className="min-w-0 max-md:flex-1 md:w-52"
+          />
+        }
+        activeCount={activeCount}
+        onClear={filtered ? clearFilters : undefined}
+      >
         <FilterSearch
           label="Search"
           value={url.get('q')}
@@ -208,11 +213,10 @@ export function AdminSystemAlertsView() {
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-admin-fg-muted">
-        {selectAll && (
-          <label className="flex min-h-10 cursor-pointer items-center gap-2 font-medium text-admin-fg md:hidden">
-            {selectAll}
+        {canSelect && (
+          <SelectAlertCheckbox {...selectAll} className="min-h-10 font-medium text-admin-fg before:inset-0 md:hidden">
             Select all
-          </label>
+          </SelectAlertCheckbox>
         )}
         <p ref={countRef} tabIndex={-1} className="tabular-nums outline-none">
           {summary ? <AlertCounts summary={summary} /> : query.error ? 'The counts could not be read.' : 'Counting alerts…'}

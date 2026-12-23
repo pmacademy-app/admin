@@ -4,8 +4,10 @@ import { AdminConsoleService } from '@/lib/admin/service'
 import { UsersWorkspace } from '@/components/admin/users/UsersWorkspace'
 import { parseUserFilters } from '@/lib/admin/users-aggregation'
 import { getUserProofSummary } from '@/lib/admin/user-proof-service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/users')
 
 const PAGE_SIZE = 25
 

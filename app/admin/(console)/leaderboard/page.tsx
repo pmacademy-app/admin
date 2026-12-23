@@ -3,8 +3,10 @@ import { AdminLeaderboardView } from '@/components/admin/achievements/AdminLeade
 import { parseWeek } from '@/components/admin/achievements/leaderboard-weeks'
 import { LeaderboardAdminService } from '@/lib/admin/leaderboard-admin-service'
 import { calculateWeekStart } from '@/lib/leaderboard'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/leaderboard')
 
 interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>

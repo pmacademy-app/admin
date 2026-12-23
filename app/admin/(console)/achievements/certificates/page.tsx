@@ -2,8 +2,10 @@ import React from 'react'
 import type { OpenCertificate } from '@/components/admin/achievements/CertificateDetailDrawer'
 import { CertificatesWorkspace } from '@/components/admin/achievements/CertificatesWorkspace'
 import { AchievementsService } from '@/lib/admin/achievements-service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/achievements/certificates')
 
 interface AdminCertificatesPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>

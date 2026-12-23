@@ -1,13 +1,13 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { AdminButton, adminButtonClass } from '@/components/admin/ui/AdminButton'
 import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { FELLOW_REQUEST_STATUS, NAME_UNKNOWN, statusText } from '@/components/admin/moderation/moderation-status'
 import { PersonCell } from '@/components/admin/moderation/PersonCell'
-import { useRowAction } from '@/components/admin/moderation/use-row-action'
+import { isOutOfDate, useRowAction } from '@/components/admin/moderation/use-row-action'
 import { FellowDeclineDialog } from '@/components/admin/users/FellowDeclineDialog'
 import { FellowRequestHistory } from '@/components/admin/users/FellowRequestHistory'
 import { FellowApproveDialog } from '@/components/admin/users/FellowTitleDialog'
@@ -96,26 +96,41 @@ export function FellowRequestsView({ requests, status, isLoading, refresh }: Fel
   const { busyId, run } = useRowAction(refresh)
   const [approving, setApproving] = useState<AdminFellowRequestItem | null>(null)
   const [declining, setDeclining] = useState<AdminFellowRequestItem | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  /** The pressed button leaves with its request, so the keyboard goes to the top of the list. */
+  const isDecided = useRef(false)
+  const finalFocus = () => (isDecided.current ? headingRef.current : null)
+
+  const ask = (open: (item: AdminFellowRequestItem) => void, item: AdminFellowRequestItem) => {
+    isDecided.current = false
+    open(item)
+  }
+
+  const decide = async (item: AdminFellowRequestItem, body: object, success: string) => {
+    const result = await run(item.id, apiPatch(`/api/admin/fellow-requests/${item.id}`, body), success)
+    isDecided.current = result.ok || isOutOfDate(result)
+    return result
+  }
 
   const approve = (item: AdminFellowRequestItem) =>
-    run(
-      item.id,
-      apiPatch(`/api/admin/fellow-requests/${item.id}`, { decision: 'approved' }),
+    decide(
+      item,
+      { decision: 'approved' },
       item.isFellow ? `The request is closed. ${item.userName} was a Fellow already.` : `${item.userName} is now a Fellow`
     )
 
   const decline = (item: AdminFellowRequestItem, reason: string) =>
-    run(
-      item.id,
-      apiPatch(`/api/admin/fellow-requests/${item.id}`, {
-        decision: 'rejected',
-        rejectionReason: reason || undefined,
-      }),
+    decide(
+      item,
+      { decision: 'rejected', rejectionReason: reason || undefined },
       `Declined. ${item.userName} is told.`
     )
 
   return (
     <>
+      <h2 ref={headingRef} tabIndex={-1} className="sr-only">
+        Fellow requests
+      </h2>
       <AdminDataTable
         columns={COLUMNS}
         data={requests}
@@ -145,7 +160,7 @@ export function FellowRequestsView({ requests, status, isLoading, refresh }: Fel
                   disabled={
                     (item.isPortfolioPublic === false && !item.isFellow) || busyId === item.id || isLoading
                   }
-                  onClick={() => setApproving(item)}
+                  onClick={() => ask(setApproving, item)}
                 >
                   Approve
                 </AdminButton>
@@ -155,7 +170,7 @@ export function FellowRequestsView({ requests, status, isLoading, refresh }: Fel
                     size="sm"
                     variant="ghost"
                     disabled={busyId === item.id || isLoading}
-                    onClick={() => setDeclining(item)}
+                    onClick={() => ask(setDeclining, item)}
                   >
                     Decline
                   </AdminButton>
@@ -171,8 +186,8 @@ export function FellowRequestsView({ requests, status, isLoading, refresh }: Fel
             : 'Choose another status to see more.'
         }
       />
-      <FellowApproveDialog request={approving} onClose={() => setApproving(null)} onApprove={approve} />
-      <FellowDeclineDialog request={declining} onClose={() => setDeclining(null)} onDecline={decline} />
+      <FellowApproveDialog request={approving} onClose={() => setApproving(null)} finalFocus={finalFocus} onApprove={approve} />
+      <FellowDeclineDialog request={declining} onClose={() => setDeclining(null)} finalFocus={finalFocus} onDecline={decline} />
     </>
   )
 }

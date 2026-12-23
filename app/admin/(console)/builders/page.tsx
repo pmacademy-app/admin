@@ -7,8 +7,10 @@ import {
   type BuilderDetailResult,
 } from '@/lib/admin/builders-service'
 import { getServerUser } from '@/lib/auth'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/builders')
 
 interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>

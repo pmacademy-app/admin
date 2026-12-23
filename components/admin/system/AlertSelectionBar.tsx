@@ -4,30 +4,43 @@ import React from 'react'
 import { Check, CheckCheck } from 'lucide-react'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { formatNumber } from '@/lib/admin/format'
+import { cn } from '@/lib/utils'
 
 export function SelectAlertCheckbox({
   label,
   checked,
   partly = false,
   onChange,
+  className,
+  children,
 }: {
+  /** Names the checkbox for screen readers. */
   label: string
   checked: boolean
   /** Some, not all, of the alerts are selected. */
   partly?: boolean
   onChange: () => void
+  className?: string
+  /** The text next to the checkbox. */
+  children?: React.ReactNode
 }) {
   return (
-    <input
-      type="checkbox"
-      aria-label={label}
-      checked={checked}
-      ref={(input) => {
-        if (input) input.indeterminate = partly
-      }}
-      onChange={onChange}
-      className="size-4 shrink-0 cursor-pointer accent-admin-accent"
-    />
+    // The box is 16 px. The area around it that also counts as a tap makes that 40.
+    <label
+      className={cn("relative flex cursor-pointer items-center gap-2 before:absolute before:-inset-3 before:content-['']", className)}
+    >
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        ref={(input) => {
+          if (input) input.indeterminate = partly
+        }}
+        onChange={onChange}
+        className="relative size-4 shrink-0 cursor-pointer accent-admin-accent"
+      />
+      {children}
+    </label>
   )
 }
 

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import {
   LayoutDashboard,
   Users,
@@ -27,7 +28,7 @@ export interface AdminNavItem {
   name: string
   href: string
   icon: LucideIcon
-  /** Pages below this one, for the header title. `*` stands for one variable path segment. */
+  /** Pages below this one, for the header and the browser title. `*` stands for one variable path segment. */
   pages?: ReadonlyArray<{ path: string; title: string }>
 }
 
@@ -171,3 +172,6 @@ export function getAdminBreadcrumb(pathname: string): AdminBreadcrumb {
   const groupSaysMore = group.items.length > 1 && group.label !== item.name
   return { title: item.name, parent: groupSaysMore ? { name: group.label } : undefined }
 }
+
+/** Names the browser tab like the navigation does. The root layout adds "Prodily Admin". */
+export const pageMetadata = (pathname: string): Metadata => ({ title: getAdminBreadcrumb(pathname).title })

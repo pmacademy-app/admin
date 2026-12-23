@@ -9,6 +9,7 @@ import { AdminInput, AdminSelect } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminModal } from '@/components/admin/ui/AdminModal'
 import { AdminUserMultiSelectPicker } from '@/components/admin/ui/AdminUserMultiSelectPicker'
+import { useShowProblem } from '@/components/admin/ui/use-show-problem'
 import { apiPost } from '@/lib/api/client'
 import { TEMPLATE_VARIABLE_CATALOG, TEMPLATE_VARIABLES } from '@/lib/admin/template-variables'
 
@@ -58,6 +59,7 @@ function SendForm({
   const [isChecked, setIsChecked] = React.useState(false)
   const [isSending, setIsSending] = React.useState(false)
   const [outcome, setOutcome] = React.useState<Outcome | null>(null)
+  const { formRef, showProblem } = useShowProblem()
 
   const needed = valuesNeeded(templateKey)
   const missing = (name: string) => (isChecked && !values[name]?.trim() ? 'Fill this in. The learner sees it.' : undefined)
@@ -71,7 +73,8 @@ function SendForm({
 
   const send = async () => {
     setIsChecked(true)
-    if (!picked || !isComplete || isSending) return
+    if (!picked || !isComplete) return showProblem()
+    if (isSending) return
     setIsSending(true)
     setOutcome(null)
     const result = await apiPost<{ message: string }>('/api/admin/emails/production-send', {
@@ -84,6 +87,7 @@ function SendForm({
     setIsSending(false)
     setOutcome({ ok: result.ok, message: result.ok ? result.data.message : result.error.message })
     if (result.ok) onSuccess?.()
+    else showProblem()
   }
 
   const isDone = outcome?.ok === true
@@ -92,6 +96,7 @@ function SendForm({
     <AdminModal
       open
       onClose={onClose}
+      bodyRef={formRef}
       busy={isSending}
       title="Send one email"
       description="A real email to one learner, from the learner site."

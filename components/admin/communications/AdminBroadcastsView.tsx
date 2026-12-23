@@ -12,7 +12,7 @@ import {
 import { emailName } from '@/components/admin/communications/automation-copy'
 import { SendResultDialog } from '@/components/admin/communications/SendResultDialog'
 import { broadcastStanding, emailOutcome, type SendOutcome } from '@/components/admin/communications/send-outcome'
-import { bulkSendDays } from '@/components/admin/communications/send-pace'
+import { bulkSendDays, isProbablySending } from '@/components/admin/communications/send-pace'
 import { people } from '@/components/admin/communications/send-problem'
 import {
   canContinue,
@@ -54,11 +54,22 @@ function sendLabelOf(message: StartedMessage, now: number): string | null {
   return null
 }
 
+/** Emails of a finished broadcast can wait in the queue for a while, so stopping can still help. */
+function mayStillWait({ status, completed_at, sent_count }: BroadcastRecord, now: number): boolean {
+  if (status !== 'completed' || !completed_at || sent_count === 0) return false
+  return now - Date.parse(completed_at) < (bulkSendDays(sent_count) + 1) * DAY_MS
+}
+
 /** The badge knows the others. */
-const statusBadgeOf = (message: StartedMessage, now: number) =>
-  message.status === 'paused'
-    ? { label: 'Stopped part way', tone: 'warning' as const }
-    : describeUnfinished(message, now)
+function statusBadgeOf(broadcast: BroadcastRecord, message: StartedMessage, now: number) {
+  if (message.status === 'paused') return { label: 'Stopped part way', tone: 'warning' as const }
+  const { status, completed_at, sent_count } = broadcast
+  // The panel cannot see each email here, so this is worded as the estimate it is.
+  if (status === 'completed' && completed_at && isProbablySending(sent_count, now - Date.parse(completed_at))) {
+    return { label: 'Probably still sending', tone: 'info' as const }
+  }
+  return describeUnfinished(message, now)
+}
 
 interface StopQuestion {
   broadcast: BroadcastRecord
@@ -106,17 +117,20 @@ function stopQuestionFor(broadcast: BroadcastRecord): StopQuestion {
   }
 }
 
-/** Emails of a finished broadcast can wait in the queue for a while, so stopping can still help. */
-function mayStillWait({ status, completed_at, sent_count }: BroadcastRecord, now: number): boolean {
-  if (status !== 'completed' || !completed_at) return false
-  return now - Date.parse(completed_at) < (bulkSendDays(sent_count) + 1) * DAY_MS
-}
-
 function whenOf(broadcast: BroadcastRecord): string {
   if (broadcast.status === 'scheduled') return `Goes out ${formatDateTime(broadcast.scheduled_at)}`
-  if (broadcast.completed_at) return `Finished ${formatDateTime(broadcast.completed_at)}`
+  // The end of the queueing. When the last email went out is not known here.
+  if (broadcast.completed_at) return `Queued ${formatDateTime(broadcast.completed_at)}`
   if (broadcast.started_at) return `Started ${formatDateTime(broadcast.started_at)}`
   return `Created ${formatDateTime(broadcast.created_at)}`
+}
+
+/** People of a broadcast that is over, but with no count for them. Nobody knows whether they got it. */
+function withoutRecord(broadcast: BroadcastRecord): number {
+  const { status, started_at, total_recipients, sent_count, skipped_count, failed_count } = broadcast
+  // One that was cancelled before it started reached nobody, so there is nothing to explain.
+  const isOver = status === 'completed' || (status === 'cancelled' && started_at !== null)
+  return isOver ? Math.max(0, (total_recipients ?? 0) - sent_count - skipped_count - failed_count) : 0
 }
 
 /** Emails put in the queue so far, with what did not make it. */
@@ -127,6 +141,7 @@ function Progress({ broadcast }: { broadcast: BroadcastRecord }) {
     status === 'completed' || status === 'cancelled'
       ? null
       : describeLeft(total_recipients, sent_count + skipped_count + failed_count)
+  const unknown = withoutRecord(broadcast)
   return (
     <div className="space-y-0.5 tabular-nums">
       <p className="text-admin-fg">
@@ -135,6 +150,7 @@ function Progress({ broadcast }: { broadcast: BroadcastRecord }) {
       {left && <p className="font-medium text-admin-warning">{left}</p>}
       {skipped_count > 0 && <p>{people(skipped_count)} left out</p>}
       {failed_count > 0 && <p className="text-admin-danger">{failed_count} failed</p>}
+      {unknown > 0 && <p className="font-medium text-admin-warning">No record for {people(unknown)}</p>}
     </div>
   )
 }
@@ -264,7 +280,7 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
           <AdminStatusBadge
             status={broadcast.status}
             className="max-w-none"
-            {...statusBadgeOf(startedOf(broadcast), now)}
+            {...statusBadgeOf(broadcast, startedOf(broadcast), now)}
           />
           <p className="text-admin-fg-muted">{whenOf(broadcast)}</p>
         </div>

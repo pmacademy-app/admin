@@ -23,10 +23,11 @@ import {
   type CapstoneDecision,
 } from '@/components/admin/moderation/capstone-visibility'
 import { CapstoneRubric } from '@/components/admin/moderation/CapstoneRubric'
+import { CapstoneText } from '@/components/admin/moderation/CapstoneText'
 import type { OpenCapstone } from '@/components/admin/moderation/ModerationWorkspace'
 import { capstoneStatus, capstoneWait, NAME_UNKNOWN } from '@/components/admin/moderation/moderation-status'
 import { FEEDBACK_ID, useCapstoneReview } from '@/components/admin/moderation/use-capstone-review'
-import type { ReviewDrafts } from '@/components/admin/moderation/use-review-drafts'
+import type { ReviewDrafts, ReviewNotice } from '@/components/admin/moderation/use-review-drafts'
 import { formatDate, formatNumber } from '@/lib/admin/format'
 import type { ModerationCapstoneRow } from '@/lib/admin/moderation-service'
 import { learnerUrl } from '@/lib/learner-url'
@@ -61,7 +62,7 @@ export function CapstoneReviewDrawer({
 }: CapstoneReviewDrawerProps) {
   const isLoaded = opened.id === capstoneId
   const capstone = isLoaded ? opened.capstone : null
-  const review = useCapstoneReview({ capstone, drafts, onDecided, refresh })
+  const review = useCapstoneReview({ isOpen: capstoneId !== null, capstone, drafts, onDecided, refresh })
   const [confirming, setConfirming] = useState<CapstoneDecision | null>(null)
   const canDecide = capstone?.status === 'submitted'
   const reach = capstone && capstoneReach(capstone)
@@ -125,73 +126,75 @@ export function CapstoneReviewDrawer({
           ) : undefined
         }
       >
-        {!isLoaded ? (
-          <div role="status" aria-label="Loading the capstone" className="space-y-3">
-            <AdminSkeleton className="h-5 w-48" />
-            <AdminSkeleton className="h-64 w-full" />
-          </div>
-        ) : opened.failed ? (
-          <AdminErrorState title="This capstone could not be loaded" onRetry={refresh} />
-        ) : !capstone ? (
-          <AdminEmptyState
-            icon={FileCheck2}
-            title="This capstone no longer exists"
-            description="The learner may have deleted their account."
-          />
-        ) : (
-          <div className="grid gap-6 lg:h-full lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-0">
-            <LearnerWork key={capstone.id} capstone={capstone} />
-            <div className="min-w-0 space-y-6 max-lg:border-t max-lg:border-admin-border max-lg:pt-5 lg:overflow-y-auto lg:pl-6 lg:pr-1">
-              {review.lastSaved && <AdminAlert announce {...review.lastSaved} />}
-              {review.notice && <AdminAlert announce {...review.notice} />}
-              {canDecide && reach ? (
-                <>
-                  {review.requirements.length > 0 && (
-                    <CapstoneRubric
-                      requirements={review.requirements}
-                      scores={review.scores}
-                      onScore={review.setScore}
-                      showMissing={review.scoresMissing}
-                      disabled={review.saving !== null}
-                    />
-                  )}
-                  <AdminField
-                    id={FEEDBACK_ID}
-                    label="Feedback"
-                    hint="The learner reads this. Needed when you ask for changes or reject."
-                    error={review.feedbackMissing ? 'Say what to change, or why it is rejected.' : undefined}
-                  >
-                    <AdminTextarea
-                      rows={6}
-                      maxLength={MAX_FEEDBACK}
-                      value={review.feedback}
-                      onChange={(event) => review.setFeedback(event.target.value)}
-                      readOnly={review.saving !== null}
-                    />
-                  </AdminField>
-                  <section aria-labelledby="capstone-effects" className="space-y-2">
-                    <h3 id="capstone-effects" className="text-sm font-semibold text-admin-fg">
-                      What each decision does
-                    </h3>
-                    <ul className="space-y-1.5 text-xs leading-relaxed text-admin-fg-muted">
-                      {DECISIONS.map((decision) => (
-                        <li key={decision} id={effectId(decision)}>
-                          <strong className="font-semibold text-admin-fg">{labels[decision]}</strong>{' '}
-                          {decisionEffect(decision, reach)}
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                </>
-              ) : (
-                <>
-                  <Outcome capstone={capstone} />
-                  {review.feedback.trim() && <UnsentFeedback feedback={review.feedback} />}
-                </>
-              )}
+        <div className="flex flex-col gap-4 lg:h-full">
+          {review.lastSaved && <ReviewMessage {...review.lastSaved} />}
+          {!isLoaded ? (
+            <div role="status" aria-label="Loading the capstone" className="space-y-3">
+              <AdminSkeleton className="h-5 w-48" />
+              <AdminSkeleton className="h-64 w-full" />
             </div>
-          </div>
-        )}
+          ) : opened.failed ? (
+            <AdminErrorState title="This capstone could not be loaded" onRetry={refresh} />
+          ) : !capstone ? (
+            <AdminEmptyState
+              icon={FileCheck2}
+              title="This capstone no longer exists"
+              description="The learner may have deleted their account."
+            />
+          ) : (
+            <div className="grid gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-0">
+              <LearnerWork key={capstone.id} capstone={capstone} />
+              <div className="min-w-0 space-y-6 max-lg:border-t max-lg:border-admin-border max-lg:pt-5 lg:overflow-y-auto lg:pl-6 lg:pr-1">
+                {review.notice && <ReviewMessage {...review.notice} />}
+                {canDecide && reach ? (
+                  <>
+                    {review.requirements.length > 0 && (
+                      <CapstoneRubric
+                        requirements={review.requirements}
+                        scores={review.scores}
+                        onScore={review.setScore}
+                        showMissing={review.scoresMissing}
+                        disabled={review.saving !== null}
+                      />
+                    )}
+                    <AdminField
+                      id={FEEDBACK_ID}
+                      label="Feedback"
+                      hint="The learner reads this. Needed when you ask for changes or reject."
+                      error={review.feedbackMissing ? 'Say what to change, or why it is rejected.' : undefined}
+                    >
+                      <AdminTextarea
+                        rows={6}
+                        maxLength={MAX_FEEDBACK}
+                        value={review.feedback}
+                        onChange={(event) => review.setFeedback(event.target.value)}
+                        readOnly={review.saving !== null}
+                      />
+                    </AdminField>
+                    <section aria-labelledby="capstone-effects" className="space-y-2">
+                      <h3 id="capstone-effects" className="text-sm font-semibold text-admin-fg">
+                        What each decision does
+                      </h3>
+                      <ul className="space-y-1.5 text-xs leading-relaxed text-admin-fg-muted">
+                        {DECISIONS.map((decision) => (
+                          <li key={decision} id={effectId(decision)}>
+                            <strong className="font-semibold text-admin-fg">{labels[decision]}</strong>{' '}
+                            {decisionEffect(decision, reach)}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  </>
+                ) : (
+                  <>
+                    <Outcome capstone={capstone} />
+                    {review.feedback.trim() && <UnsentFeedback feedback={review.feedback} />}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </AdminDrawer>
 
       <AdminConfirmDialog
@@ -207,13 +210,26 @@ export function CapstoneReviewDrawer({
   )
 }
 
+/** What became of the decision. The buttons stay in view while the rest scrolls, so this comes to them. */
+function ReviewMessage({ variant, title, description }: ReviewNotice) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [title])
+  return (
+    <div ref={ref}>
+      <AdminAlert announce variant={variant} title={title} description={description} />
+    </div>
+  )
+}
+
 function LearnerWork({ capstone }: { capstone: ModerationCapstoneRow }) {
   const ref = useRef<HTMLElement>(null)
   const reach = capstoneReach(capstone)
   const ReachIcon = reach.isLive === false ? Lock : Globe
-  // The buttons of the capstone before this one are gone, and the focus with them.
+  // The buttons of the capstone before this one are gone, so the focus is on the dialog or the page.
   useEffect(() => {
-    if (document.activeElement === document.body) ref.current?.focus()
+    if (document.activeElement?.contains(ref.current)) ref.current?.focus({ preventScroll: true })
   }, [])
 
   return (
@@ -250,9 +266,7 @@ function LearnerWork({ capstone }: { capstone: ModerationCapstoneRow }) {
         </p>
       )}
       {capstone.content.trim() ? (
-        <p className="max-w-prose whitespace-pre-wrap text-sm leading-relaxed text-admin-fg [overflow-wrap:anywhere]">
-          {capstone.content}
-        </p>
+        <CapstoneText text={capstone.content} />
       ) : (
         <p className="text-sm text-admin-fg-muted">The learner sent no text.</p>
       )}

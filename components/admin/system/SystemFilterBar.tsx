@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import { SlidersHorizontal } from 'lucide-react'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminSelect } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
@@ -16,16 +17,41 @@ export const FIELD_ROW = 'items-end [&_[aria-live]:empty]:-mt-1.5'
 
 /** The row of filters above a System or Builders list. */
 export function SystemFilterBar({
+  lead,
+  activeCount = 0,
   children,
   onClear,
 }: {
+  /** The filter that stays in view on a phone. With it, the others go behind a "Filters" button there. */
+  lead?: React.ReactNode
+  /** How many of the filters behind that button are set. */
+  activeCount?: number
   children: React.ReactNode
   /** Shown while a filter is set. */
   onClear?: () => void
 }) {
+  const [isOpen, setIsOpen] = React.useState(false)
+  const panelId = React.useId()
+
   return (
     <div role="search" className={cn('grid grid-cols-2 gap-3 md:flex md:flex-wrap', FIELD_ROW)}>
-      {children}
+      {lead && (
+        <div className="col-span-2 flex items-end gap-3 md:contents">
+          {lead}
+          <AdminButton
+            icon={SlidersHorizontal}
+            aria-expanded={isOpen}
+            aria-controls={panelId}
+            onClick={() => setIsOpen((open) => !open)}
+            className="shrink-0 md:hidden"
+          >
+            {activeCount > 0 ? `Filters (${activeCount})` : 'Filters'}
+          </AdminButton>
+        </div>
+      )}
+      <div id={panelId} className={cn('contents', lead && !isOpen && 'max-md:hidden')}>
+        {children}
+      </div>
       {onClear && (
         <AdminButton variant="ghost" className="max-md:col-span-2" onClick={onClear}>
           Clear filters

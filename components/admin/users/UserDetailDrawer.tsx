@@ -12,6 +12,7 @@ import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminSectionSkeleton, AdminSkeleton } from '@/components/admin/ui/AdminSkeleton'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { AdminTabPanel, AdminTabs } from '@/components/admin/ui/AdminTabs'
+import { goalLabel } from '@/components/admin/users/goal-labels'
 import { UserAccountTab } from '@/components/admin/users/UserAccountTab'
 import { UserAchievementsTab } from '@/components/admin/users/UserAchievementsTab'
 import { UserActivityTimeline } from '@/components/admin/users/UserActivityTimeline'
@@ -142,7 +143,7 @@ function UserDetail({
         <UserProofPanel proof={proof} />
         {user.goal && (
           <AdminSection title="Goal">
-            <p className="text-sm text-admin-fg">{user.goal}</p>
+            <p className="text-sm text-admin-fg [overflow-wrap:anywhere]">{goalLabel(user.goal)}</p>
           </AdminSection>
         )}
         <AdminSection title="Recent activity" meta={user.activity.length === ACTIVITY_LIMIT && `Latest ${ACTIVITY_LIMIT}`}>

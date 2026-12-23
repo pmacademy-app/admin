@@ -4,7 +4,7 @@
 
 import * as React from 'react'
 import { act } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { all, button, cleanup, click, one, render } from './helpers/dom'
 import { capstone, pageOf } from './helpers/moderation-fixtures'
 
@@ -62,6 +62,8 @@ const show = (list: ModerationCapstoneRow[], opened: ModerationCapstoneRow | nul
 }
 
 const drawer = () => one('[role="dialog"]')
+/** What the drawer says about the decision that was just saved. */
+const savedText = () => one('[role="dialog"] [role="status"]').textContent
 const question = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
 const confirmButton = () => all<HTMLButtonElement>('[role="alertdialog"] button').at(-1)!
 const feedbackBox = () => one<HTMLTextAreaElement>('textarea')
@@ -112,7 +114,7 @@ describe('what a decision does to the public page', () => {
 
     apiPost.mockResolvedValue(saved({ isPublic: false }))
     await click(confirmButton())
-    expect(toast.mock.calls[0][0]).toContain('It is no longer public.')
+    expect(savedText()).toContain('It is no longer public.')
   })
 
   it.each(['Reject', 'Ask for changes'])('%s says that a private capstone stays private', async (decision) => {
@@ -122,7 +124,7 @@ describe('what a decision does to the public page', () => {
     await click(button(decision))
     expect(question()?.textContent).toContain('It stays private.')
     await click(confirmButton())
-    expect(toast.mock.calls[0][0]).toContain('It stays private.')
+    expect(savedText()).toContain('It stays private.')
   })
 
   it('asks before an approval publishes what the learner kept private', async () => {
@@ -136,7 +138,7 @@ describe('what a decision does to the public page', () => {
 
     await click(confirmButton())
     expect(apiPost.mock.calls[0][1]).toMatchObject({ action: 'approve' })
-    expect(toast).toHaveBeenCalledWith('Approved Learner a’s capstone. It is public now.', 'success')
+    expect(savedText()).toBe('Approved Learner a’s capstone. It is public now.')
   })
 
   it('does not promise to publish when there is no public portfolio', async () => {
@@ -146,7 +148,7 @@ describe('what a decision does to the public page', () => {
     await scoreEverything()
     await click(button('Approve'))
     expect(question()).toBeNull()
-    expect(toast).toHaveBeenCalledWith('Approved Learner a’s capstone', 'success')
+    expect(savedText()).toBe('Approved Learner a’s capstone')
   })
 
   it('says when it does not know whether the capstone is public', async () => {
@@ -168,7 +170,7 @@ describe('what a decision does to the public page', () => {
     await writeFeedback('Needs evidence.')
     await click(button('Reject'))
     await click(confirmButton())
-    expect(toast.mock.calls[0][0]).not.toContain('no longer public')
+    expect(drawer().textContent).not.toContain('no longer public')
     const notice = one('[role="dialog"] [role="alert"]').textContent
     expect(notice).toContain('up to an hour')
     // Two things went wrong, and both are said.
@@ -188,6 +190,63 @@ describe('what a decision does to the public page', () => {
     const rows = all('tbody tr').map((el) => el.textContent)
     expect(rows[0]).toContain('Public now')
     expect(rows[1]).not.toContain('Public now')
+  })
+})
+
+describe('after a decision', () => {
+  const list = [capstone('a'), capstone('b')]
+  const approve = async () => {
+    await scoreEverything()
+    await click(button('Approve'))
+  }
+
+  it('says so above the next capstone, not in a message that covers its buttons', async () => {
+    await show(list, list[0])
+    await approve()
+    await show([list[1]], list[1])
+    expect(drawer().textContent).toContain('Work b')
+    expect(savedText()).toBe('Approved Learner a’s capstone')
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('no longer says so once the drawer was closed', async () => {
+    await show(list, list[0])
+    await approve()
+    await show([list[1]], list[1])
+    await show([list[1]], null)
+    await show([list[1]], list[1])
+    expect(drawer().textContent).not.toContain('Approved Learner a')
+  })
+
+  it('shows a decision that failed, and moves it into view', async () => {
+    const shown = vi.fn()
+    Element.prototype.scrollIntoView = function () {
+      shown(this.textContent)
+    }
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, 'scrollIntoView'))
+    apiPost.mockResolvedValue(refused(500))
+    await show(list, list[0])
+    await approve()
+    expect(one('[role="dialog"] [role="alert"]').textContent).toContain('The review was not saved')
+    expect(shown).toHaveBeenLastCalledWith(expect.stringContaining('The review was not saved'))
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('puts the keyboard on the work of the next capstone', async () => {
+    await show(list, list[0])
+    await scoreEverything()
+    button('Approve').focus()
+    await click(button('Approve'))
+    // The address changes before the server has read the next one.
+    nav.query = 'tab=capstones&capstone=b'
+    await render(
+      <ModerationWorkspace
+        data={{ tab: 'capstones', list: pageOf(list), open: { id: 'a', capstone: list[0], failed: false } }}
+        waiting={{}}
+      />
+    )
+    await show([list[1]], list[1])
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('What Learner b sent')
   })
 })
 

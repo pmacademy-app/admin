@@ -2,8 +2,10 @@ import React from 'react'
 import { AnalyticsService } from '@/lib/admin/analytics-service'
 import { AnalyticsWorkspace } from '@/components/admin/analytics/AnalyticsWorkspace'
 import type { AdminAnalyticsTab, AdminDateRangeKey } from '@/lib/admin/types'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/analytics')
 
 /** Known tabs. `?tab=` is validated against this so cache keys stay bounded. */
 const ANALYTICS_TABS = ['overview', 'learners', 'learning', 'engagement', 'outcomes', 'growth'] as const satisfies readonly AdminAnalyticsTab[]

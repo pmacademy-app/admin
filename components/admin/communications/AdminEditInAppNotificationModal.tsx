@@ -15,6 +15,7 @@ import type { FormErrors } from '@/components/admin/communications/SendWizard'
 import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminModal } from '@/components/admin/ui/AdminModal'
+import { useShowProblem } from '@/components/admin/ui/use-show-problem'
 import { apiPatch } from '@/lib/api/client'
 import type { InAppBroadcastItem, InAppCategory } from '@/lib/admin/in-app-manager-service'
 import { toDateTimeLocalValue } from '@/lib/admin/format'
@@ -40,8 +41,10 @@ function EditForm({
   const [errors, setErrors] = React.useState<FormErrors<NoteField | 'time'>>({})
   const [failure, setFailure] = React.useState<string | null>(null)
   const [isSaving, setIsSaving] = React.useState(false)
+  const { formRef, showProblem } = useShowProblem()
 
   const isTimed = note.status === 'scheduled' || note.status === 'paused'
+  const isWaiting = isTimed || note.status === 'draft'
   const isDelivered = note.totalDelivered > 0
 
   const save = async () => {
@@ -50,17 +53,21 @@ function EditForm({
     const moved = isMoved ? readFutureTime(time) : null
     if (moved?.error) found.time = moved.error
     setErrors(found)
-    if (Object.keys(found).length > 0 || isSaving) return
+    if (Object.keys(found).length > 0) return showProblem()
+    if (isSaving) return
 
     setIsSaving(true)
     setFailure(null)
     const result = await apiPatch<unknown>(`${NOTE_ROUTE}/${note.id}`, {
       ...noteContentBody(content),
       ...(moved?.iso ? { scheduledAt: moved.iso } : {}),
+      // Not once it is going out: the server can save it, fail to update the inboxes and ask for a second save.
+      ...(isWaiting ? { expectedUpdatedAt: note.updatedAt } : {}),
     })
     setIsSaving(false)
     if (!result.ok) {
       setFailure(result.error.message)
+      showProblem()
       return
     }
     onSaved(isDelivered ? `Saved. ${people(note.totalDelivered)} now see the new text.` : 'Changes saved.')
@@ -71,6 +78,7 @@ function EditForm({
     <AdminModal
       open
       onClose={onClose}
+      bodyRef={formRef}
       busy={isSaving}
       title={isDelivered ? 'Correct this note' : 'Edit note'}
       footer={

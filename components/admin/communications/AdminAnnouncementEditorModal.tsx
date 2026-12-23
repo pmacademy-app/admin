@@ -20,6 +20,7 @@ import { AdminModal } from '@/components/admin/ui/AdminModal'
 import { AdminToggle } from '@/components/admin/ui/AdminToggle'
 import { AdminUserMultiSelectPicker } from '@/components/admin/ui/AdminUserMultiSelectPicker'
 import { ADMIN_TONES } from '@/components/admin/ui/tones'
+import { useShowProblem } from '@/components/admin/ui/use-show-problem'
 import { apiPatch, apiPost } from '@/lib/api/client'
 import type { AnnouncementType, SystemAnnouncementItem } from '@/lib/admin/announcements-service'
 import { cn } from '@/lib/utils'
@@ -210,12 +211,14 @@ function EditorForm({
   const [errors, setErrors] = React.useState<AnnouncementErrors>({})
   const [failure, setFailure] = React.useState<string | null>(null)
   const [isSaving, setIsSaving] = React.useState(false)
+  const { formRef, showProblem } = useShowProblem()
   const { close, question } = useCloseGuard(JSON.stringify(form) !== JSON.stringify(original), onClose)
 
   const save = async () => {
     const found = checkAnnouncement(form, original)
     setErrors(found)
-    if (Object.keys(found).length > 0 || isSaving) return
+    if (Object.keys(found).length > 0) return showProblem()
+    if (isSaving) return
 
     setIsSaving(true)
     setFailure(null)
@@ -226,6 +229,7 @@ function EditorForm({
     setIsSaving(false)
     if (!result.ok) {
       setFailure(result.error.message)
+      showProblem()
       return
     }
     onSaved([SAVED_TEXT[form.timing], result.data.notice].filter(Boolean).join(' '))
@@ -246,6 +250,7 @@ function EditorForm({
       <AdminModal
         open
         onClose={close}
+        bodyRef={formRef}
         busy={isSaving}
         size="lg"
         title={announcement ? 'Edit announcement' : 'New announcement'}

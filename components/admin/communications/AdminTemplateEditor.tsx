@@ -20,6 +20,7 @@ import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
+import { useShowProblem } from '@/components/admin/ui/use-show-problem'
 import { apiPatch, type ApiResult } from '@/lib/api/client'
 import type { AdminTemplateDetail } from '@/lib/admin/communications-service'
 
@@ -64,6 +65,8 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
   const [isPublishing, setIsPublishing] = React.useState(false)
   const [testing, setTesting] = React.useState<TestTarget | null>(null)
   const [pausing, setPausing] = React.useState<PauseTarget | null>(null)
+  const { formRef, showProblem } = useShowProblem()
+  const htmlRef = React.useRef<HTMLTextAreaElement>(null)
 
   const isLocked = detail.isCritical
   const isEdited = text.subject !== base.subject || text.html !== base.html
@@ -82,10 +85,18 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
   }
   if (isOutdated && !isEdited) openLatest()
 
+  /** The question about the newer version goes away with its buttons, so the keyboard moves on. */
+  const settleVersion = (choose: () => void) => () => {
+    choose()
+    htmlRef.current?.focus()
+  }
+
   const isComplete = () => {
     const found = checkTemplateText(text)
     setErrors(found)
-    return Object.keys(found).length === 0
+    if (Object.keys(found).length === 0) return true
+    showProblem()
+    return false
   }
 
   const save = async (status: SaveStatus) => {
@@ -133,7 +144,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
   }
 
   return (
-    <div className="space-y-6">
+    <div ref={formRef} className="space-y-6">
       <AdminPageHeader
         title={detail.name}
         description={detail.trigger}
@@ -185,10 +196,10 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
           description={`Someone saved version ${latest.version} after you opened this page, so your text is not saved. Loading that version replaces your text. If you keep yours, you can save it as the next version.`}
           action={
             <div className="flex flex-wrap gap-2">
-              <AdminButton size="sm" onClick={openLatest}>
+              <AdminButton size="sm" onClick={settleVersion(openLatest)}>
                 Load the newer version
               </AdminButton>
-              <AdminButton size="sm" variant="ghost" onClick={() => setBase(latest)}>
+              <AdminButton size="sm" variant="ghost" onClick={settleVersion(() => setBase(latest))}>
                 Keep my text
               </AdminButton>
             </div>
@@ -234,7 +245,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
           )
         }
       >
-        <TemplateFields text={text} onChange={setText} errors={errors} readOnly={isLocked} wide />
+        <TemplateFields text={text} onChange={setText} errors={errors} readOnly={isLocked} htmlRef={htmlRef} wide />
       </AdminSection>
 
       <AdminSendTestEmailModal target={testing} onClose={() => setTesting(null)} />

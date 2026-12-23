@@ -7,8 +7,10 @@ import { asDigestDb } from '@/lib/admin/security-digest/db'
 import { loadDigestPageData, type DigestPageData } from '@/lib/admin/security-digest/read'
 import { getAdminTimezone, isValidDay, localDay, previousDay } from '@/lib/admin/security-digest/time'
 import { createServiceRoleClient } from '@/lib/supabase'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/security')
 
 interface PageProps {
   searchParams: Promise<{ day?: string }>

@@ -43,12 +43,21 @@ export interface TemplateFieldsProps {
   readOnly?: boolean
   /** Puts the preview beside the HTML on a wide screen. */
   wide?: boolean
+  htmlRef?: React.RefObject<HTMLTextAreaElement | null>
 }
 
 /** Subject and HTML of an email, with a live preview and a way to insert personal values. */
-export function TemplateFields({ text, onChange, errors, readOnly = false, wide = false }: TemplateFieldsProps) {
+export function TemplateFields({
+  text,
+  onChange,
+  errors,
+  readOnly = false,
+  wide = false,
+  htmlRef: givenHtmlRef,
+}: TemplateFieldsProps) {
   const subjectRef = React.useRef<HTMLInputElement>(null)
-  const htmlRef = React.useRef<HTMLTextAreaElement>(null)
+  const ownHtmlRef = React.useRef<HTMLTextAreaElement>(null)
+  const htmlRef = givenHtmlRef ?? ownHtmlRef
   const [target, setTarget] = React.useState<keyof TemplateText>('html')
   const unknown = unknownNames(text)
 

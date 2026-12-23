@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { all, button, cleanup, click, deferred, one, render } from './helpers/dom'
+import { all, button, cleanup, click, deferred, one, render, wait } from './helpers/dom'
 import { capstone, feedback, fellowRequest, portfolio, testimonial } from './helpers/moderation-fixtures'
 
 // Every decision says what happened, reads the list again after a success, and also when the
@@ -321,6 +321,34 @@ describe('Fellow requests', () => {
     expect(apiPatch).toHaveBeenCalledWith('/api/admin/fellow-requests/r1', { decision: 'approved' })
     expect(toast).toHaveBeenCalledWith('Learner r1 is now a Fellow', 'success')
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  describe('the keyboard', () => {
+    const focused = () => document.activeElement
+    const decide = async (name: 'Approve' | 'Decline') => {
+      await render(<FellowRequestsView requests={[fellowRequest('r1'), fellowRequest('r2')]} {...view} />)
+      button(name).focus()
+      await click(button(name))
+    }
+
+    it.each(['Approve', 'Decline'] as const)('stays with the list after “%s”, also when it is read again', async (name) => {
+      await decide(name)
+      await confirm()
+      await wait()
+      await render(<FellowRequestsView requests={[fellowRequest('r1'), fellowRequest('r2')]} {...view} isLoading />)
+      await render(<FellowRequestsView requests={[fellowRequest('r2')]} {...view} />)
+      expect(focused()?.matches('h2')).toBe(true)
+      expect(focused()?.textContent).toBe('Fellow requests')
+      await render(<FellowRequestsView requests={[]} {...view} />)
+      expect(focused()?.matches('h2')).toBe(true)
+    })
+
+    it('goes back to the button when nothing was decided', async () => {
+      await decide('Approve')
+      await click(button('Cancel'))
+      await wait()
+      expect(focused()).toBe(button('Approve'))
+    })
   })
 
   it('says how many requirements are missing before an approval', async () => {

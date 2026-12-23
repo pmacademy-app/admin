@@ -6,6 +6,7 @@ import { AdminSelect } from '@/components/admin/ui/AdminControls'
 import { AdminDateFilter } from '@/components/admin/ui/AdminDateFilter'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { CheckChips, type ChoiceOption } from '@/components/admin/communications/Choices'
+import { GOALS } from '@/components/admin/users/goal-labels'
 import type { AdminUserFilters } from '@/lib/admin/types'
 
 /** The answers of the learner site's onboarding. The values are stored, so they cannot change here. */
@@ -14,13 +15,6 @@ const EXPERIENCE: ChoiceOption<string>[] = [
   { value: 'learning', label: 'Learning PM' },
   { value: 'working', label: 'Working in product' },
   { value: 'experienced', label: 'Experienced PM' },
-]
-const GOALS: ChoiceOption<string>[] = [
-  { value: 'become_pm', label: 'Become a PM' },
-  { value: 'transition_pm', label: 'Move into PM' },
-  { value: 'grow_career', label: 'Grow in a PM career' },
-  { value: 'build_skills', label: 'Build practical skills' },
-  { value: 'explore_pm', label: 'Explore PM' },
 ]
 const TOPICS: ChoiceOption<string>[] = [
   { value: 'discovery', label: 'Discovery' },

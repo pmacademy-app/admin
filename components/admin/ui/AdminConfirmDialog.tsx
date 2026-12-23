@@ -50,6 +50,10 @@ export interface AdminConfirmDialogProps {
   children?: React.ReactNode
   /** Keeps the confirm button off, for example until a field in `children` is filled. */
   confirmDisabled?: boolean
+  /** Starts on Cancel, not on the first field. For a field that can come and go while the dialog opens. */
+  initialFocus?: 'cancel'
+  /** Gets focus on closing, for when the button that asked is gone by then. `null` returns to it. */
+  finalFocus?: () => HTMLElement | null
 }
 
 /** Asks before an action that is hard to undo. Enter in a field confirms, Escape cancels. */
@@ -67,8 +71,11 @@ export function AdminConfirmDialog({
   onCancel,
   children,
   confirmDisabled = false,
+  initialFocus,
+  finalFocus,
 }: AdminConfirmDialogProps) {
   const formId = React.useId()
+  const cancelRef = React.useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [typed, setTyped] = React.useState('')
@@ -131,11 +138,14 @@ export function AdminConfirmDialog({
       title={title}
       description={description}
       busy={busy}
+      initialFocus={initialFocus === 'cancel' ? cancelRef : undefined}
+      finalFocus={finalFocus}
       className="sm:max-w-md"
       bodyClassName={hasBody ? undefined : 'hidden'}
       footer={
         <>
           <AdminButton
+            ref={cancelRef}
             disabled={busy}
             onClick={() => {
               onCancel?.()

@@ -44,9 +44,16 @@ export function ContactMessageView({
   onSaveNotes,
 }: ContactMessageViewProps) {
   const headingRef = React.useRef<HTMLHeadingElement>(null)
+  const notesRef = React.useRef<HTMLTextAreaElement>(null)
 
   // Opening a message replaces the list on a phone, so the focus has to follow.
   React.useEffect(() => headingRef.current?.focus(), [])
+
+  /** For a button that goes off or away when it is pressed, which would drop the keyboard. */
+  const thenToNotes = (action: () => void) => () => {
+    action()
+    notesRef.current?.focus()
+  }
 
   return (
     <article className="min-w-0 rounded-xl border border-admin-border bg-admin-surface shadow-card">
@@ -116,16 +123,21 @@ export function ContactMessageView({
                 </div>
               }
               action={
-                <AdminButton size="sm" onClick={notes.discard}>
+                <AdminButton size="sm" onClick={thenToNotes(notes.discard)}>
                   Use their notes
                 </AdminButton>
               }
             />
           )}
           <AdminField label="Notes" hint="Only visible in this console.">
-            <AdminTextarea value={notes.text} maxLength={5000} onChange={(event) => notes.write(event.target.value)} />
+            <AdminTextarea
+              ref={notesRef}
+              value={notes.text}
+              maxLength={5000}
+              onChange={(event) => notes.write(event.target.value)}
+            />
           </AdminField>
-          <AdminButton size="sm" disabled={isSaving || !notes.isUnsaved} onClick={onSaveNotes}>
+          <AdminButton size="sm" disabled={isSaving || !notes.isUnsaved} onClick={thenToNotes(onSaveNotes)}>
             Save notes
           </AdminButton>
         </div>

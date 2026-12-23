@@ -5,7 +5,11 @@ import { Send } from 'lucide-react'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import { emailName } from '@/components/admin/communications/automation-copy'
+import { CONTACT_STATUSES } from '@/components/admin/communications/contact-message'
+import { EMAIL_STATUSES } from '@/components/admin/communications/email-status'
 import { SendProductionEmailModal } from '@/components/admin/communications/SendProductionEmailModal'
+import { statusText } from '@/components/admin/moderation/moderation-status'
 import { RecordList, RecordRow } from '@/components/admin/users/detail-rows'
 import { formatDateTime, humanizeKey } from '@/lib/admin/format'
 import type { AdminUserDetail } from '@/lib/admin/types'
@@ -14,8 +18,11 @@ import type { AdminUserDetail } from '@/lib/admin/types'
 const READ_LIMIT = 20
 const latest = (items: unknown[]) => items.length === READ_LIMIT && `Latest ${READ_LIMIT}`
 
-/** `achievement.badge_earned` reads "Badge earned". */
-const emailName = (templateKey: string) => humanizeKey(templateKey.split('.').pop())
+/** In the words of the Communications page. */
+function Status({ known, status }: { known: Parameters<typeof statusText>[0]; status: string }) {
+  const { label, tone } = statusText(known, status)
+  return <AdminStatusBadge status={status} label={label} tone={tone} />
+}
 
 export function UserMessagesTab({ user }: { user: AdminUserDetail }) {
   const { emails, notifications, contacts } = user.communications
@@ -38,7 +45,7 @@ export function UserMessagesTab({ user }: { user: AdminUserDetail }) {
           <RecordList>
             {emails.map((email) => (
               <RecordRow key={email.id} title={emailName(email.templateKey)}>
-                <AdminStatusBadge status={email.status} />
+                <Status known={EMAIL_STATUSES} status={email.status} />
                 {formatDateTime(email.createdAt)}
               </RecordRow>
             ))}
@@ -68,7 +75,7 @@ export function UserMessagesTab({ user }: { user: AdminUserDetail }) {
           <RecordList>
             {contacts.map((contact) => (
               <RecordRow key={contact.id} title={contact.subject} detail={humanizeKey(contact.category)}>
-                <AdminStatusBadge status={contact.status} />
+                <Status known={CONTACT_STATUSES} status={contact.status} />
                 {formatDateTime(contact.createdAt)}
               </RecordRow>
             ))}

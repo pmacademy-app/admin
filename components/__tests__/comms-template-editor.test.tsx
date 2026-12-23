@@ -136,6 +136,13 @@ describe('AdminTemplateEditor', () => {
       expect(lastBody()).toMatchObject({ subjectLine: 'Mine', expectedVersion: 3 })
     })
 
+    it.each(['Keep my text', 'Load the newer version'])('goes to the text after “%s”', async (choice) => {
+      await saveAnOldCopy()
+      button(choice).focus()
+      await click(button(choice))
+      expect(document.activeElement).toBe(html())
+    })
+
     it('closes the question about publishing, so the choice is in view', async () => {
       api.apiPatch.mockResolvedValue(refused('CONTENT_CHANGED', 'Someone else saved a newer version.', { version: 3 }))
       await show(detail())

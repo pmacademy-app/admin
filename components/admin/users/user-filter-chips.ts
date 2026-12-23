@@ -1,3 +1,4 @@
+import { goalLabel } from '@/components/admin/users/goal-labels'
 import { formatDateKey } from '@/lib/admin/format'
 import type { AdminUserFilters } from '@/lib/admin/types'
 import { getLevelTitle } from '@/lib/xp/xp'
@@ -41,7 +42,7 @@ export function userFilterChips(filters: AdminUserFilters): UserFilterChip[] {
   if (rest.verification)
     add(rest.verification === 'verified' ? 'Confirmed their email' : 'Did not confirm their email', 'verification')
   if (rest.experienceLevels?.length) add(`Experience: ${rest.experienceLevels.join(', ')}`, 'experienceLevels')
-  if (rest.goals?.length) add(`Goal: ${rest.goals.join(', ')}`, 'goals')
+  if (rest.goals?.length) add(`Goal: ${rest.goals.map(goalLabel).join(', ')}`, 'goals')
   if (rest.topics?.length) add(`Topics: ${rest.topics.join(', ')}`, 'topics')
   if (rest.learningPreference) add(`Learns by: ${rest.learningPreference}`, 'learningPreference')
   if (rest.marketingEmailOptIn) add('Agreed to marketing email', 'marketingEmailOptIn')

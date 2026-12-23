@@ -222,6 +222,66 @@ describe('AdminInAppNotificationView', () => {
     expect(pageText()).toContain('Delivered to 1,290 people')
   })
 
+  it('has the keyboard on Cancel, also when it was counted before', async () => {
+    api.apiPost.mockResolvedValue(ok({ count: 1301 }))
+    await show(note({}))
+    const openDialog = async () => {
+      const opener = buttonIn(rowOf('Flow note'), 'Send now')
+      opener.focus()
+      await click(opener)
+      await wait(40)
+    }
+    await openDialog()
+    await click(button('Cancel'))
+    await wait(20)
+
+    await openDialog()
+    expect(field('Type 1301 to confirm')).toBeTruthy()
+    expect(document.activeElement).toBe(button('Cancel'))
+  })
+
+  describe('editing', () => {
+    const saved = () => api.apiPatch.mock.calls.map(([, body]) => body as Record<string, unknown>)
+    const edit = async (over: Partial<InAppBroadcastItem>) => {
+      await show(note(over))
+      await click(buttonIn(rowOf('Flow note'), 'Edit'))
+      await type(field('Title'), 'My new title')
+      await click(button('Save changes'))
+      await wait()
+    }
+
+    it.each(['draft', 'scheduled', 'paused'] as const)(
+      'does not write over the change of another admin (%s), and keeps what was typed',
+      async (status) => {
+        api.apiPatch.mockResolvedValue(refused('CONTENT_CHANGED', 'This notification changed after you opened it.'))
+        await edit({ status, scheduledAt: status === 'draft' ? null : '2027-01-05T06:00:00.000Z' })
+        expect(saved()).toEqual([
+          expect.objectContaining({ title: 'My new title', expectedUpdatedAt: '2026-12-23T05:00:00.000Z' }),
+        ])
+        expect(pageText()).toContain('This notification changed after you opened it.')
+        expect(field('Title').value).toBe('My new title')
+      }
+    )
+
+    // The first save changes `updatedAt`, so naming the old one would refuse the second save the server asks for.
+    it.each([
+      ['delivered', { status: 'completed', totalDelivered: 40 }],
+      ['going out, nobody has it yet', { status: 'sending', totalTargeted: 40 }],
+    ] as const)('can save a note again when the inboxes were not updated: %s', async (_name, over) => {
+      api.apiPatch.mockResolvedValueOnce(refused('INBOX_NOT_UPDATED', 'Save it again in a minute.'))
+      await edit(over)
+      expect(pageText()).toContain('Save it again in a minute.')
+      await click(button('Save changes'))
+      await wait()
+      expect(saved()).toHaveLength(2)
+      for (const body of saved()) {
+        expect(body.title).toBe('My new title')
+        expect(body).not.toHaveProperty('expectedUpdatedAt')
+      }
+      expect(hasButton('Save changes')).toBe(false)
+    })
+  })
+
   it('offers to continue a note that stopped part way', async () => {
     await show(note({ status: 'sending', totalTargeted: 300, totalDelivered: 100 }))
     expect(rowOf('Flow note').textContent).toContain('Stopped part way')

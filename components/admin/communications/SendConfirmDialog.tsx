@@ -152,6 +152,8 @@ export function SendConfirmDialog<Data, Item extends SavedMessage>({
       confirmLabel={unsure ? 'Check again' : confirmLabel(who)}
       confirmText={needsTyping ? String(total) : undefined}
       confirmDisabled={!total || refused !== null}
+      // The field to type the number in comes and goes with the count, so it is no place to start.
+      initialFocus="cancel"
       onConfirm={handleConfirm}
     >
       <dl className="divide-y divide-admin-border rounded-lg border border-admin-border text-sm">

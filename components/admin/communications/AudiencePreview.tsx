@@ -27,13 +27,14 @@ export function AudiencePreview({
 }) {
   const settled = useSettled(request)
   const isCurrent = JSON.stringify(settled) === JSON.stringify(request)
-  const { count, isFailed, retry } = useAudienceCount(settled)
-  const { sample, isFailed: isSampleFailed, retry: retrySample } = useAudienceSample(settled)
+  // Without a question in between, filters that are put back would show their old number again.
+  const asked = isCurrent ? settled : null
+  const { count: shown, isFailed, retry } = useAudienceCount(asked)
+  const { sample, isFailed: isSampleFailed, retry: retrySample } = useAudienceSample(asked)
 
   if (!request) return null
-  const shown = isCurrent ? count : null
 
-  if (isFailed && isCurrent) {
+  if (isFailed) {
     return <AdminLoadWarning message="The number of people could not be read." onRetry={retry} />
   }
 
@@ -56,9 +57,9 @@ export function AudiencePreview({
 
       {shown !== 0 && (
         <div className="mt-3 border-t border-admin-border pt-3">
-          {isSampleFailed && isCurrent ? (
+          {isSampleFailed ? (
             <AdminLoadWarning message="Example people could not be read." onRetry={retrySample} />
-          ) : sample && isCurrent ? (
+          ) : sample ? (
             <>
               <p className="text-xs font-medium text-admin-fg-muted">
                 {shown !== null && shown > sample.length ? `${sample.length} of them` : 'Who they are'}

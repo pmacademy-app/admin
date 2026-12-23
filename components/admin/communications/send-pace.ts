@@ -13,9 +13,24 @@ export const BULK_PACE = `about ${BULK_PER_RUN} every ${RUN_MINUTES} minutes and
 /** Whole days it takes to send this many. */
 export const bulkSendDays = (count: number) => Math.ceil(count / BULK_PER_DAY)
 
+const DAY_MINUTES = 24 * 60
+
+/** How long it takes to send this many when nothing else waits in front of them. */
+const sendMinutes = (count: number) =>
+  count > BULK_PER_DAY ? bulkSendDays(count) * DAY_MINUTES : Math.ceil(count / BULK_PER_RUN) * RUN_MINUTES
+
+/**
+ * Whether emails queued that long ago are probably still going out. A guess from the pace, with room
+ * for a delay: twice the time, but never more than a day extra.
+ */
+export function isProbablySending(count: number, queuedMsAgo: number): boolean {
+  const minutes = sendMinutes(count)
+  return queuedMsAgo < (minutes + Math.min(minutes, DAY_MINUTES)) * 60_000
+}
+
 function describeDuration(count: number): string {
   if (count > BULK_PER_DAY) return pluralize(bulkSendDays(count), 'day')
-  const minutes = Math.ceil(count / BULK_PER_RUN) * RUN_MINUTES
+  const minutes = sendMinutes(count)
   return minutes < 60 ? pluralize(minutes, 'minute') : pluralize(Math.round(minutes / 60), 'hour')
 }
 

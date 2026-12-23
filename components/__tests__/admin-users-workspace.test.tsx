@@ -167,6 +167,62 @@ describe('the user list and its address', () => {
   })
 })
 
+describe('stored values, in the words of the rest of the console', () => {
+  const open = (over: Partial<AdminUserDetail>) =>
+    render(view({ selected: { userId: 'u1', detail: detail(over), failed: false, proof: null } }))
+  const section = (title: string) =>
+    all('[role="dialog"] section').find((el) => el.querySelector('h2')?.textContent === title)?.textContent ?? ''
+
+  beforeEach(() => {
+    query = 'userId=u1'
+  })
+
+  it.each([
+    ['become_pm', 'Become a PM'],
+    // An older answer, one an admin added in the settings, and one in their own words.
+    ['level_up', 'Level up'],
+    ['ship-a-product', 'Ship a product'],
+    ['Lead a 0-to-1 team. Soon', 'Lead a 0-to-1 team. Soon'],
+  ])('shows the goal %s as “%s”', async (goal, shown) => {
+    await open({ goal })
+    expect(section('Goal')).toBe(`Goal${shown}`)
+  })
+
+  it('names a goal in the filters like in the drawer', async () => {
+    query = 'goals=become_pm,level_up'
+    await render(view())
+    expect(button('Remove filter: Goal: Become a PM, Level up')).toBeTruthy()
+  })
+
+  it('names emails and messages like Communications does', async () => {
+    const createdAt = '2026-10-01T00:00:00Z'
+    const email = (id: string, templateKey: string, status: string) => ({ id, templateKey, status, createdAt })
+    await open({
+      communications: {
+        emails: [
+          email('e1', 'achievement.badge_earned', 'dead_letter'),
+          email('e2', 'custom.launch_day', 'pending'),
+          email('e3', 'auth.welcome', 'on_hold'),
+        ],
+        notifications: [],
+        contacts: [
+          { id: 'm1', subject: 'Help', category: 'general', status: 'in_progress', createdAt },
+          { id: 'm2', subject: 'Hi', category: 'general', status: 'sent_back', createdAt },
+        ],
+      },
+    })
+    await click(button('Messages'))
+    const emails = section('Emails to them')
+    expect(emails).toContain('Gave up')
+    expect(emails).toContain('Waiting')
+    expect(emails).toContain('Launch day')
+    expect(emails).toContain('On hold')
+    expect(emails).not.toMatch(/Dead letter|Pending/)
+    expect(section('Messages from them')).toContain('In progress')
+    expect(section('Messages from them')).toContain('Sent back')
+  })
+})
+
 describe('the user list', () => {
   it('counts what matches against everyone', async () => {
     await render(view({ total: 1301 }))

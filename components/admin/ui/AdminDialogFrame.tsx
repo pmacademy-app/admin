@@ -61,6 +61,25 @@ function useKeyboardInset(open: boolean, ref: React.RefObject<HTMLElement | null
 }
 
 /**
+ * A control that goes away takes the keyboard with it, and the next Tab starts behind the dialog.
+ * Base UI only notices in browsers that report the loss, which Firefox and Safari do not.
+ */
+function useKeepFocusInside(open: boolean, popupRef: React.RefObject<HTMLElement | null>) {
+  const lastFocused = React.useRef<Element | null>(null)
+
+  React.useLayoutEffect(() => {
+    if (!open || !lastFocused.current || lastFocused.current.isConnected) return
+    lastFocused.current = null
+    if (document.activeElement === document.body) popupRef.current?.focus({ preventScroll: true })
+  })
+
+  return (event: React.FocusEvent) => {
+    // Focus inside a dialog that this one opened bubbles up to here as well.
+    if (event.currentTarget.contains(event.target)) lastFocused.current = event.target
+  }
+}
+
+/**
  * Callers clear their selection to close a dialog, which empties its title and body. This
  * keeps the last open content on screen while the closing animation runs.
  */
@@ -99,11 +118,18 @@ export interface AdminDialogFrameProps {
   busy?: boolean
   /** Gets focus on opening. Defaults to the first field in the body, then the first button. */
   initialFocus?: React.RefObject<HTMLElement | null>
+  /**
+   * Gets focus on closing, or `null` for what had it before the dialog opened. Give it a control or
+   * a heading: of a container, Base UI focuses the first control inside.
+   */
+  finalFocus?: () => HTMLElement | null
   placement?: keyof typeof PLACEMENT
   /** An alert asks for a decision: no close button, and a press outside does nothing. */
   alert?: boolean
   className?: string
   bodyClassName?: string
+  /** The part that scrolls. */
+  bodyRef?: React.RefObject<HTMLDivElement | null>
 }
 
 /**
@@ -120,15 +146,20 @@ export function AdminDialogFrame({
   footer,
   busy = false,
   initialFocus,
+  finalFocus,
   placement = 'center',
   alert = false,
   className,
   bodyClassName,
+  bodyRef: givenBodyRef,
 }: AdminDialogFrameProps) {
   const shellRef = useAdminShell()
   const viewportRef = React.useRef<HTMLDivElement>(null)
-  const bodyRef = React.useRef<HTMLDivElement>(null)
+  const popupRef = React.useRef<HTMLDivElement>(null)
+  const ownBodyRef = React.useRef<HTMLDivElement>(null)
+  const bodyRef = givenBodyRef ?? ownBodyRef
   const answersEscape = useTopmostEscape(open)
+  const rememberFocus = useKeepFocusInside(open, popupRef)
   useKeyboardInset(open, viewportRef)
 
   const handleOpenChange = (next: boolean, details: Dialog.Root.ChangeEventDetails) => {
@@ -149,6 +180,8 @@ export function AdminDialogFrame({
           className={cn('fixed inset-0 z-50 flex overflow-hidden', PLACEMENT[placement].viewport)}
         >
           <Dialog.Popup
+            ref={popupRef}
+            onFocus={rememberFocus}
             role={alert ? 'alertdialog' : 'dialog'}
             aria-modal="true"
             aria-busy={busy || undefined}
@@ -159,6 +192,7 @@ export function AdminDialogFrame({
                 openedBy === 'touch' ||
                 (bodyRef.current?.querySelector<HTMLElement>(FIELD_SELECTOR) ?? true))
             }
+            finalFocus={finalFocus}
             className={cn(
               'flex min-h-0 flex-col overflow-hidden bg-admin-surface text-admin-fg shadow-overlay outline-none transition-[translate,scale,opacity] duration-200 ease-out data-ending-style:pointer-events-none data-ending-style:duration-150',
               PLACEMENT[placement].popup,

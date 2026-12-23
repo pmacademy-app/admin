@@ -24,6 +24,8 @@ export interface AdminModalProps {
   busy?: boolean
   /** Gets focus on opening. Defaults to the first field. */
   initialFocus?: React.RefObject<HTMLElement | null>
+  /** The part that scrolls. For `useShowProblem`. */
+  bodyRef?: React.RefObject<HTMLDivElement | null>
   className?: string
 }
 

@@ -92,6 +92,16 @@ describe('AdminContactInbox', () => {
     expect(button('Save notes').disabled).toBe(true)
   })
 
+  // The button is off from the moment it is pressed, and a browser takes the focus from it.
+  it('goes to the notes when they are saved', async () => {
+    await show([message('a')])
+    await open('a')
+    await write(notes(), 'Called')
+    button('Save notes').focus()
+    await saveNotes()
+    expect(document.activeElement).toBe(notes())
+  })
+
   it('sends the status it replaces, and nothing about the notes', async () => {
     await show([message('a', { notes: 'Called' })])
     await open('a')
@@ -149,8 +159,10 @@ describe('AdminContactInbox', () => {
 
     it('can take their notes instead', async () => {
       await saveOverTheirs()
+      button('Use their notes').focus()
       await click(button('Use their notes'))
       expect(notes().value).toBe('Refund sent')
+      expect(document.activeElement).toBe(notes())
       expect(button('Save notes').disabled).toBe(true)
       expect(pageText()).not.toContain('Someone else changed these notes')
     })

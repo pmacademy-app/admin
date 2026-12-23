@@ -67,10 +67,12 @@ function requirementsNotice(request: AdminFellowRequestItem): string | null {
 export function FellowApproveDialog({
   request,
   onClose,
+  finalFocus,
   onApprove,
 }: {
   request: AdminFellowRequestItem | null
   onClose: () => void
+  finalFocus: () => HTMLElement | null
   onApprove: (request: AdminFellowRequestItem) => Promise<ApiResult<unknown>>
 }) {
   const isFellow = request?.isFellow === true
@@ -87,6 +89,7 @@ export function FellowApproveDialog({
           : GIVES_TITLE
       }
       confirmLabel={isFellow ? 'Close request' : 'Make Fellow'}
+      finalFocus={finalFocus}
       onConfirm={async () => {
         if (!request) return
         const result = await onApprove(request)

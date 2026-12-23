@@ -16,8 +16,10 @@ import {
 } from '@/lib/admin/moderation-service'
 import { loadOpsSignals } from '@/lib/admin/ops-signals'
 import { AdminConsoleService } from '@/lib/admin/service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/moderation')
 
 interface AdminModerationPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>

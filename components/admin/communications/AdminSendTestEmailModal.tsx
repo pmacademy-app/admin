@@ -8,6 +8,7 @@ import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminInput } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminModal } from '@/components/admin/ui/AdminModal'
+import { useShowProblem } from '@/components/admin/ui/use-show-problem'
 import { apiPost } from '@/lib/api/client'
 
 const looksLikeEmail = (value: string) => /^\S+@\S+\.\S+$/.test(value)
@@ -25,6 +26,7 @@ export function AdminSendTestEmailModal({ target, onClose }: { target: TestTarge
   const [error, setError] = React.useState<string | null>(null)
   const [outcome, setOutcome] = React.useState<{ ok: boolean; message: string } | null>(null)
   const [isSending, setIsSending] = React.useState(false)
+  const { formRef, showProblem } = useShowProblem()
 
   const close = () => {
     setError(null)
@@ -36,6 +38,7 @@ export function AdminSendTestEmailModal({ target, onClose }: { target: TestTarge
     if (!target || isSending) return
     if (!looksLikeEmail(address.trim())) {
       setError('Enter a full email address.')
+      showProblem()
       return
     }
     setError(null)
@@ -54,6 +57,7 @@ export function AdminSendTestEmailModal({ target, onClose }: { target: TestTarge
     <AdminModal
       open={target !== null}
       onClose={close}
+      bodyRef={formRef}
       busy={isSending}
       title={target ? `Test “${target.name}”` : ''}
       description={

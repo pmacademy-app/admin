@@ -149,6 +149,42 @@ describe('Alerts', () => {
     expect(rows()).toHaveLength(1)
   })
 
+  it('selects an alert by a tap next to its checkbox, without opening it', async () => {
+    serve(() => json(page([group(1), group(2)])))
+    await show(<AdminSystemAlertsView />, 'tab=alerts')
+    const box = one<HTMLInputElement>('li input[aria-label="Select: Problem 1"]')
+    await click(box.closest('label')!)
+    expect(box.checked).toBe(true)
+    expect(document.body.textContent).toContain('1 selected')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    const everything = all<HTMLLabelElement>('label').find((el) => el.textContent === 'Select all')!
+    await click(everything)
+    expect(document.body.textContent).toContain('2 selected')
+  })
+
+  it('has its filters behind a button on a phone, which says how many are on', async () => {
+    serve(() => json(page([group(1)])))
+    await show(<AdminSystemAlertsView />, 'tab=alerts&severity=error&q=queue')
+    const toggle = button('Filters (2)')
+    const filters = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    const isHiddenOnPhone = () => filters.className.includes('max-md:hidden')
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(isHiddenOnPhone()).toBe(true)
+    for (const label of ['Search', 'Severity', 'Area', 'App']) expect(filters.textContent).toContain(label)
+    // What the list shows, and the way back to all of it, stay in view.
+    expect(filters.textContent).not.toContain('Needs attention')
+    expect(filters.contains(button('Clear filters'))).toBe(false)
+
+    await click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(isHiddenOnPhone()).toBe(false)
+
+    await click(button('Clear filters'))
+    expect(button('Filters')).toBe(toggle)
+  })
+
   it('puts the rows back and says why when the change fails', async () => {
     serve((_query, init) =>
       init?.method === 'PATCH' ? failure('Not every alert could be updated.') : json(page([group(1), group(2)]))

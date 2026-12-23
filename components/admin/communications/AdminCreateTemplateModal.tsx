@@ -12,6 +12,7 @@ import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminInput } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminModal } from '@/components/admin/ui/AdminModal'
+import { useShowProblem } from '@/components/admin/ui/use-show-problem'
 import { apiPost } from '@/lib/api/client'
 
 const KEY_PATTERN = /^[a-z0-9_.-]+$/i
@@ -35,12 +36,14 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
   const [errors, setErrors] = React.useState<TemplateTextErrors & { key?: string }>({})
   const [failure, setFailure] = React.useState<string | null>(null)
   const [isSaving, setIsSaving] = React.useState(false)
+  const { formRef, showProblem } = useShowProblem()
 
   const save = async () => {
     const keyError = checkKey(key.trim())
     const found = { ...checkTemplateText(text), ...(keyError ? { key: keyError } : {}) }
     setErrors(found)
-    if (Object.keys(found).length > 0 || isSaving) return
+    if (Object.keys(found).length > 0) return showProblem()
+    if (isSaving) return
 
     setIsSaving(true)
     setFailure(null)
@@ -52,6 +55,7 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
     setIsSaving(false)
     if (!result.ok) {
       setFailure(result.error.message)
+      showProblem()
       return
     }
     onCreated(result.data.message)
@@ -62,6 +66,7 @@ export function AdminCreateTemplateModal({ open, onClose, onCreated }: AdminCrea
     <AdminModal
       open={open}
       onClose={onClose}
+      bodyRef={formRef}
       busy={isSaving}
       size="lg"
       title="New email template"
