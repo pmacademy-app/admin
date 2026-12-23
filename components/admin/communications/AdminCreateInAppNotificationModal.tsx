@@ -70,13 +70,11 @@ const CHANNEL: SendChannel<NoteForm, NoteField, ExecuteInAppResult, InAppBroadca
   read: readNote,
   scheduledAtOf: ({ scheduledAt }) => scheduledAt,
   audienceOf: noteAudienceRequest,
-  laterHint: 'For up to 200 people.',
+  laterHint: 'Everyone who matches at that time gets it.',
   timeHint: 'The learner site sends the note within 5 minutes of this time.',
   sendConsequence: () => NOTE_CONSEQUENCE,
   scheduleConsequence: () =>
     'Who matches is worked out again at that time, so the number can still change a little. You can edit, pause or cancel it until then.',
-  // SCHEDULE_LIMIT in lib/admin/in-app-manager-service.ts.
-  scheduleLimit: 200,
   execute: executeNote,
   schedule: (id, scheduledAt, { expectedCount, expectedUpdatedAt }) =>
     apiPatch(`${NOTE_ROUTE}/${id}`, { scheduledAt, expectedCount, expectedUpdatedAt }),

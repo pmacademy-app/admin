@@ -2,8 +2,8 @@
  * In-app notifications an admin sends.
  *
  * "Send now" writes one row per person to `in_app_notifications` from here, about ten at a
- * time. A scheduled one is sent by the learner site, which writes one person at a time and is
- * cut off after a while, so scheduling is limited to `SCHEDULE_LIMIT` people.
+ * time. A scheduled one is sent by the learner site, which continues every 5 minutes until
+ * everyone has it.
  */
 
 import { RouteError } from '@/lib/api/with-route'
@@ -216,8 +216,6 @@ function mapRowToItem(r: Record<string, unknown>): InAppBroadcastItem {
 
 /* ─── Rules ──────────────────────────────────────────────────────────────── */
 
-/** The learner site writes scheduled notifications one by one and stops at its time limit. */
-export const SCHEDULE_LIMIT = 200
 const STALE_AFTER_MS = 48 * 60 * 60 * 1000
 const PARALLEL_WRITES = 10
 /** How many people are written before checking for a cancel. */
@@ -265,20 +263,11 @@ function assertConfirmed(target: InAppTarget, currentCount: number, expectedCoun
   )
 }
 
-/** Checks that the learner site can send this at a set time, and that nobody joined since the admin looked. */
+/** Checks that somebody gets this at the set time, and that nobody joined since the admin looked. */
 async function assertSchedulable(target: InAppTarget, expectedCount?: number): Promise<void> {
   const currentCount = (await InAppManagerService.resolveRecipients(target)).length
   assertNotEmpty(currentCount)
-  if (currentCount <= SCHEDULE_LIMIT) {
-    if (expectedCount !== undefined) assertConfirmed(target, currentCount, expectedCount)
-    return
-  }
-  throw new RouteError(
-    409,
-    'AUDIENCE_TOO_LARGE',
-    `A scheduled notification can go to at most ${SCHEDULE_LIMIT} people, and this one would go to ${currentCount}. Send it now instead, or choose a smaller audience.`,
-    { currentCount, limit: SCHEDULE_LIMIT }
-  )
+  if (expectedCount !== undefined) assertConfirmed(target, currentCount, expectedCount)
 }
 
 /** True when an edit changes what people read or who gets it. A new time alone does not count. */

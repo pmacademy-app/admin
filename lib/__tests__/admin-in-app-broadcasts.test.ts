@@ -259,14 +259,10 @@ describe('creating', () => {
     expect((await InAppManagerService.createBroadcast(input)).id).not.toBe(first.id)
   })
 
-  it('refuses to schedule for more than 200 people, because the learner site cannot finish that', async () => {
-    db.tables.users = Array.from({ length: 201 }, (_, i) => person(i + 1))
-    expect(await refusal(InAppManagerService.createBroadcast({ ...input, scheduledAt: TOMORROW }))).toMatchObject({
-      status: 409,
-      code: 'AUDIENCE_TOO_LARGE',
-      extra: { currentCount: 201, limit: 200 },
-    })
-    expect(db.tables.in_app_broadcasts).toHaveLength(1)
+  it('schedules for everyone, however many there are', async () => {
+    db.tables.users = Array.from({ length: 761 }, (_, i) => person(i + 1))
+    expect(await InAppManagerService.createBroadcast({ ...input, scheduledAt: TOMORROW })).toMatchObject({ status: 'scheduled' })
+    expect(db.tables.in_app_broadcasts).toHaveLength(2)
   })
 
   it('refuses a time in the past', async () => {

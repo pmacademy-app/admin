@@ -144,8 +144,6 @@ type Recipient = { id: string; email: string; name: string | null }
 
 /* --- Rules -------------------------------------------------------------- */
 
-/** The learner site puts every id in one request, which fails from about 400. */
-export const SCHEDULE_LIMIT = 300
 const STALE_AFTER_MS = 48 * 60 * 60 * 1000
 /** The learner site returns to a broadcast every 5 minutes. After two missed runs it is stuck. */
 const LEARNER_RUN_MS = 10 * 60 * 1000
@@ -219,16 +217,6 @@ function assertConfirmed(broadcast: BroadcastRecord, currentCount: number, expec
     'AUDIENCE_CHANGED',
     `This email would go to ${people(currentCount)}. Check the number and confirm it to continue.`,
     { currentCount, ...(expectedCount === undefined ? {} : { expectedCount }) }
-  )
-}
-
-function assertSchedulable(currentCount: number): void {
-  if (currentCount <= SCHEDULE_LIMIT) return
-  throw new RouteError(
-    409,
-    'AUDIENCE_TOO_LARGE',
-    `A scheduled email can go to at most ${SCHEDULE_LIMIT} people, and this one would go to ${currentCount}. Use "Send now" instead, or choose a smaller audience.`,
-    { currentCount, limit: SCHEDULE_LIMIT }
   )
 }
 
@@ -658,7 +646,6 @@ export class BroadcastService {
     await assertBroadcastTemplate(broadcast, expectedTemplateUpdatedAt)
     const audience = await findAudience(broadcast)
     const recipientCount = audience.userIds.length
-    assertSchedulable(recipientCount)
     assertConfirmed(broadcast, recipientCount, expectedCount)
     await recordAudit?.({ scheduledAt, recipientCount })
 

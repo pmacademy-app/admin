@@ -370,16 +370,15 @@ describe('announcements', () => {
     expect(row().status).toBe('draft')
   })
 
-  it('says that a scheduled one does not go live by itself', async () => {
+  it('keeps one with a later date waiting, for the learner site to publish', async () => {
     const { body } = await create({ status: 'active', scheduledAt: inHours(24) })
-    expect(body).toMatchObject({ announcement: { status: 'scheduled' }, notice: expect.stringContaining('do not go live by themselves') })
-    expect((await create()).body).not.toHaveProperty('notice')
+    expect(body).toMatchObject({ announcement: { status: 'scheduled' } })
   })
 
   it('does not show one early when a later date is added', async () => {
     use({ status: 'active' })
     const { body } = await on(announcement.PATCH, { status: 'active', scheduledAt: inHours(24) }, 'PATCH')
-    expect(body).toMatchObject({ announcement: { status: 'scheduled' }, notice: expect.any(String) })
+    expect(body).toMatchObject({ announcement: { status: 'scheduled' } })
   })
 
   it.each([

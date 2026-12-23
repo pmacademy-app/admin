@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { announcementListQuery, createAnnouncementSchema } from '@/lib/admin/announcement-schemas'
-import { AnnouncementsService, SCHEDULED_NOTICE } from '@/lib/admin/announcements-service'
+import { AnnouncementsService } from '@/lib/admin/announcements-service'
 import { logAdminAction } from '@/lib/admin/guard'
 import { requireAdmin } from '@/lib/api/actor'
 import { withRoute } from '@/lib/api/with-route'
@@ -32,10 +32,6 @@ export const POST = withRoute(
       status: announcement.status,
       target: announcement.targetAudience,
     })
-    return NextResponse.json({
-      success: true,
-      announcement,
-      ...(announcement.status === 'scheduled' ? { notice: SCHEDULED_NOTICE } : {}),
-    })
+    return NextResponse.json({ success: true, announcement })
   }
 )

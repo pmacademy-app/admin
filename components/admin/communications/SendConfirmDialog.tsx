@@ -1,7 +1,6 @@
 'use client'
 
 import * as React from 'react'
-import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import type { SavedMessage, SendAttempt } from '@/components/admin/communications/send-attempt'
@@ -45,8 +44,6 @@ export interface SendConfirmDialogProps<Data, Item extends SavedMessage> {
   onRetryCount?: () => void
   /** What happens after pressing the button, and what cannot be undone, for this many people. */
   consequence: (count: number) => string
-  /** Why it cannot go to this many people, or `null` when it can. */
-  refusal?: (count: number) => string | null
   /** The button, with the number in it: "Send to 287 people now". */
   confirmLabel: (who: string) => string
   /** Does the work. The dialog stays open with the reason when nothing happened. */
@@ -74,7 +71,6 @@ export function SendConfirmDialog<Data, Item extends SavedMessage>({
   countFailed = false,
   onRetryCount,
   consequence,
-  refusal,
   confirmLabel,
   onConfirm,
   onDone,
@@ -99,7 +95,6 @@ export function SendConfirmDialog<Data, Item extends SavedMessage>({
 
   const total = newCount ?? count
   const who = total === null ? 'everyone' : people(total)
-  const refused = total === null ? null : (refusal?.(total) ?? null)
 
   const handleRefusal = (error: ApiError, confirmed: number) => {
     const problem = describeSendProblem(error, confirmed)
@@ -142,7 +137,7 @@ export function SendConfirmDialog<Data, Item extends SavedMessage>({
     onOpenChange(next)
   }
 
-  const needsTyping = total !== null && total > TYPE_TO_CONFIRM_ABOVE && !refused && !unsure
+  const needsTyping = total !== null && total > TYPE_TO_CONFIRM_ABOVE && !unsure
 
   return (
     <AdminConfirmDialog
@@ -151,7 +146,7 @@ export function SendConfirmDialog<Data, Item extends SavedMessage>({
       title={title}
       confirmLabel={unsure ? 'Check again' : confirmLabel(who)}
       confirmText={needsTyping ? String(total) : undefined}
-      confirmDisabled={!total || refused !== null}
+      confirmDisabled={!total}
       // The field to type the number in comes and goes with the count, so it is no place to start.
       initialFocus="cancel"
       onConfirm={handleConfirm}
@@ -173,8 +168,7 @@ export function SendConfirmDialog<Data, Item extends SavedMessage>({
         <AdminLoadWarning message="The number of people could not be read." onRetry={onRetryCount} />
       )}
       {total === 0 && <p className="text-sm text-admin-fg">Nobody matches this audience, so there is nothing to send.</p>}
-      {refused && <AdminAlert variant="warning" title={refused} />}
-      {total && !refused && !unsure ? (
+      {total && !unsure ? (
         <p className="text-sm leading-relaxed text-admin-fg-muted">{consequence(total)}</p>
       ) : null}
     </AdminConfirmDialog>
