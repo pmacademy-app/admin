@@ -217,6 +217,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
               <AdminButton
                 size="sm"
                 variant="ghost"
+                keepsFocus
                 disabled={!isEdited || saving !== null}
                 onClick={() => {
                   setText({ subject: base.subject, html: base.html })
@@ -228,6 +229,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
               <AdminButton
                 size="sm"
                 busy={saving === 'draft'}
+                keepsFocus
                 disabled={!isEdited || saving !== null}
                 onClick={() => void saveDraft()}
               >
@@ -236,6 +238,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
               <AdminButton
                 size="sm"
                 variant="primary"
+                keepsFocus
                 disabled={(!isEdited && !base.isDraft) || saving !== null}
                 onClick={() => isComplete() && setIsPublishing(true)}
               >

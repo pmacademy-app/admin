@@ -7,7 +7,7 @@ import { SettingsWorkspace, type SettingsDataMap } from '@/components/admin/sett
 import type { AdminFeatureFlag } from '@/lib/admin/feature-flags'
 import { SETTING_RANGES } from '@/lib/admin/settings-schema'
 import type { SettingsSectionKey } from '@/lib/admin/types'
-import { all, button, cleanup, click, deferred, one, render, type } from './helpers/dom'
+import { all, button, cleanup, click, deferred, isOff, one, render, type } from './helpers/dom'
 import { router } from './helpers/live-navigation'
 
 vi.mock('next/navigation', () => import('./helpers/live-navigation'))
@@ -225,7 +225,7 @@ describe('Saving settings', () => {
     expect(one('[role="alert"]').textContent).toContain('The settings could not be saved.')
     expect(text()).not.toContain('Saved.')
     expect(field('XP per referral').value).toBe('75')
-    expect(button('Save changes').disabled).toBe(false)
+    expect(isOff(button('Save changes'))).toBe(false)
   })
 
   it('Reset goes back to the last saved value, not to the one the page was loaded with', async () => {
@@ -236,7 +236,7 @@ describe('Saving settings', () => {
     await type(field('XP per referral'), '90')
     await click(button('Reset'))
     expect(field('XP per referral').value).toBe('75')
-    expect(button('Reset').disabled).toBe(true)
+    expect(isOff(button('Reset'))).toBe(true)
   })
 
   describe('when another admin saved first', () => {
@@ -270,7 +270,7 @@ describe('Saving settings', () => {
       await click(button('Reset'))
       expect(field('XP per referral').value).toBe('60')
       expect(all('[role="alert"]')).toHaveLength(0)
-      expect(button('Save changes').disabled).toBe(true)
+      expect(isOff(button('Save changes'))).toBe(true)
     })
 
     it('passes on what the server said when the newer values cannot be loaded', async () => {
@@ -302,7 +302,7 @@ describe('Settings that decide who gets in', () => {
     expect(isAsking()).toBe(false)
     expect(requests).toHaveLength(0)
     expect(field('Maintenance mode').getAttribute('aria-checked')).toBe('true')
-    expect(button('Save changes').disabled).toBe(false)
+    expect(isOff(button('Save changes'))).toBe(false)
 
     await click(button('Save changes'))
     await click(button('Switch on'))
@@ -378,11 +378,11 @@ describe('Setting values', () => {
     expect(lesson.value).toBe('')
     expect(lesson.getAttribute('aria-invalid')).toBe('true')
     expect(errorOf(lesson)).toBe('XP for reading a lesson must be a whole number from 1 to 1000.')
-    expect(button('Save changes').disabled).toBe(true)
+    expect(isOff(button('Save changes'))).toBe(true)
 
     await type(lesson, '15')
     expect(lesson.getAttribute('aria-invalid')).not.toBe('true')
-    expect(button('Save changes').disabled).toBe(false)
+    expect(isOff(button('Save changes'))).toBe(false)
   })
 
   it.each([
@@ -396,7 +396,7 @@ describe('Setting values', () => {
   ])('refuses what the server would refuse: %s of %s', async (label, value) => {
     await type(field(label), value)
     expect(errorOf(field(label))).toContain('must be a whole number')
-    expect(button('Save changes').disabled).toBe(true)
+    expect(isOff(button('Save changes'))).toBe(true)
   })
 
   it('accepts the limits, and 0 for the perfect quiz bonus', async () => {
@@ -404,7 +404,7 @@ describe('Setting values', () => {
     await type(field('XP per capstone submitted'), '10000')
     await type(field('XP per flashcard review'), '100')
     expect(all('[aria-invalid="true"]')).toHaveLength(0)
-    expect(button('Save changes').disabled).toBe(false)
+    expect(isOff(button('Save changes'))).toBe(false)
   })
 
   it('gives every number box the limits the server checks', async () => {
@@ -421,7 +421,7 @@ describe('Setting values', () => {
   it('typing the saved value again leaves nothing to save', async () => {
     await type(field('XP per referral'), '75')
     await type(field('XP per referral'), '50')
-    expect(button('Save changes').disabled).toBe(true)
+    expect(isOff(button('Save changes'))).toBe(true)
   })
 })
 
@@ -439,13 +439,13 @@ describe('Onboarding choices', () => {
     const label = field('Label')
     await type(label, '')
     expect(errorOf(label)).toBe('Each option label must be 1 to 120 characters.')
-    expect(button('Save changes').disabled).toBe(true)
+    expect(isOff(button('Save changes'))).toBe(true)
   })
 
   it('does not let the last choice be hidden', async () => {
     for (const choice of all('[role="switch"]')) await click(choice)
     expect(text()).toContain('Keep at least one goal option on.')
-    expect(button('Save changes').disabled).toBe(true)
+    expect(isOff(button('Save changes'))).toBe(true)
   })
 
   it('moves a choice and saves the whole list', async () => {

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { followLink } from './helpers/browser-back'
-import { all, button, cleanup, click, deferred, one, render, type, wait } from './helpers/dom'
+import { all, button, cleanup, click, deferred, isOff, one, render, type, wait } from './helpers/dom'
 import { field, hasButton, ok, pageText, refused } from './helpers/comms'
 
 // Learners get this text. Nothing that was typed may get lost, and publishing is a question first.
@@ -122,7 +122,7 @@ describe('AdminTemplateEditor', () => {
       expect(field('Subject').value).toBe('Theirs')
       expect(html().value).toBe('<p>Theirs</p>')
       expect(pageText()).not.toContain(NEWER)
-      expect(button('Save draft').disabled).toBe(true)
+      expect(isOff(button('Save draft'))).toBe(true)
     })
 
     it('can keep the text and save it on top', async () => {

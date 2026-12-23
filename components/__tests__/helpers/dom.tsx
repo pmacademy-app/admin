@@ -44,6 +44,9 @@ export function button(name: string): HTMLButtonElement {
   return found
 }
 
+/** Cannot be used now. A button that keeps the focus says so without the `disabled` attribute. */
+export const isOff = (el: HTMLButtonElement) => el.disabled || el.getAttribute('aria-disabled') === 'true'
+
 export const click = (el: HTMLElement) => act(async () => el.click())
 
 /** Dispatches the key on `el`. Resolves to false when something called preventDefault. */

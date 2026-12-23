@@ -102,6 +102,14 @@ describe('AdminContactInbox', () => {
     expect(document.activeElement).toBe(notes())
   })
 
+  it('goes to the heading when the status changes, because its button goes away', async () => {
+    await show([message('a')])
+    await open('a')
+    button('Mark as replied').focus()
+    await click(button('Mark as replied'))
+    expect(document.activeElement?.tagName).toBe('H2')
+  })
+
   it('sends the status it replaces, and nothing about the notes', async () => {
     await show([message('a', { notes: 'Called' })])
     await open('a')

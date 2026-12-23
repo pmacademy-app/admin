@@ -145,13 +145,14 @@ export function SettingsActions<T extends object>({ form }: { form: SectionForm<
         >
           {statusLine(errors, form.isDirty)}
         </p>
-        <AdminButton icon={RotateCcw} disabled={!form.isDirty || form.isSaving} onClick={form.reset}>
+        <AdminButton icon={RotateCcw} keepsFocus disabled={!form.isDirty || form.isSaving} onClick={form.reset}>
           Reset
         </AdminButton>
         <AdminButton
           variant="primary"
           icon={Save}
           busy={form.isSaving}
+          keepsFocus
           disabled={!form.isDirty || errors.length > 0}
           aria-describedby={`${form.section}-save-status`}
           onClick={() => void form.save()}

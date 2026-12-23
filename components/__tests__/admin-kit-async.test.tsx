@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as React from 'react'
 import { act } from 'react'
-import { all, button, cleanup, click, one, press, render, type, wait } from './helpers/dom'
+import { all, button, cleanup, click, isOff, one, press, render, type, wait } from './helpers/dom'
 
 const nav = vi.hoisted(() => ({ search: '', push: vi.fn() }))
 const apiGet = vi.hoisted(() => vi.fn())
@@ -25,6 +25,23 @@ beforeEach(() => {
   nav.search = ''
 })
 afterEach(cleanup)
+
+describe('AdminButton', () => {
+  it('keeps the keyboard when it goes off after a press, and does nothing then', async () => {
+    const save = vi.fn()
+    const show = (isSaved: boolean) => render(<AdminButton keepsFocus disabled={isSaved} onClick={save}>Save</AdminButton>)
+    await show(false)
+    button('Save').focus()
+    await click(button('Save'))
+    await show(true)
+    expect(document.activeElement).toBe(button('Save'))
+    // A browser takes the keyboard from a button with this attribute. The test one does not.
+    expect(button('Save').hasAttribute('disabled')).toBe(false)
+    expect(isOff(button('Save'))).toBe(true)
+    await click(button('Save'))
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('AdminUserMultiSelectPicker', () => {
   function Picker() {

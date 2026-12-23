@@ -34,6 +34,8 @@ export interface AdminButtonProps
   icon?: React.ElementType
   /** Shows a spinner and ignores clicks. The button keeps focus, unlike `disabled`. */
   busy?: boolean
+  /** For a button that goes off when it is pressed, such as Save. The keyboard stays on it. */
+  keepsFocus?: boolean
   className?: string
 }
 
@@ -43,6 +45,7 @@ export function AdminButton({
   size,
   icon: Icon,
   busy = false,
+  keepsFocus = false,
   disabled,
   className,
   children,
@@ -53,7 +56,7 @@ export function AdminButton({
     <ButtonPrimitive
       {...props}
       disabled={disabled || busy}
-      focusableWhenDisabled={busy}
+      focusableWhenDisabled={busy || keepsFocus}
       aria-busy={busy || undefined}
       className={cn(adminButtonClass({ variant, size }), className)}
     >

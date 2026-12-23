@@ -54,6 +54,10 @@ export function ContactMessageView({
     action()
     notesRef.current?.focus()
   }
+  const changeStatus = (status: ContactStatus) => {
+    onStatusChange(status)
+    headingRef.current?.focus({ preventScroll: true })
+  }
 
   return (
     <article className="min-w-0 rounded-xl border border-admin-border bg-admin-surface shadow-card">
@@ -100,7 +104,7 @@ export function ContactMessageView({
               </a>
             )}
             {STATUS_ORDER.filter((status) => status !== message.status).map((status) => (
-              <AdminButton key={status} disabled={isSaving} onClick={() => onStatusChange(status)}>
+              <AdminButton key={status} disabled={isSaving} onClick={() => changeStatus(status)}>
                 {CONTACT_STATUSES[status].action}
               </AdminButton>
             ))}
