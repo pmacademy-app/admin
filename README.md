@@ -87,6 +87,8 @@ be merged by hand. Protected files:
 - `lib/notifications/automations/service.ts` (refuses to save when the current settings could not
   be read)
 - `lib/auth/revoke-session.ts` (a network failure is not reported as a revoked session)
+- `lib/settings/settings-service.ts`, `lib/feedback/lesson-feedback-service.ts` (protected until
+  the learner site has the same fixes, branch `fix/admin-overhaul-counterparts`)
 - the monitoring files: `lib/monitoring/{logger,redaction,client-error-beacon,client-error-listeners,release}.ts`,
   `lib/api/with-route.ts`, `lib/errors/api-response.ts`, `instrumentation.ts`,
   `app/api/client-errors/route.ts`
