@@ -78,7 +78,8 @@ const CHANNEL: SendChannel<NoteForm, NoteField, ExecuteInAppResult, InAppBroadca
   // SCHEDULE_LIMIT in lib/admin/in-app-manager-service.ts.
   scheduleLimit: 200,
   execute: executeNote,
-  schedule: (id, scheduledAt, { expectedCount }) => apiPatch(`${NOTE_ROUTE}/${id}`, { scheduledAt, expectedCount }),
+  schedule: (id, scheduledAt, { expectedCount, expectedUpdatedAt }) =>
+    apiPatch(`${NOTE_ROUTE}/${id}`, { scheduledAt, expectedCount, expectedUpdatedAt }),
 }
 
 export interface AdminCreateInAppNotificationModalProps {

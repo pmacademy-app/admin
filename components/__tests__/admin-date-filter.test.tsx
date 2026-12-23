@@ -62,6 +62,22 @@ describe('AdminDateFilter', () => {
     expect(apply).toHaveBeenCalledExactlyOnceWith('')
   })
 
+  it('removes the filter when the parts are emptied one by one', async () => {
+    await show('2026-12-14')
+    await emptyOnePart()
+    // Emptying the last part changes no value, so the browser reports nothing until the field is left.
+    Object.defineProperty(input(), 'validity', { configurable: true, value: { badInput: false } })
+    await leave()
+    expect(apply).toHaveBeenCalledExactlyOnceWith('')
+    expect(input().value).toBe('')
+  })
+
+  it('reports nothing when an empty field is left', async () => {
+    await show('')
+    await leave()
+    expect(apply).not.toHaveBeenCalled()
+  })
+
   it('follows a change made elsewhere', async () => {
     await show('2026-12-14')
     await show('')

@@ -65,5 +65,6 @@ export const updateInAppSchema = z
     scheduledAt: isoDate.nullable(),
     expiresAt: isoDate.nullable(),
     expectedCount: z.number().int().min(0),
+    expectedUpdatedAt: isoDate,
   })
   .partial()

@@ -52,7 +52,16 @@ export function AdminDateFilter({ value, onValueChange, max = LAST_DATE, ...prop
         setApplied(target.value)
         onValueChange(target.value)
       }}
-      onBlur={() => setDraft(applied)}
+      onBlur={({ target }) => {
+        // Emptying the parts one by one reports only the first of them, so look again on the way out.
+        const isCleared = target.value === '' && !target.validity.badInput
+        if (!isCleared || applied === '') {
+          setDraft(applied)
+          return
+        }
+        setApplied('')
+        onValueChange('')
+      }}
     />
   )
 }

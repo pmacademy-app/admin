@@ -103,6 +103,8 @@ export interface UpdateInAppBroadcastInput {
   expiresAt?: string | null
   /** The number of people the admin saw. Checked when a time is set; the edit form does not send it. */
   expectedCount?: number
+  /** `updatedAt` of the notification the admin saw. Refused when it changed since. */
+  expectedUpdatedAt?: string
 }
 
 export interface InAppBroadcastListResult {
@@ -323,6 +325,8 @@ async function requireBroadcast(id: string): Promise<InAppBroadcastItem> {
 }
 
 /** Changes a broadcast only while it has one of these statuses. False when it did not. */
+const CHANGED_SINCE_SEEN = 'This notification changed after you opened it. Refresh, check it, then try again.'
+
 async function updateWhile(
   id: string,
   statuses: readonly InAppBroadcastStatus[],
@@ -613,6 +617,7 @@ export class InAppManagerService {
     if (existing.status === 'cancelled') {
       throw wrongStatus(existing.status, 'A cancelled notification cannot be changed. Create a new one instead.')
     }
+    assertUnchanged('updatedAt', existing.updatedAt, input.expectedUpdatedAt, CHANGED_SINCE_SEEN)
     const isWaiting = WAITING_STATUSES.includes(existing.status)
 
     const content: Record<string, unknown> = {}
@@ -628,7 +633,7 @@ export class InAppManagerService {
     // The key is made from the first text. Left as it was, a new message with that text would get this one back.
     if (isDifferentMessage(existing, input)) patch.idempotency_key = `inapp-bcast-edited-${id}-${Date.now()}`
 
-    const wasSaved = await updateWhile(id, [existing.status], patch)
+    const wasSaved = await updateWhile(id, [existing.status], patch, input.expectedUpdatedAt && existing.updatedAt)
     if (!wasSaved) throw wrongStatus(existing.status, 'This notification just changed. Refresh and try again.')
 
     if (!isWaiting && Object.keys(content).length > 0) {
@@ -784,7 +789,7 @@ export class InAppManagerService {
       'updatedAt',
       broadcast.updatedAt,
       options.expectedUpdatedAt,
-      'This notification changed after you opened it. Refresh, check it, then try again.'
+      CHANGED_SINCE_SEEN
     )
     assertNotStale(broadcast, options.confirmStale)
     if (!(await globalFeatureFlagService.isEnabledAsync('IN_APP_NOTIFICATIONS_ENABLED'))) {

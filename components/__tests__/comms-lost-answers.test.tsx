@@ -630,13 +630,14 @@ describe('a note goes out with the text that was on screen', () => {
 })
 
 describe('scheduling a note', () => {
-  it('sends the number that was confirmed, and asks again when more people match', async () => {
+  it('sends the number and the version that were confirmed, and asks again when more people match', async () => {
     onSchedule = () => refused('AUDIENCE_CHANGED', 'More people.', { currentCount: 140 })
     await writeNote()
     await confirmSchedule()
     expect(api.apiPatch).toHaveBeenLastCalledWith(`${NOTES}/new-1`, {
       scheduledAt: new Date(LATER).toISOString(),
       expectedCount: 134,
+      expectedUpdatedAt: stored.note.updatedAt,
     })
     expect(pageText()).toContain('from 134 people to 140 people')
     expect(hasButton('Schedule for 140 people')).toBe(true)

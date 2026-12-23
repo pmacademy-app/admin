@@ -28,6 +28,9 @@ export interface AdminUserMultiSelectPickerProps {
 
 const displayName = (user: SelectedUser) => user.name || user.email || user.username || 'Unnamed learner'
 
+/** On a touch screen the click comes a moment after the finger is lifted. */
+const CLICK_WAIT_MS = 300
+
 async function searchUsers(query: string, signal: AbortSignal): Promise<SelectedUser[] | null> {
   const result = await apiGet<AdminUsersQueryResponse>(
     `/api/admin/users?search=${encodeURIComponent(query)}&limit=8`,
@@ -72,6 +75,8 @@ export function AdminUserMultiSelectPicker({
   const [query, setQuery] = React.useState('')
   const [isOpen, setIsOpen] = React.useState(false)
   const [activeIndex, setActiveIndex] = React.useState(0)
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const isPressing = React.useRef(false)
   const { status, data, retry } = useRemoteSearch(query, searchUsers)
 
   const options = data ?? []
@@ -93,6 +98,37 @@ export function AdminUserMultiSelectPicker({
     }
   }
 
+  // A press outside takes the focus before it becomes a click. Closing the list at that moment would
+  // move the page under the pointer, and the click would miss its button. So close after the click.
+  React.useEffect(() => {
+    if (!showList) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const start = ({ target }: Event) => {
+      isPressing.current = !rootRef.current?.contains(target as Node)
+    }
+    const finish = () => {
+      if (!isPressing.current) return
+      isPressing.current = false
+      setIsOpen(false)
+    }
+    // A press that ends somewhere else never becomes a click.
+    const giveUp = () => {
+      if (isPressing.current) timer = setTimeout(finish, CLICK_WAIT_MS)
+    }
+    document.addEventListener('pointerdown', start, true)
+    document.addEventListener('click', finish)
+    document.addEventListener('pointerup', giveUp)
+    document.addEventListener('pointercancel', giveUp)
+    return () => {
+      clearTimeout(timer)
+      isPressing.current = false
+      document.removeEventListener('pointerdown', start, true)
+      document.removeEventListener('click', finish)
+      document.removeEventListener('pointerup', giveUp)
+      document.removeEventListener('pointercancel', giveUp)
+    }
+  }, [showList])
+
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (!showList) return
     if (event.key === 'Escape') {
@@ -113,9 +149,10 @@ export function AdminUserMultiSelectPicker({
 
   return (
     <div
+      ref={rootRef}
       className="space-y-2"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setIsOpen(false)
+        if (!isPressing.current && !event.currentTarget.contains(event.relatedTarget)) setIsOpen(false)
       }}
     >
       {selectedUsers.length > 0 && (

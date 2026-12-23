@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({ db: null as unknown }))
 vi.mock('@/lib/supabase', () => ({ createServiceRoleClient: () => state.db }))
 
 const { InAppManagerService } = await import('@/lib/admin/in-app-manager-service')
+const { updateInAppSchema } = await import('@/lib/admin/in-app-schemas')
 
 const ID = uuid(1)
 const TOMORROW = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
@@ -282,6 +283,25 @@ describe('changing', () => {
 
     await InAppManagerService.updateBroadcast(ID, { scheduledAt: TOMORROW, expectedCount: 25 })
     expect(row()).toMatchObject({ status: 'scheduled', scheduled_at: TOMORROW })
+  })
+
+  it('does not schedule a draft that somebody else changed after the admin saw it', async () => {
+    const seen = row().updated_at as string
+    await InAppManagerService.updateBroadcast(ID, { body: 'Bye' })
+    row().updated_at = new Date(Date.parse(seen) + 1000).toISOString()
+
+    expect(
+      await refusal(InAppManagerService.updateBroadcast(ID, { scheduledAt: TOMORROW, expectedCount: 25, expectedUpdatedAt: seen }))
+    ).toMatchObject({ status: 409, code: 'CONTENT_CHANGED', extra: { updatedAt: row().updated_at } })
+    expect(row()).toMatchObject({ status: 'draft', scheduled_at: null, body: 'Bye' })
+
+    await InAppManagerService.updateBroadcast(ID, { scheduledAt: TOMORROW, expectedUpdatedAt: row().updated_at as string })
+    expect(row()).toMatchObject({ status: 'scheduled', body: 'Bye' })
+  })
+
+  it('accepts the version in the request, so the check cannot be skipped by accident', () => {
+    const body = { scheduledAt: TOMORROW, expectedUpdatedAt: '2026-12-01T00:00:00.000Z' }
+    expect(updateInAppSchema.parse(body)).toEqual(body)
   })
 
   it('still schedules from the edit form, which has no count', async () => {
