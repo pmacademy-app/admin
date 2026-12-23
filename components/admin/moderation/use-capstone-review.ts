@@ -59,6 +59,7 @@ export function useCapstoneReview({ isOpen, capstone, drafts, onDecided, refresh
       action: decision,
       scores: draft.scores,
       feedback: draft.feedback.trim() || undefined,
+      emailLearner: draft.emailLearner,
       // The server refuses if the learner has sent a newer version than the one on screen.
       expectedSubmittedAt: capstone.submittedAt,
       // And if another admin has decided on it in the meantime.
@@ -96,6 +97,7 @@ export function useCapstoneReview({ isOpen, capstone, drafts, onDecided, refresh
     requirements,
     scores: draft.scores,
     feedback: draft.feedback,
+    emailLearner: draft.emailLearner,
     notice: draft.notice,
     lastSaved,
     saving,
@@ -103,6 +105,7 @@ export function useCapstoneReview({ isOpen, capstone, drafts, onDecided, refresh
     feedbackMissing: draft.tried !== null && draft.tried !== 'approve' && !draft.feedback.trim(),
     setScore: (id: string, score: number) => change({ scores: { ...draft.scores, [id]: score } }),
     setFeedback: (feedback: string) => change({ feedback }),
+    setEmailLearner: (emailLearner: boolean) => change({ emailLearner }),
     check,
     save,
   }

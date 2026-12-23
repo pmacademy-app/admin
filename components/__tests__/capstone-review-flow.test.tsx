@@ -127,27 +127,29 @@ describe('what a decision does to the public page', () => {
     expect(savedText()).toContain('It stays private.')
   })
 
-  it('asks before an approval publishes what the learner kept private', async () => {
-    await show([capstone('a', KEPT_BACK)], capstone('a', KEPT_BACK))
-    expect(drawer().textContent).toContain('It is private now.')
-    expect(helpOf('Approve and publish')).toContain('publishes it on their portfolio')
+  it.each([
+    ['with a public portfolio', KEPT_BACK],
+    ['without one', NO_PORTFOLIO],
+  ])('approving keeps private what the learner kept private (%s)', async (_, reach) => {
+    await show([capstone('a', reach)], capstone('a', reach))
+    expect(drawer().textContent).toContain('It is private. Only the learner can see it.')
+    expect(helpOf('Approve')).toContain('keeps it private')
+    expect(drawer().textContent).not.toContain('publish')
     await scoreEverything()
-    await click(button('Approve and publish'))
-    expect(question()?.textContent).toContain('anyone can open it')
-    expect(apiPost).not.toHaveBeenCalled()
-
-    await click(confirmButton())
+    apiPost.mockResolvedValue(saved({ isPublic: false }))
+    await click(button('Approve'))
+    expect(question()).toBeNull()
     expect(apiPost.mock.calls[0][1]).toMatchObject({ action: 'approve' })
-    expect(savedText()).toBe('Approved Learner a’s capstone. It is public now.')
+    expect(savedText()).toBe('Approved Learner a’s capstone. It stays private.')
   })
 
-  it('does not promise to publish when there is no public portfolio', async () => {
-    await show([capstone('a', NO_PORTFOLIO)], capstone('a', NO_PORTFOLIO))
-    expect(drawer().textContent).toContain('Only the learner can see it')
+  it('does not say anyone can see an approved capstone when there is no public portfolio', async () => {
+    const waiting = { isPublic: true, portfolioPublic: false, username: 'ada' }
+    await show([capstone('a', waiting)], capstone('a', waiting))
+    expect(drawer().textContent).toContain('They have no public portfolio.')
     expect(helpOf('Approve')).toContain('once they have one')
     await scoreEverything()
     await click(button('Approve'))
-    expect(question()).toBeNull()
     expect(savedText()).toBe('Approved Learner a’s capstone')
   })
 
@@ -193,6 +195,27 @@ describe('what a decision does to the public page', () => {
   })
 })
 
+describe('the email about a review', () => {
+  const emailBox = () => one<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')
+
+  it('is sent unless it is switched off, for that review only', async () => {
+    const list = [capstone('a'), capstone('b')]
+    await show(list, list[0])
+    expect(emailBox().closest('label')?.textContent).toContain('Email the learner')
+    expect(emailBox().checked).toBe(true)
+    await scoreEverything()
+    await click(emailBox())
+    await click(button('Approve'))
+    expect(apiPost.mock.calls[0][1]).toMatchObject({ action: 'approve', emailLearner: false })
+
+    await show([list[1]], list[1])
+    expect(emailBox().checked).toBe(true)
+    await scoreEverything()
+    await click(button('Approve'))
+    expect(apiPost.mock.calls[1][1]).toMatchObject({ emailLearner: true })
+  })
+})
+
 describe('after a decision', () => {
   const list = [capstone('a'), capstone('b')]
   const approve = async () => {
@@ -205,7 +228,7 @@ describe('after a decision', () => {
     await approve()
     await show([list[1]], list[1])
     expect(drawer().textContent).toContain('Work b')
-    expect(savedText()).toBe('Approved Learner a’s capstone')
+    expect(savedText()).toContain('Approved Learner a’s capstone')
     expect(toast).not.toHaveBeenCalled()
   })
 

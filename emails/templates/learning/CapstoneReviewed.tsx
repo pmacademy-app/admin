@@ -46,7 +46,7 @@ export const CapstoneReviewedEmail: React.FC<CapstoneReviewedEmailProps> = ({
       )}
       <p style={{ fontSize: '14px', color: '#70685A' }}>
         {isApproved
-          ? 'Congratulations! Your capstone has been approved and published to your public portfolio.'
+          ? 'Congratulations! Your capstone has been approved. It is private, so only you can see it.'
           : 'Please review the detailed rubric scores and feedback to revise and resubmit your project.'}
       </p>
       <Button href={`${appUrl}${getCapstoneHref(moduleSlug)}`}>View Capstone Review</Button>

@@ -14,7 +14,6 @@ import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminSkeleton } from '@/components/admin/ui/AdminSkeleton'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import {
-  approveLabel,
   capstoneReach,
   decisionEffect,
   decisionQuestion,
@@ -66,7 +65,6 @@ export function CapstoneReviewDrawer({
   const [confirming, setConfirming] = useState<CapstoneDecision | null>(null)
   const canDecide = capstone?.status === 'submitted'
   const reach = capstone && capstoneReach(capstone)
-  const labels = { approve: reach ? approveLabel(reach) : 'Approve', ...DECISION_LABEL }
   const question = confirming && reach && decisionQuestion(confirming, reach)
 
   const decide = (decision: CapstoneDecision) => {
@@ -97,14 +95,14 @@ export function CapstoneReviewDrawer({
                 aria-describedby={effectId('reject')}
                 onClick={() => decide('reject')}
               >
-                {labels.reject}
+                {DECISION_LABEL.reject}
               </AdminButton>
               <AdminButton
                 disabled={review.saving !== null}
                 aria-describedby={effectId('request_changes')}
                 onClick={() => decide('request_changes')}
               >
-                {labels.request_changes}
+                {DECISION_LABEL.request_changes}
               </AdminButton>
               <AdminButton
                 variant="primary"
@@ -113,7 +111,7 @@ export function CapstoneReviewDrawer({
                 aria-describedby={effectId('approve')}
                 onClick={() => decide('approve')}
               >
-                {labels.approve}
+                {DECISION_LABEL.approve}
               </AdminButton>
             </>
           ) : capstone && next ? (
@@ -171,6 +169,21 @@ export function CapstoneReviewDrawer({
                         readOnly={review.saving !== null}
                       />
                     </AdminField>
+                    <label className="flex cursor-pointer items-start gap-2.5 text-sm text-admin-fg">
+                      <input
+                        type="checkbox"
+                        checked={review.emailLearner}
+                        onChange={(event) => review.setEmailLearner(event.target.checked)}
+                        disabled={review.saving !== null}
+                        className="mt-0.5 size-4 shrink-0 cursor-pointer accent-admin-accent"
+                      />
+                      <span>
+                        Email the learner
+                        <span className="block text-xs leading-relaxed text-admin-fg-muted">
+                          They always get a note in the app.
+                        </span>
+                      </span>
+                    </label>
                     <section aria-labelledby="capstone-effects" className="space-y-2">
                       <h3 id="capstone-effects" className="text-sm font-semibold text-admin-fg">
                         What each decision does
@@ -178,7 +191,7 @@ export function CapstoneReviewDrawer({
                       <ul className="space-y-1.5 text-xs leading-relaxed text-admin-fg-muted">
                         {DECISIONS.map((decision) => (
                           <li key={decision} id={effectId(decision)}>
-                            <strong className="font-semibold text-admin-fg">{labels[decision]}</strong>{' '}
+                            <strong className="font-semibold text-admin-fg">{DECISION_LABEL[decision]}</strong>{' '}
                             {decisionEffect(decision, reach)}
                           </li>
                         ))}
@@ -202,7 +215,7 @@ export function CapstoneReviewDrawer({
         onOpenChange={(open) => !open && setConfirming(null)}
         title={question?.title ?? ''}
         description={question?.description}
-        confirmLabel={confirming ? labels[confirming] : undefined}
+        confirmLabel={confirming ? DECISION_LABEL[confirming] : undefined}
         tone={confirming === 'reject' ? 'danger' : 'default'}
         onConfirm={() => confirming && review.save(confirming)}
       />

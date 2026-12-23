@@ -85,7 +85,7 @@ describe('capstone review', () => {
         user_id: 'learner-1',
         module_slug: MODULE,
         status: 'submitted',
-        is_public: false,
+        is_public: true,
         submitted_at: SUBMITTED,
         reviewed_at: null,
         reviewed_by: null,
@@ -95,6 +95,53 @@ describe('capstone review', () => {
         review_feedback: null,
       },
     ]
+  })
+
+  describe('and what the learner chose to show', () => {
+    const event = () => dispatch.mock.calls.at(-1)?.[0] as { id: string; payload: Record<string, unknown> }
+
+    it('approving leaves a private capstone private, and says so', async () => {
+      row().is_public = false
+      const result = await call(reviewCapstone, 'POST', ID, approve)
+      expect(result).toMatchObject({ status: 200, body: { isPublic: false } })
+      expect(row()).toMatchObject({ status: 'reviewed', is_public: false, review_history: [{ action: 'approve' }] })
+      expect(event().payload).toMatchObject({ action: 'approve', isPublished: false })
+    })
+
+    it('approving a new version keeps it private too', async () => {
+      Object.assign(row(), {
+        is_public: false,
+        revision_count: 1,
+        review_history: [{ action: 'request_changes', was_public: true }],
+      })
+      await call(reviewCapstone, 'POST', ID, approve)
+      expect(row().is_public).toBe(false)
+      expect(event().id).toBe(`capstone-reviewed-${ID}-r1`)
+    })
+
+    it('approving after a rejection brings back only what was public before', async () => {
+      const reject = { action: 'reject', scores, feedback: 'Add the metrics.' }
+      row().is_public = false
+      await call(reviewCapstone, 'POST', ID, reject)
+      await call(reviewCapstone, 'POST', ID, approve)
+      expect(row().is_public).toBe(false)
+
+      Object.assign(row(), { status: 'submitted', is_public: true, reviewed_at: null, review_history: null })
+      await call(reviewCapstone, 'POST', ID, reject)
+      await call(reviewCapstone, 'POST', ID, { ...reject, action: 'request_changes' })
+      expect(row().is_public).toBe(false)
+      await call(reviewCapstone, 'POST', ID, approve)
+      expect(row().is_public).toBe(true)
+    })
+
+    it.each([
+      ['by default', {}, true],
+      ['when it is on', { emailLearner: true }, true],
+      ['when it is off', { emailLearner: false }, false],
+    ])('asks for the email %s', async (_, choice, sendEmail) => {
+      await call(reviewCapstone, 'POST', ID, { ...approve, ...choice })
+      expect(event().payload.sendEmail).toBe(sendEmail)
+    })
   })
 
   it('publishes once when two admins approve at the same moment', async () => {
@@ -119,7 +166,7 @@ describe('capstone review', () => {
     expect(result.status).toBe(409)
     expect(result.body.current).toEqual({
       status: 'submitted',
-      isPublic: false,
+      isPublic: true,
       submittedAt: '2026-12-22T09:00:00+00:00',
       reviewedAt: null,
     })
@@ -159,7 +206,7 @@ describe('capstone review', () => {
     })
 
     it('reviews as before when the tab is right', async () => {
-      const first = await call(reviewCapstone, 'POST', ID, { ...approve, expectedStatus: 'submitted', expectedIsPublic: false })
+      const first = await call(reviewCapstone, 'POST', ID, { ...approve, expectedStatus: 'submitted', expectedIsPublic: true })
       const second = await call(reviewCapstone, 'POST', ID, { ...askForChanges, expectedStatus: 'reviewed', expectedIsPublic: true })
       expect([first.status, second.status]).toEqual([200, 200])
       expect(row().is_public).toBe(false)
