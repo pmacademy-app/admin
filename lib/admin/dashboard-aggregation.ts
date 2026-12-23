@@ -188,9 +188,9 @@ export function resolveRange(
         const toDay = parseLocalDateKey(to, timeZone)
         const earlier = fromDay.getTime() <= toDay.getTime() ? fromDay : toDay
         const later = fromDay.getTime() <= toDay.getTime() ? toDay : fromDay
-        if (earlier.getTime() <= now.getTime() && toDateKey(later, timeZone) >= EARLIEST_DAY) {
+        const firstDay = parseLocalDateKey(EARLIEST_DAY, timeZone)
+        if (earlier.getTime() <= now.getTime() && later.getTime() >= firstDay.getTime()) {
           const lastDayEnd = endOfDay(later, timeZone)
-          const firstDay = parseLocalDateKey(EARLIEST_DAY, timeZone)
           start = earlier.getTime() > firstDay.getTime() ? earlier : firstDay
           end = lastDayEnd.getTime() < now.getTime() ? lastDayEnd : now
           break
