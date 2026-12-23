@@ -240,8 +240,7 @@ describe('overview blocks', () => {
 describe('overview page wiring', () => {
   const pageSource = fs.readFileSync(path.resolve(__dirname, '../../app/admin/(console)/page.tsx'), 'utf8')
 
-  it('no longer awaits the single getDashboardData call or imports recharts directly', () => {
-    expect(pageSource).not.toMatch(/getDashboardData/)
+  it('does not import the chart components directly', () => {
     expect(pageSource).not.toMatch(/from '@\/components\/admin\/AdminLearnerActivityChart'/)
     expect(pageSource).not.toMatch(/from '@\/components\/admin\/AdminLearningActivityChart'/)
   })

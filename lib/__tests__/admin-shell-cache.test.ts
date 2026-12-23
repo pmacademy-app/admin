@@ -225,7 +225,7 @@ describe('B4 — POST /api/admin/cache/revalidate', () => {
 
     expect(JSON.stringify(await res.json())).toContain(
       'tag must be one of: admin-dashboard, admin-analytics, admin-shell, admin-automations, ' +
-        'admin-curriculum, admin-activation-funnel, admin-experiment-readout.'
+        'admin-curriculum, admin-activation-funnel, admin-experiment-readout, leaderboard.'
     )
   })
 

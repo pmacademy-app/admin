@@ -27,7 +27,6 @@ import {
 } from './ops-signals'
 import type {
   AdminAttentionItem,
-  AdminDashboardData,
   AdminDashboardKpis,
   AdminDateRange,
   AdminDateRangeKey,
@@ -36,47 +35,6 @@ import type {
   AdminSystemSnapshotItem,
   AdminTimeSeriesPoint,
 } from './types'
-
-/** Dashboard / Operations Center data service (Phase 2). */
-export class DashboardService {
-  /**
-   * The complete dashboard payload for a date range, composed from the independent
-   * section loaders below. Each section degrades on its own: a failing section comes back
-   * empty and sets `failed`, and the rest of the page still renders live numbers.
-   */
-  public static async getDashboardData(
-    rangeKey: AdminDateRangeKey = '30d',
-    from?: string | null,
-    to?: string | null
-  ): Promise<AdminDashboardData> {
-    const [kpis, started, series, funnel, attention, recentActivity, systemSnapshot] = await Promise.all([
-      loadDashboardKpis(rangeKey, from, to),
-      loadDashboardStartedLearners(rangeKey, from, to),
-      loadDashboardSeries(rangeKey, from, to),
-      loadDashboardFunnel(),
-      loadDashboardAttention(),
-      loadDashboardRecentActivity(),
-      loadDashboardSystemSnapshot(),
-    ])
-
-    const failed = [kpis, started, series, funnel, attention, recentActivity, systemSnapshot].some((slice) => slice.failed)
-
-    return {
-      range: kpis.range,
-      kpis: {
-        ...kpis.kpis,
-        startedLearners: started.startedLearners,
-        trends: { ...kpis.kpis.trends, startedLearners: started.startedLearnersTrend },
-      },
-      attention: attention.attention,
-      series: series.series,
-      funnel: funnel.funnel,
-      recentActivity: recentActivity.recentActivity,
-      systemSnapshot: systemSnapshot.systemSnapshot,
-      ...(failed ? { failed: true } : {}),
-    }
-  }
-}
 
 /* ─── Independent dashboard section loaders ──────────────────────────────────
  *

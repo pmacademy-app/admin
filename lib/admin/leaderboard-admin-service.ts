@@ -8,6 +8,8 @@ import {
   type LeaderboardEntry,
   type RawLeaderboardUserMetric,
 } from '../leaderboard'
+import { cacheWithMaxAge } from './bounded-cache'
+import { ADMIN_CACHE_TAGS } from './cache-tags'
 
 /**
  * The weekly leaderboard as admins see it: the same week (Monday, UTC), the same people
@@ -22,6 +24,9 @@ import {
 export const LEADERBOARD_PAGE_SIZE = 50
 const MAX_PAGE_SIZE = 100
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Learners earn XP on their own site, which cannot clear this cache, so new XP shows within this time. */
+const BOARD_CACHE_SECONDS = 90
 
 /** More weekly XP than this with no study day, or more lessons than this in a week, is flagged. */
 const SUSPICIOUS_WEEKLY_XP = 3000
@@ -191,6 +196,13 @@ async function buildBoard(db: Db, weekStart: string): Promise<AdminLeaderboardUs
   })
 }
 
+/** The ranking of one week. Every search, filter and page is cut from it. A failed read throws and is not kept. */
+const loadBoard = (weekStart: string): Promise<AdminLeaderboardUser[]> =>
+  cacheWithMaxAge(() => buildBoard(createServiceRoleClient(), weekStart), ['admin-leaderboard', weekStart], {
+    revalidate: BOARD_CACHE_SECONDS,
+    tags: [ADMIN_CACHE_TAGS.leaderboard],
+  })()
+
 function matches(entry: AdminLeaderboardUser, { search, tier, anomaliesOnly }: AdminLeaderboardQuery): boolean {
   if (anomaliesOnly && !entry.isAnomaly) return false
   if (tier && tier !== 'all' && entry.tier?.toLowerCase() !== tier.toLowerCase()) return false
@@ -220,7 +232,7 @@ export class LeaderboardAdminService {
     const weekStart = query.weekStart || calculateWeekStart()
     const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, query.pageSize ?? LEADERBOARD_PAGE_SIZE))
     try {
-      const board = await buildBoard(createServiceRoleClient(), weekStart)
+      const board = await loadBoard(weekStart)
       const found = board.filter((entry) => matches(entry, query))
       const totalPages = Math.max(1, Math.ceil(found.length / pageSize))
       const page = Math.min(totalPages, Math.max(1, query.page ?? 1))

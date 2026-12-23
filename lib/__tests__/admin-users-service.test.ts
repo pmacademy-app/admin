@@ -172,6 +172,19 @@ describe('user list', () => {
   )
 })
 
+describe('how many people signed up', () => {
+  it('is counted without reading anyone', async () => {
+    seed({ users: Array.from({ length: 1200 }, (_, i) => user(`u${i}`)) })
+    expect(await AdminConsoleService.countUsers()).toBe(1200)
+    expect(db.queries.map(({ table, head }) => [table, head])).toEqual([['users', true]])
+  })
+
+  it('is unknown when the count fails, not zero', async () => {
+    db.failing.set('users', { message: 'connection reset' })
+    expect(await AdminConsoleService.countUsers()).toBeNull()
+  })
+})
+
 describe('user numbers at the top of the page', () => {
   it('counts people, active learners, sign-ups and average progress', async () => {
     seed({

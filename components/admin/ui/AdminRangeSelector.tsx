@@ -4,6 +4,8 @@ import React, { useOptimistic, useState, useTransition } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
+import { toDateKey } from '@/lib/admin/dashboard-aggregation'
+import { ADMIN_TIME_ZONE } from '@/lib/admin/format'
 import type { AdminDateRangeKey } from '@/lib/admin/types'
 import { cn } from '@/lib/utils'
 
@@ -34,6 +36,7 @@ function CustomRange({
 }) {
   const [from, setFrom] = useState(initialFrom)
   const [to, setTo] = useState(initialTo)
+  const today = toDateKey(new Date(), ADMIN_TIME_ZONE)
   const reversed = Boolean(from && to && from > to)
   const ready = Boolean(from && to) && !reversed
 
@@ -45,9 +48,9 @@ function CustomRange({
         if (ready) onApply(from, to)
       }}
     >
-      <AdminDatePicker value={from} onValueChange={setFrom} aria-label="Start date" className="w-36" />
+      <AdminDatePicker value={from} onValueChange={setFrom} max={today} aria-label="Start date" className="w-36" />
       <span className="text-xs text-admin-fg-muted">to</span>
-      <AdminDatePicker value={to} onValueChange={setTo} aria-label="End date" className="w-36" />
+      <AdminDatePicker value={to} onValueChange={setTo} max={today} aria-label="End date" className="w-36" />
       <AdminButton type="submit" disabled={!ready}>
         Apply
       </AdminButton>

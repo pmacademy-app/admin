@@ -238,6 +238,16 @@ export class AdminConsoleService {
     }
   }
 
+  /** Everyone who signed up, or null when that could not be read. */
+  public static async countUsers(): Promise<number | null> {
+    try {
+      return readCount(await createServiceRoleClient().from('users').select('id', { count: 'exact', head: true }), 'users')
+    } catch (err) {
+      console.warn('[AdminConsoleService] countUsers failed:', err)
+      return null
+    }
+  }
+
   /**
    * The numbers at the top of the Users workspace. Each is `null` when it could not be read,
    * so the page can say so instead of showing zero.
@@ -247,8 +257,8 @@ export class AdminConsoleService {
     const now = Date.now()
     try {
       const supabase = createServiceRoleClient()
-      const [people, activeUsers, signups, completedLessons] = await Promise.all([
-        supabase.from('users').select('id', { count: 'exact', head: true }),
+      const [totalUsers, activeUsers, signups, completedLessons] = await Promise.all([
+        AdminConsoleService.countUsers(),
         fetchActiveUsers(supabase, startOfLastDays(30).toISOString(), new Date(now).toISOString()),
         supabase
           .from('users')
@@ -256,11 +266,10 @@ export class AdminConsoleService {
           .gte('created_at', new Date(now - dayMs).toISOString()),
         supabase.from('user_lesson_progress').select('user_id', { count: 'exact', head: true }).eq('status', 'completed'),
       ])
-      for (const { error } of [people, signups, completedLessons]) {
+      for (const { error } of [signups, completedLessons]) {
         if (error) console.warn('[AdminConsoleService] getUsersKpis count failed:', error.message)
       }
 
-      const totalUsers = people.error ? null : people.count
       const lessons = completedLessons.error ? null : completedLessons.count
       return {
         totalUsers,

@@ -1,12 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { CappedDb, type FakeRow } from './helpers/capped-db-fake'
+import { installDataCacheFake } from './helpers/data-cache-fake'
 
 let db: CappedDb
 vi.mock('@/lib/supabase', () => ({ createServiceRoleClient: () => db }))
 
 const { LeaderboardAdminService } = await import('@/lib/admin/leaderboard-admin-service')
 const { calculateRankings } = await import('@/lib/leaderboard')
+const { invalidateLeaderboardCache } = await import('@/lib/leaderboard-db')
 
 /** Wednesday, so the learner site's week started on Monday 21 December (UTC). */
 const NOW = new Date('2026-12-23T10:00:00.000Z')
@@ -167,4 +169,50 @@ describe('admin leaderboard', () => {
       expect(data).toMatchObject({ failed: true, entries: [], weekStart: WEEK_START })
     }
   )
+})
+
+describe('the cached ranking of a week', () => {
+  beforeEach(() => {
+    db.tables.users = Array.from({ length: 120 }, (_, i) => learner(i + 1, { current_streak: 200 - i }))
+  })
+
+  it('answers a search, a filter and another page without reading the board again', async () => {
+    await installDataCacheFake()
+    const first = await LeaderboardAdminService.getLeaderboardData()
+    const reads = db.queries.length
+
+    const last = await LeaderboardAdminService.getLeaderboardData({ page: 3 })
+    expect(last.entries).toHaveLength(20)
+    expect(last).toMatchObject({ page: 3, totalPages: 3, totalLearners: first.totalLearners })
+    const found = await LeaderboardAdminService.getLeaderboardData({ search: 'learner100@example', tier: 'all' })
+    expect(found.entries.map((e) => [e.userId, e.rank])).toEqual([['user-00100', 100]])
+    expect(db.queries).toHaveLength(reads)
+  })
+
+  it('keeps the weeks apart', async () => {
+    await installDataCacheFake()
+    db.tables.xp_events = [xp(1, 'user-00001', 40, '2026-12-22T09:00:00.000Z'), xp(2, 'user-00001', 7, '2026-12-15T09:00:00.000Z')]
+    expect((await LeaderboardAdminService.getLeaderboardData()).totalWeeklyXp).toBe(40)
+    expect((await LeaderboardAdminService.getLeaderboardData({ weekStart: '2026-12-14' })).totalWeeklyXp).toBe(7)
+  })
+
+  it('does not keep a failed read', async () => {
+    const { entries } = await installDataCacheFake()
+    db.failing.set('xp_events', { message: 'timeout' })
+    expect((await LeaderboardAdminService.getLeaderboardData()).failed).toBe(true)
+    expect(entries.size).toBe(0)
+    db.failing.clear()
+    expect(await LeaderboardAdminService.getLeaderboardData()).toMatchObject({ failed: false, totalLearners: 120 })
+  })
+
+  it('is read again after an account is deleted', async () => {
+    await installDataCacheFake()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')))
+    onTestFinished(() => void vi.unstubAllGlobals())
+    await LeaderboardAdminService.getLeaderboardData()
+    db.tables.users = db.tables.users.slice(1)
+    // What the delete route calls.
+    await invalidateLeaderboardCache({ expire: 0 })
+    expect((await LeaderboardAdminService.getLeaderboardData()).totalLearners).toBe(119)
+  })
 })

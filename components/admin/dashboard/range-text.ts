@@ -1,5 +1,5 @@
-import { previousRange } from '@/lib/admin/dashboard-aggregation'
-import { formatShortDate, formatTime } from '@/lib/admin/format'
+import { endOfDay, previousRange } from '@/lib/admin/dashboard-aggregation'
+import { formatShortDate } from '@/lib/admin/format'
 import type { AdminDateRange } from '@/lib/admin/types'
 
 const PRESETS: Partial<Record<AdminDateRange['key'], string>> = {
@@ -30,7 +30,7 @@ export function describeRange(range: AdminDateRange): RangeText {
   }
   const dates = span(current)
   const before = span(previousRange(current))
-  const stillRunning = formatTime(current.end, range.timeZone) !== '11:59 PM'
+  const stillRunning = current.end.getTime() < endOfDay(current.end, range.timeZone).getTime()
 
   const preset = PRESETS[range.key]
 

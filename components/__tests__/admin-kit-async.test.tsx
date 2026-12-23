@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as React from 'react'
 import { all, button, cleanup, click, one, press, render, type, wait } from './helpers/dom'
 
@@ -69,6 +69,24 @@ describe('AdminRangeSelector', () => {
     await type(to, '2026-12-20')
     await click(button('Apply'))
     expect(nav.push).toHaveBeenCalledWith('/admin?range=custom&from=2026-12-10&to=2026-12-20', { scroll: false })
+  })
+
+  it('offers no day after today in India', async () => {
+    // 1:30 AM on 23 December in India; still 22 December in UTC.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T20:00:00Z') })
+    onTestFinished(() => void vi.useRealTimers())
+    await render(<AdminRangeSelector />)
+    await click(button('Custom'))
+    const [from, to] = all<HTMLInputElement>('input[type="date"]')
+    expect([from.max, to.max]).toEqual(['2026-12-23', '2026-12-23'])
+
+    await type(from, '2026-12-20')
+    await type(to, '2026-12-24')
+    await click(button('Apply'))
+    expect(nav.push).not.toHaveBeenCalled()
+    await type(to, '2026-12-23')
+    await click(button('Apply'))
+    expect(nav.push).toHaveBeenCalledTimes(1)
   })
 })
 

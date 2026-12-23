@@ -234,18 +234,6 @@ describe('Phase 3 — Cache Invalidation, Verification State & Admin Correctness
   })
 
   describe('Admin Dashboard and System Service Failure Hardening', () => {
-    it('handles complete service role failure in getDashboardData without crashing', async () => {
-      mockClientThrow = true
-
-      const { DashboardService } = await import('@/lib/admin/dashboard-service')
-      const data = await DashboardService.getDashboardData('30d', null, null)
-
-      expect(data).toBeDefined()
-      expect(data.kpis.totalUsers).toBe(0)
-      expect(data.attention).toEqual([])
-      expect(data.series).toEqual([])
-    })
-
     it('handles service role failure in AdminConsoleService.getSystemHealth returning status=down', async () => {
       mockClientThrow = true
 

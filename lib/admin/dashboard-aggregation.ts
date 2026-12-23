@@ -145,6 +145,10 @@ export function parseLocalDateKey(key: string, timeZone: string = DASHBOARD_TIME
  * Windows are computed in `timeZone` calendar days and are end-inclusive:
  * `custom` from=2026-08-01 to=2026-08-05 covers the entire local day of Aug 5,
  * and an inverted custom range (from > to) is normalized by swapping bounds.
+ *
+ * No window ends after now. A custom range that reaches into today or later stops at this
+ * moment, like the presets, so it is compared with the same hours of the earlier days. One that
+ * has not begun has nothing to show and is answered with the last 30 days.
  */
 export function resolveRange(
   key: AdminDateRangeKey,
@@ -181,13 +185,16 @@ export function resolveRange(
         const toDay = parseLocalDateKey(to, timeZone)
         const earlier = fromDay.getTime() <= toDay.getTime() ? fromDay : toDay
         const later = fromDay.getTime() <= toDay.getTime() ? toDay : fromDay
-        start = earlier
-        end = endOfDay(later, timeZone)
-      } else {
-        // Missing/invalid custom bounds → fall back to the last 30 calendar days.
-        end = now
-        start = startOfLastDays(30, timeZone)
+        if (earlier.getTime() <= now.getTime()) {
+          const lastDayEnd = endOfDay(later, timeZone)
+          start = earlier
+          end = lastDayEnd.getTime() < now.getTime() ? lastDayEnd : now
+          break
+        }
       }
+      // No bounds, or a range that has not begun: the last 30 calendar days.
+      end = now
+      start = startOfLastDays(30, timeZone)
       break
     }
   }

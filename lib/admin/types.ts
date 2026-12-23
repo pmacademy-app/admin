@@ -379,18 +379,6 @@ export interface AdminSystemSnapshotItem {
   href: string
 }
 
-/** Complete payload for the Phase 2 dashboard page. */
-export interface AdminDashboardData {
-  range: AdminDateRange
-  kpis: AdminDashboardKpis
-  attention: AdminAttentionItem[]
-  series: AdminTimeSeriesPoint[]
-  funnel: AdminFunnelStage[]
-  recentActivity: AdminRecentActivityItem[]
-  systemSnapshot: AdminSystemSnapshotItem[]
-  failed?: boolean
-}
-
 /* ─── Phase 4 — Learning Workspace ─────────────────────────────────────────── */
 
 /** Content types a lesson contains (mirrors the learner tab shell). */

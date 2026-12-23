@@ -67,7 +67,21 @@ describe('overview', () => {
     expect(kpis).toMatchObject({ badgesAwarded: 1, certificatesIssued: 2, certificatesThisMonth: 1 })
   })
 
-  it.each(['user_badges', 'certificates', 'capstone_submissions'])('says it failed when %s cannot be read', async (table) => {
+  it('counts the same awards as the badges page, without badges that no longer exist', async () => {
+    seed({
+      badges: [
+        { id: 'b1', key: 'first_lesson' },
+        { id: 'b2', key: 'module_complete' },
+        { id: 'b9', key: 'cpo_completion' },
+      ],
+      user_badges: [award('a', 'b1'), award('b', 'b1'), award('a', 'b2'), award('a', 'b9'), award('b', 'b9')],
+    })
+    const { kpis } = await AchievementsService.getOverview()
+    expect(kpis.badgesAwarded).toBe(3)
+    expect(kpis.badgesAwarded).toBe((await AchievementsService.getBadges()).kpis.totalAwards)
+  })
+
+  it.each(['badges', 'user_badges', 'certificates', 'capstone_submissions'])('says it failed when %s cannot be read', async (table) => {
     db.failing.set(table, { message: 'connection reset' })
     expect((await AchievementsService.getOverview()).failed).toBe(true)
   })

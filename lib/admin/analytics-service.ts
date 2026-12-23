@@ -17,6 +17,7 @@ import { readCount } from './count-rows'
 import { getOrderedModuleSlugs } from './curriculum-aggregation'
 import { CURRICULUM_MODULE_META } from './curriculum-meta'
 import { buildLearnerFunnel, courseCompletionPct as completionPctOf, loadLearnerMilestones, startedLearnersIn } from './learner-funnel'
+import { wherePublicCapstone } from './public-capstones'
 import {
   loadAnswerActivity,
   loadCapstoneActivity,
@@ -115,13 +116,9 @@ export async function fetchGrowthData(
       .lte('created_at', endIso),
     // Referrals rewarded in range
     supabase.from('referrals').select('id', head).gte('rewarded_at', startIso).lte('rewarded_at', endIso),
-    // Public capstone pages right now: reviewed + public, owner's portfolio public and
-    // owner has a username (the public page URL needs one).
-    supabase
-      .from('capstone_submissions')
-      .select('id, users!capstone_submissions_user_id_fkey!inner(id)', head)
-      .eq('status', 'reviewed')
-      .eq('is_public', true)
+    // Public capstone pages right now: the capstone is public, the owner's portfolio is public
+    // and the owner has a username (the public page URL needs one).
+    wherePublicCapstone(supabase.from('capstone_submissions').select('id, users!capstone_submissions_user_id_fkey!inner(id)', head))
       .eq('users.is_portfolio_public', true)
       .not('users.username', 'is', null),
     // Fellow requests in range, one count per status

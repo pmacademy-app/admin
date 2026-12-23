@@ -13,6 +13,8 @@ export const ADMIN_CACHE_TAGS = {
   curriculum: 'admin-curriculum',
   funnel: 'admin-activation-funnel',
   experiments: 'admin-experiment-readout',
+  /** `LEADERBOARD_CACHE_TAG` of lib/leaderboard-db.ts, which deleting an account already clears. */
+  leaderboard: 'leaderboard',
 } as const
 
 export type AdminCacheTag = (typeof ADMIN_CACHE_TAGS)[keyof typeof ADMIN_CACHE_TAGS]

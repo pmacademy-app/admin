@@ -19,7 +19,7 @@ const services = vi.hoisted(() => ({
   getCapstoneById: vi.fn(),
   getPortfoliosPage: vi.fn(),
   getQueuePage: vi.fn(),
-  getUsersOverview: vi.fn(),
+  countUsers: vi.fn(),
   loadOpsSignals: vi.fn(),
 }))
 
@@ -50,7 +50,7 @@ vi.mock('@/lib/admin/moderation-service', async (importOriginal) => ({
 vi.mock('@/lib/admin/fellow-request-service', () => ({
   FellowRequestAdminService: { getQueuePage: services.getQueuePage },
 }))
-vi.mock('@/lib/admin/service', () => ({ AdminConsoleService: { getUsersOverview: services.getUsersOverview } }))
+vi.mock('@/lib/admin/service', () => ({ AdminConsoleService: { countUsers: services.countUsers } }))
 vi.mock('@/lib/admin/ops-signals', () => ({ loadOpsSignals: services.loadOpsSignals }))
 
 import AdminModerationPage from '@/app/admin/(console)/moderation/page'
@@ -85,7 +85,7 @@ beforeEach(() => {
   services.loadOpsSignals.mockResolvedValue({
     attention: { pendingTestimonials: 4, newFeedback: 5, pendingCapstones: 33, fellowRequests: null },
   })
-  services.getUsersOverview.mockResolvedValue({ users: [], total: 540 })
+  services.countUsers.mockResolvedValue(540)
 })
 
 afterEach(async () => {
@@ -107,7 +107,7 @@ describe('moderation page', () => {
       services.getPrivateFeedbackPage,
       services.getPortfoliosPage,
       services.getQueuePage,
-      services.getUsersOverview,
+      services.countUsers,
     ]) {
       expect(other).not.toHaveBeenCalled()
     }
@@ -153,7 +153,7 @@ describe('moderation page', () => {
     expect(document.body.textContent).toContain('No public portfolio531')
     expect(document.body.textContent).toContain('To check7')
 
-    services.getUsersOverview.mockResolvedValue({ users: [], total: 0, failed: true })
+    services.countUsers.mockResolvedValue(null)
     await render(await openPage({ tab: 'portfolios' }))
     expect(document.body.textContent).toContain('No public portfolioUnavailable')
   })

@@ -63,6 +63,20 @@ interface CertificateRow {
 
 const HEAD_COUNT = { count: 'exact', head: true } as const
 
+/**
+ * The stored badges that are defined today. Awards of a retired badge stay in the database, but
+ * no page lists that badge, so the overview and the badges page both leave them out.
+ */
+const selectDefinedBadges = async (supabase: Db): Promise<Array<{ id: string; key: string }>> => {
+  const defined = new Set(BADGE_DEFINITIONS.map((badge) => badge.key))
+  return unwrapRows(await supabase.from('badges').select('id, key'), 'badges').filter(({ key }) => defined.has(key))
+}
+
+const countAwards = async (supabase: Db): Promise<number> => {
+  const badgeIds = (await selectDefinedBadges(supabase)).map(({ id }) => id)
+  return readCount(await supabase.from('user_badges').select('user_id', HEAD_COUNT).in('badge_id', badgeIds), 'user_badges')
+}
+
 const countHolders = async (supabase: Db, badgeId: string): Promise<number> =>
   readCount(await supabase.from('user_badges').select('user_id', HEAD_COUNT).eq('badge_id', badgeId), 'user_badges')
 
@@ -86,8 +100,8 @@ export class AchievementsService {
       const supabase = createServiceRoleClient()
       const issued = () =>
         supabase.from('certificates').select('id', HEAD_COUNT).not('certificate_code', 'like', `${TEST_CERTIFICATE_PREFIX}%`)
-      const [awards, certificates, monthCertificates, capstones] = await Promise.all([
-        supabase.from('user_badges').select('user_id', HEAD_COUNT),
+      const [badgesAwarded, certificates, monthCertificates, capstones] = await Promise.all([
+        countAwards(supabase),
         issued(),
         issued().gte('issued_at', startOfMonth().toISOString()),
         supabase.from('capstone_submissions').select('id', HEAD_COUNT).eq('status', 'submitted'),
@@ -97,7 +111,7 @@ export class AchievementsService {
         // uses for its "Total Badges" KPI, so the two pages never diverge.
         kpis: {
           badgesDefined: BADGE_DEFINITIONS.length,
-          badgesAwarded: readCount(awards, 'user_badges'),
+          badgesAwarded,
           certificatesIssued: readCount(certificates, 'certificates'),
           certificatesThisMonth: readCount(monthCertificates, 'certificates this month'),
           pendingCapstones: readCount(capstones, 'capstone_submissions'),
@@ -131,8 +145,7 @@ export class AchievementsService {
   ): Promise<{ badges: AdminBadgeOverview[]; kpis: AdminBadgeKpis; failed: boolean }> {
     try {
       const supabase = createServiceRoleClient()
-      const defined = new Set(BADGE_DEFINITIONS.map((badge) => badge.key))
-      const stored = unwrapRows(await supabase.from('badges').select('id, key'), 'badges').filter((badge) => defined.has(badge.key))
+      const stored = await selectDefinedBadges(supabase)
       const awardCounts = new Map(
         await Promise.all(stored.map(async ({ id, key }) => [key, await countHolders(supabase, id)] as const))
       )

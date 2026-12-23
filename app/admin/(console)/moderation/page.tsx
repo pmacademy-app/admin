@@ -23,12 +23,6 @@ interface AdminModerationPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }
 
-/** Everyone who signed up, or null when that could not be read. */
-async function countUsers(): Promise<number | null> {
-  const { total, failed } = await AdminConsoleService.getUsersOverview(1)
-  return failed ? null : total
-}
-
 /** Reads the open tab only. The address decides which rows: status, search and page. */
 async function loadTab(tab: ModerationTab, params: ModerationUrlParams): Promise<ModerationListData> {
   const paging = { status: shownStatus(tab, params.status), page: params.page ?? null }
@@ -49,7 +43,7 @@ async function loadTab(tab: ModerationTab, params: ModerationUrlParams): Promise
     case 'portfolios': {
       const [list, totalUsers] = await Promise.all([
         ModerationService.getPortfoliosPage({ ...paging, q: params.q ?? null }),
-        countUsers(),
+        AdminConsoleService.countUsers(),
       ])
       return { tab, list, totalUsers }
     }

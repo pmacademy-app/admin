@@ -8,7 +8,7 @@ vi.mock('@/lib/supabase', () => ({ createServiceRoleClient: () => db }))
 
 const { loadDashboardFunnel, loadDashboardKpis, loadDashboardRecentActivity, loadDashboardSeries, loadDashboardStartedLearners } =
   await import('@/lib/admin/dashboard-service')
-const { dateKeyReader, previousRange, resolveRange, toDateKey } = await import('@/lib/admin/dashboard-aggregation')
+const { dateKeyReader, eachDay, previousRange, resolveRange, toDateKey } = await import('@/lib/admin/dashboard-aggregation')
 
 /** 3:30 PM on Wednesday 23 December in India. */
 const NOW = new Date('2026-12-23T10:00:00Z')
@@ -73,6 +73,30 @@ describe('comparison window', () => {
     expect(previous.start.toISOString()).toBe('2026-12-06T18:30:00.000Z')
   })
 
+  it.each([
+    ['2026-12-23', 'today'],
+    ['2026-12-17', '7d'],
+    ['2026-11-24', '30d'],
+  ] as const)('covers the same hours from %s to today as the %s preset', (from, preset) => {
+    const { start, end } = resolveRange(preset)
+    expect(resolveRange('custom', from, '2026-12-23')).toMatchObject({ start, end })
+  })
+
+  it('ends a custom range that runs into the future now, so the days to come are not compared with full days', () => {
+    const range = resolveRange('custom', '2026-12-01', '2026-12-31')
+    expect(range.end).toEqual(NOW)
+    expect(eachDay(range)).toHaveLength(23)
+    const previous = previousRange(range)
+    expect(previous.start.toISOString()).toBe('2026-11-07T18:30:00.000Z')
+    expect(previous.end.toISOString()).toBe('2026-11-30T10:00:00.000Z')
+  })
+
+  it('shows the last 30 days for a custom range that has not begun', () => {
+    const { start, end } = resolveRange('30d')
+    expect(resolveRange('custom', '2026-12-24', '2026-12-31')).toMatchObject({ start, end })
+    expect(resolveRange('custom', '2027-01-31', '2027-01-01')).toMatchObject({ start, end })
+  })
+
   it("does not compare this morning with all of yesterday on the dashboard", async () => {
     seed({
       users: [user('a')],
@@ -86,6 +110,16 @@ describe('comparison window', () => {
     const { kpis } = await loadDashboardKpis('today')
     expect(kpis.xpEarned).toBe(10)
     expect(kpis.trends.xpEarned).toBe(0)
+    expect((await loadDashboardKpis('custom', '2026-12-23', '2026-12-23')).kpis).toEqual(kpis)
+  })
+
+  it('ends the chart of a custom range with today, marked as still running', async () => {
+    const { series } = await loadDashboardSeries('custom', '2026-12-21', '2026-12-31')
+    expect(series.map(({ date, inProgress }) => [date, inProgress])).toEqual([
+      ['2026-12-21', undefined],
+      ['2026-12-22', undefined],
+      ['2026-12-23', true],
+    ])
   })
 })
 

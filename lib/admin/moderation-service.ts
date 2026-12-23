@@ -21,6 +21,7 @@ import { capstoneOgCardPaths, portfolioOgCardPaths } from '@/lib/og/revalidate-c
 import { capstoneSharePath } from '@/lib/portfolio'
 import { publicPortfolioPaths } from '@/lib/portfolio-revalidate'
 import { runCountedPage, type RangeableCountQuery } from './counted-page'
+import { wherePublicCapstone } from './public-capstones'
 import { buildIlikeOrFilter, escapeIlikeTerm } from './search-filter'
 import type { AdminCapstoneListRow, AdminCapstoneRow, AdminPortfolioRow } from './achievements-aggregation'
 
@@ -799,12 +800,9 @@ export class ModerationService {
     const CHUNK = 500
     for (let i = 0; i < uniqueIds.length; i += CHUNK) {
       const chunk = uniqueIds.slice(i, i + CHUNK)
-      const { data: capstoneData, error } = await supabase
-        .from('capstone_submissions')
-        .select('user_id')
-        .in('user_id', chunk)
-        .in('status', ['submitted', 'reviewed'])
-        .neq('is_public', false)
+      const { data: capstoneData, error } = await wherePublicCapstone(
+        supabase.from('capstone_submissions').select('user_id').in('user_id', chunk)
+      )
       if (error) {
         console.warn('[ModerationService] Public capstones could not be counted:', error)
         return null

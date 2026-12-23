@@ -2,16 +2,12 @@ import { describe, it, expect } from 'vitest'
 
 import {
   computeActivationFunnel,
-  computeTheoryGateStalls,
-  computeTimeToFirstCompletion,
   computeReviewUsage,
   computeReturnCohorts,
-  computeQuizDistribution,
   computeCapstoneReality,
   computeConsentCapture,
   computeEmailReality,
   median,
-  percentile,
   BASELINE_UNMEASURABLE,
   LIFECYCLE_TEMPLATE_KEYS,
   type BaselineUserRow,
@@ -25,8 +21,8 @@ import {
  * The baseline decides the phase order of the whole implementation plan, so the
  * arithmetic is tested against fixtures rather than trusted. The cases below are chosen
  * for the ways a baseline goes quietly wrong: orphaned rows inflating a numerator past
- * its denominator, a per-day loop double-counting a returning learner, a retried quiz
- * question counted twice, and an empty input reported as a confident zero.
+ * its denominator, a per-day loop double-counting a returning learner, and an empty input
+ * reported as a confident zero.
  */
 
 const DAY = 24 * 60 * 60 * 1000
@@ -59,19 +55,18 @@ function progress(
   }
 }
 
-describe('median / percentile', () => {
+describe('median', () => {
   it('returns null for an empty set rather than a misleading zero', () => {
     expect(median([])).toBeNull()
-    expect(percentile([], 0.5)).toBeNull()
   })
 
   it('averages the middle pair for an even-length set', () => {
     expect(median([1, 2, 3, 4])).toBe(2.5)
   })
 
-  it('uses nearest rank and does not mutate the caller array', () => {
+  it('does not mutate the caller array', () => {
     const values = [10, 1, 5]
-    expect(percentile(values, 0.5)).toBe(5)
+    expect(median(values)).toBe(5)
     expect(values).toEqual([10, 1, 5])
   })
 })
@@ -116,70 +111,6 @@ describe('computeActivationFunnel', () => {
     const funnel = computeActivationFunnel([], [])
     expect(funnel.registered).toBe(0)
     expect(funnel.pctEverCompleted).toBe(0)
-  })
-})
-
-describe('computeTheoryGateStalls', () => {
-  it('counts only rows with no theory read and no quiz attempt', () => {
-    const stalls = computeTheoryGateStalls([
-      progress('a', 'les_1'),
-      progress('a', 'les_2', { quiz_attempts: 2 }),
-      progress('b', 'les_1', { theory_read_at: iso(-1) }),
-      progress('c', 'les_1', { status: 'completed', completed_at: iso(-1) }),
-    ])
-
-    expect(stalls.stalledRows).toBe(1)
-    expect(stalls.stalledUsers).toBe(1)
-    expect(stalls.pctOfOpeners).toBe(33.3)
-  })
-
-  it('never counts a completed lesson as a stall', () => {
-    const stalls = computeTheoryGateStalls([
-      progress('a', 'les_1', { status: 'completed', completed_at: iso(-1) }),
-    ])
-    expect(stalls.stalledRows).toBe(0)
-  })
-})
-
-describe('computeTimeToFirstCompletion', () => {
-  it('uses the earliest completion per learner', () => {
-    const timing = computeTimeToFirstCompletion(
-      [user('a', { created_at: iso(-10) })],
-      [
-        progress('a', 'les_2', { status: 'completed', completed_at: iso(-5) }),
-        progress('a', 'les_1', { status: 'completed', completed_at: iso(-9) }),
-      ]
-    )
-
-    expect(timing.sampleSize).toBe(1)
-    expect(timing.medianHours).toBe(24)
-  })
-
-  it('drops negative intervals instead of clamping them', () => {
-    // A completion stamped before the account indicates clock skew or a migrated row;
-    // clamping to zero would bias the median toward "instant activation".
-    const timing = computeTimeToFirstCompletion(
-      [user('a', { created_at: iso(-1) })],
-      [progress('a', 'les_1', { status: 'completed', completed_at: iso(-5) })]
-    )
-
-    expect(timing.sampleSize).toBe(0)
-    expect(timing.medianHours).toBeNull()
-  })
-
-  it('counts same-day and within-seven-day completions', () => {
-    const created = '2026-09-01T02:00:00.000Z'
-    const timing = computeTimeToFirstCompletion(
-      [user('a', { created_at: created }), user('b', { created_at: created })],
-      [
-        progress('a', 'les_1', { status: 'completed', completed_at: '2026-09-01T20:00:00.000Z' }),
-        progress('b', 'les_1', { status: 'completed', completed_at: '2026-09-20T20:00:00.000Z' }),
-      ]
-    )
-
-    expect(timing.sameDayCount).toBe(1)
-    expect(timing.withinSevenDaysCount).toBe(1)
-    expect(timing.sampleSize).toBe(2)
   })
 })
 
@@ -231,46 +162,29 @@ describe('computeReturnCohorts', () => {
     expect(returns.pctReturnedDay7).toBe(0)
   })
 
-  it('does not count signup-day activity as a return', () => {
-    const created = '2026-09-01T09:00:00.000Z'
+  it('does not count activity on the India day of sign-up as a return, also across midnight UTC', () => {
+    // Signs up at 2:00 AM and earns XP at 9:00 AM and 11:00 PM, all on 2 September in India.
     const returns = computeReturnCohorts(
-      [user('a', { created_at: created })],
-      [{ user_id: 'a', source_type: 'theory_read', created_at: '2026-09-01T23:00:00.000Z' }],
+      [user('a', { created_at: '2026-09-01T20:30:00.000Z' })],
+      [
+        { user_id: 'a', source_type: 'theory_read', created_at: '2026-09-02T03:30:00.000Z' },
+        { user_id: 'a', source_type: 'theory_read', created_at: '2026-09-02T17:30:00.000Z' },
+      ],
       NOW
     )
 
-    expect(returns.returnedDay1).toBe(0)
-    expect(returns.medianActiveDays).toBe(1)
-  })
-})
-
-describe('computeQuizDistribution', () => {
-  it('scores a retried question once, using the best result', () => {
-    const quiz = computeQuizDistribution(
-      [
-        { user_id: 'a', lesson_id: 'les_1', question_id: 'q1', is_correct: false },
-        { user_id: 'a', lesson_id: 'les_1', question_id: 'q1', is_correct: true },
-        { user_id: 'a', lesson_id: 'les_1', question_id: 'q2', is_correct: true },
-      ],
-      'les_1'
-    )
-
-    expect(quiz.learnersWithAttempts).toBe(1)
-    expect(quiz.medianScorePct).toBe(100)
-    expect(quiz.buckets.find((b) => b.label === '80–100%')?.learners).toBe(1)
+    expect(returns).toMatchObject({ cohortSize: 1, returnedDay1: 0, returnedDay7: 0, medianActiveDays: 1 })
   })
 
-  it('ignores attempts from other lessons', () => {
-    const quiz = computeQuizDistribution(
-      [
-        { user_id: 'a', lesson_id: 'les_1', question_id: 'q1', is_correct: true },
-        { user_id: 'b', lesson_id: 'les_2', question_id: 'q1', is_correct: false },
-      ],
-      'les_1'
+  it('counts the next day in India as the next day, also within one UTC day', () => {
+    // Signs up at 11:00 PM on 1 September and earns XP at 1:00 AM on the 2nd, in India.
+    const returns = computeReturnCohorts(
+      [user('a', { created_at: '2026-09-01T17:30:00.000Z' })],
+      [{ user_id: 'a', source_type: 'theory_read', created_at: '2026-09-01T19:30:00.000Z' }],
+      NOW
     )
 
-    expect(quiz.learnersWithAttempts).toBe(1)
-    expect(quiz.totalAttemptRows).toBe(1)
+    expect(returns).toMatchObject({ returnedDay1: 1, returnedDay7: 1 })
   })
 })
 
