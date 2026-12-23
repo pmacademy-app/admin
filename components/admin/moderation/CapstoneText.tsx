@@ -202,7 +202,7 @@ function isTooMuch(text: string): boolean {
 
 /**
  * A capstone as its learner formatted it. The learner site gives the same text to `marked` with its
- * defaults, so both read alike. The text is not to be trusted: only the elements above are made from
+ * defaults, so both read alike, but here every line break stays. The text is not to be trusted: only the elements above are made from
  * it, and never HTML.
  */
 export function CapstoneText({ text }: { text: string }) {
@@ -216,6 +216,9 @@ export function CapstoneText({ text }: { text: string }) {
   }, [text])
 
   return (
-    <div className="max-w-prose space-y-3 text-sm leading-relaxed text-admin-fg [overflow-wrap:anywhere]">{content}</div>
+    // Markdown joins lines that have no empty line between them. Most capstones rely on single ones.
+    <div className="max-w-prose space-y-3 whitespace-pre-line text-sm leading-relaxed text-admin-fg [overflow-wrap:anywhere]">
+      {content}
+    </div>
   )
 }

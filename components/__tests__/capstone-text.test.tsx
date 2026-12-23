@@ -47,6 +47,15 @@ describe('what a learner wrote', () => {
     expect(one('pre').textContent).toBe('select *\n  from users')
   })
 
+  // Learners press Enter once and expect a new line, also between the lines of a list item.
+  it('keeps every line break the learner typed', async () => {
+    await render(<CapstoneText text={'Problem\nToo many steps\nGoal\n\n- one\n  more on one\n- two'} />)
+    const paragraph = one('p')
+    expect(paragraph.textContent).toBe('Problem\nToo many steps\nGoal')
+    expect(paragraph.closest('.whitespace-pre-line')).not.toBeNull()
+    expect(all('li').map((item) => item.textContent)).toEqual(['one\nmore on one', 'two'])
+  })
+
   it('leaves plain text as it is', async () => {
     const page = await show('Just text, 3 * 4 = 12, snake_case_name.\n\nSecond part.')
     expect(all('p').map(words)).toEqual(['Just text, 3 * 4 = 12, snake_case_name.', 'Second part.'])
