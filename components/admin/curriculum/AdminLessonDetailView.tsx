@@ -21,6 +21,7 @@ interface AdminLessonDetailViewProps {
   totalLessons: number
   /** Some learner numbers could not be read. The lesson itself is always there. */
   loadFailed?: boolean
+  ratingsFailed?: boolean
 }
 
 function Rating({ lesson }: { lesson: AdminLessonDetail }) {
@@ -40,6 +41,7 @@ export function AdminLessonDetailView({
   nextLessonUrl,
   totalLessons,
   loadFailed = false,
+  ratingsFailed = false,
 }: AdminLessonDetailViewProps) {
   const unavailable = <span className="text-admin-fg-muted">Unavailable</span>
   const feedback = lesson.recentFeedback ?? []
@@ -92,7 +94,7 @@ export function AdminLessonDetailView({
               {loadFailed ? unavailable : lesson.quizAvgScore === null ? 'None yet' : `${lesson.quizAvgScore.toFixed(1)}%`}
             </Fact>
             <Fact label="Rating">
-              <Rating lesson={lesson} />
+              {ratingsFailed ? unavailable : <Rating lesson={lesson} />}
             </Fact>
           </FactList>
         </AdminSection>

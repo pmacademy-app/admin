@@ -11,8 +11,8 @@ interface PageProps {
 
 export default async function AdminModuleDetailPage({ params }: PageProps) {
   const { moduleSlug } = await params
-  const { module, failed } = await CurriculumService.getModuleDetail(moduleSlug)
+  const { module, failed, ratingsFailed } = await CurriculumService.getModuleDetail(moduleSlug)
   if (!module) notFound()
 
-  return <AdminModuleDetailView module={module} loadFailed={failed} />
+  return <AdminModuleDetailView module={module} loadFailed={failed} ratingsFailed={ratingsFailed} />
 }

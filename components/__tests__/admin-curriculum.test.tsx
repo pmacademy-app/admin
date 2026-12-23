@@ -129,6 +129,20 @@ describe('module page', () => {
     expect(all('tbody tr').map((row) => row.textContent)).toEqual([expect.stringContaining('Lesson les_2')])
   })
 
+  it('does not say a lesson has no ratings when they could not be read', async () => {
+    const unread = { ...detail, lessons: detail.lessons.map((l) => ({ ...l, clarityScore: null, needsReview: false })) }
+    await render(<AdminModuleDetailView module={unread} ratingsFailed />)
+    expect(document.body.textContent).toContain('The ratings could not be loaded')
+    expect(document.body.textContent).not.toContain('No ratings')
+  })
+
+  it('links each lesson, so it can be opened in a new tab', async () => {
+    await render(<AdminModuleDetailView module={detail} />)
+    const [first] = detail.lessons
+    const link = document.querySelector(`a[href="/admin/curriculum/${detail.slug}/${first.id}"]`)
+    expect(link?.textContent).toBe(first.title)
+  })
+
   it('leaves out the learner numbers when they could not be read', async () => {
     await render(<AdminModuleDetailView module={detail} loadFailed />)
     expect(text().match(/Unavailable/g)).toHaveLength(2)
@@ -165,6 +179,12 @@ describe('lesson page', () => {
   }
   const show = (over: Partial<React.ComponentProps<typeof AdminLessonDetailView>> = {}) =>
     render(<AdminLessonDetailView lesson={lesson} prevLessonUrl={null} nextLessonUrl="/next" totalLessons={90} {...over} />)
+
+  it('does not say there are no ratings when they could not be read', async () => {
+    await show({ ratingsFailed: true, lesson: { ...lesson, clarityScore: null } })
+    expect(document.body.textContent).toContain('Unavailable')
+    expect(document.body.textContent).not.toContain('No ratings yet')
+  })
 
   it('does not call an unread number zero', async () => {
     await show({ loadFailed: true })

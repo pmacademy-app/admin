@@ -22,6 +22,8 @@ interface AdminModuleDetailViewProps {
   module: AdminModuleDetail
   /** The learner numbers could not be read. The lessons themselves are always there. */
   loadFailed?: boolean
+  /** The ratings could not be read. A lesson without one is then unknown, not unrated. */
+  ratingsFailed?: boolean
 }
 
 function FinishedBy({ lesson }: { lesson: AdminLessonOverview }) {
@@ -36,6 +38,18 @@ function FinishedBy({ lesson }: { lesson: AdminLessonOverview }) {
   )
 }
 
+/** The row opens the lesson too. The link is for the mouse: a new tab, or the copied address. */
+function LessonTitle({ lesson, href }: { lesson: AdminLessonOverview; href: string }) {
+  return (
+    <div className="flex min-w-0 max-w-md gap-2.5">
+      <span className="w-5 shrink-0 text-right tabular-nums text-admin-fg-muted">{lesson.order}</span>
+      <Link href={href} tabIndex={-1} className="font-semibold text-admin-fg hover:underline">
+        {lesson.title}
+      </Link>
+    </div>
+  )
+}
+
 function Rating({ lesson }: { lesson: AdminLessonOverview }) {
   if (lesson.clarityScore == null) return <span className="text-admin-fg-muted">No ratings</span>
   return (
@@ -46,22 +60,20 @@ function Rating({ lesson }: { lesson: AdminLessonOverview }) {
   )
 }
 
-const LESSON: Column<AdminLessonOverview> = {
-  header: 'Lesson',
-  cell: (lesson) => (
-    <div className="flex min-w-0 max-w-md gap-2.5">
-      <span className="w-5 shrink-0 text-right tabular-nums text-admin-fg-muted">{lesson.order}</span>
-      <span className="font-semibold text-admin-fg">{lesson.title}</span>
-    </div>
-  ),
-}
 const CONTENTS: Column<AdminLessonOverview> = { header: 'Contents', cell: (lesson) => lessonContents(lesson.types) }
 const FINISHED: Column<AdminLessonOverview> = { header: 'Finished by', cell: (lesson) => <FinishedBy lesson={lesson} /> }
 const RATING: Column<AdminLessonOverview> = { header: 'Rating', cell: (lesson) => <Rating lesson={lesson} /> }
 
-export function AdminModuleDetailView({ module, loadFailed = false }: AdminModuleDetailViewProps) {
+export function AdminModuleDetailView({ module, loadFailed = false, ratingsFailed = false }: AdminModuleDetailViewProps) {
   const router = useRouter()
   const { params, setFilter } = useUrlParams()
+  const hrefOf = (lesson: AdminLessonOverview) => `/admin/curriculum/${module.slug}/${lesson.id}`
+  const columns: Column<AdminLessonOverview>[] = [
+    { header: 'Lesson', cell: (lesson) => <LessonTitle lesson={lesson} href={hrefOf(lesson)} /> },
+    CONTENTS,
+    ...(loadFailed ? [] : [FINISHED]),
+    ...(ratingsFailed ? [] : [RATING]),
+  ]
   const ratedLow = module.lessons.filter((lesson) => lesson.needsReview)
   const onlyRatedLow = params.get('rating') === 'low'
 
@@ -132,12 +144,14 @@ export function AdminModuleDetailView({ module, loadFailed = false }: AdminModul
         </p>
       )}
 
+      {ratingsFailed && <AdminLoadWarning message="The ratings could not be loaded" />}
+
       <AdminDataTable
         label="Lessons"
-        columns={loadFailed ? [LESSON, CONTENTS, RATING] : [LESSON, CONTENTS, FINISHED, RATING]}
+        columns={columns}
         data={onlyRatedLow ? ratedLow : module.lessons}
         keyExtractor={(lesson) => lesson.id}
-        onRowClick={(lesson) => router.push(`/admin/curriculum/${module.slug}/${lesson.id}`)}
+        onRowClick={(lesson) => router.push(hrefOf(lesson))}
         rowAriaLabel={(lesson) => `Open lesson ${lesson.title}`}
         emptyTitle={onlyRatedLow ? 'No lesson is rated low' : 'This module has no lessons'}
         emptyDescription={onlyRatedLow ? 'Every rated lesson has 3.5 or more.' : 'Lessons appear here once they are published.'}

@@ -12,7 +12,7 @@ interface PageProps {
 
 export default async function AdminLessonDetailPage({ params }: PageProps) {
   const { lessonId } = await params
-  const { lesson, failed } = await CurriculumService.getLessonDetail(lessonId)
+  const { lesson, failed, ratingsFailed } = await CurriculumService.getLessonDetail(lessonId)
   if (!lesson) notFound()
 
   // Resolve prev/next URLs with the correct module slug for each adjacent
@@ -34,6 +34,7 @@ export default async function AdminLessonDetailPage({ params }: PageProps) {
       nextLessonUrl={nextLessonUrl}
       totalLessons={curriculum?.lessons.length || 0}
       loadFailed={failed}
+      ratingsFailed={ratingsFailed}
     />
   )
 }
