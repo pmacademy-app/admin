@@ -24,6 +24,15 @@ export interface TemplateContent {
   bodyText?: string
 }
 
+/** `version` is the newest one, when it is known. */
+const newerVersionExists = (version?: number) =>
+  new RouteError(
+    409,
+    'CONTENT_CHANGED',
+    'Someone else saved a newer version of this email. Your text is still here, but it is not saved.',
+    { version }
+  )
+
 const isAlwaysOn = (key: string) => AUTOMATION_METADATA.some((item) => item.key === key && item.isCritical)
 
 /** The columns of a version. Pasted HTML is cleaned before it is stored. */
@@ -68,9 +77,8 @@ async function insertVersion(
     .insert({ template_id: templateId, version, status, ...content, created_at: now(), updated_at: now() })
     .select('*')
     .single()
-  if (error?.code === UNIQUE_VIOLATION) {
-    throw new RouteError(409, 'CONFLICT', 'Someone else saved this template at the same time. Reload it, then save again.')
-  }
+  // Someone else saved at the same moment.
+  if (error?.code === UNIQUE_VIOLATION) throw newerVersionExists()
   if (error || !data) throw failure('The template version could not be saved', error)
   return data
 }
@@ -117,15 +125,21 @@ async function readLatestVersion(templateId: string): Promise<number> {
   return data?.version ?? 0
 }
 
-export async function saveTemplate(
-  key: string,
-  status: 'draft' | 'published',
-  content: TemplateContent,
-  recordAudit: RecordAudit
-) {
+interface TemplateSave {
+  key: string
+  status: 'draft' | 'published'
+  content: TemplateContent
+  /** The version the text is based on, 0 for the built-in text. Without it nothing is compared. */
+  expectedVersion?: number
+}
+
+/** Saves the text as the next version. Refuses when someone saved another one in the meantime. */
+export async function saveTemplate({ key, status, content, expectedVersion }: TemplateSave, recordAudit: RecordAudit) {
   const template = await findEditableTemplate(key)
   const columns = toVersion(content)
-  const version = template ? (await readLatestVersion(template.id)) + 1 : 1
+  const latest = template ? await readLatestVersion(template.id) : 0
+  if (expectedVersion !== undefined && expectedVersion !== latest) throw newerVersionExists(latest)
+  const version = latest + 1
   await recordAudit({ templateKey: key, version, subjectLine: columns.subject_line, status })
 
   const templateId = template?.id ?? (await insertTemplate(key, 'Transactional'))

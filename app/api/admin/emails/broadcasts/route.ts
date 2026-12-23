@@ -51,8 +51,9 @@ export const GET = withRoute(
 
     // `data` keeps its original shape: AdminBroadcastsView reads
     // `data.broadcasts`/`data.totalPages`, and the contract envelope is added
-    // alongside it rather than replacing it.
-    const body = paginated(result.broadcasts, window, result.total)
+    // alongside it rather than replacing it. The page can be another one than asked for.
+    const shown = { limit: result.pageSize, offset: (result.page - 1) * result.pageSize }
+    const body = paginated(result.broadcasts, shown, result.total)
     return NextResponse.json({ success: true, ...body, data: result })
   }
 )

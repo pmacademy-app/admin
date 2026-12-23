@@ -30,6 +30,7 @@ import {
 } from './broadcast-state'
 import type { RecordAudit } from './comms-route'
 import { emailQueueNotice, runEmailQueue } from './cron-trigger'
+import { readNumberedPage } from './numbered-page'
 import { FAILED_EMAIL_STATUSES } from './ops-signals'
 import { assertUnchanged } from './seen-version'
 import { assertBroadcastTemplate, assertNoSubjectOverride } from './template-gate'
@@ -563,25 +564,19 @@ async function refuseNotDraft(id: string, message: string): Promise<never> {
 /* --- Service ------------------------------------------------------------ */
 
 export class BroadcastService {
-  /** All broadcasts, newest first. */
+  /** All broadcasts, newest first. A page past the end gives the last page. */
   static async listBroadcasts(page = 1, pageSize = 25): Promise<BroadcastListResult> {
-    const offset = (page - 1) * pageSize
-    const { data, count, error } = await createServiceRoleClient()
-      .from('email_broadcasts')
-      .select('*', { count: 'exact' })
-      .order('created_at', { ascending: false })
-      .order('id')
-      .range(offset, offset + pageSize - 1)
-    if (error) throw new Error(`Failed to list broadcasts: ${error.message}`)
-
-    const total = count ?? 0
-    return {
-      broadcasts: ((data ?? []) as unknown as BroadcastRecord[]).map(toPublic),
-      total,
+    const { rows, ...paging } = await readNumberedPage<BroadcastRecord>(
+      () =>
+        createServiceRoleClient()
+          .from('email_broadcasts')
+          .select('*', { count: 'exact' })
+          .order('created_at', { ascending: false })
+          .order('id'),
       page,
-      pageSize,
-      totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    }
+      pageSize
+    )
+    return { broadcasts: rows.map(toPublic), ...paging }
   }
 
   static async getBroadcast(id: string): Promise<BroadcastRecord | null> {

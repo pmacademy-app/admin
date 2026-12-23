@@ -9,6 +9,8 @@ import {
   type ContactMessage,
   type ContactStatus,
 } from '@/components/admin/communications/contact-message'
+import type { TypedNotes } from '@/components/admin/communications/use-typed-notes'
+import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminButton, adminButtonClass } from '@/components/admin/ui/AdminButton'
 import { AdminTextarea } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
@@ -24,16 +26,23 @@ export function ContactStatusBadge({ status }: { status: ContactStatus }) {
 
 export interface ContactMessageViewProps {
   message: ContactMessage
+  notes: TypedNotes
   isSaving: boolean
   /** Phones show the list or the message, not both. */
   onBack: () => void
   onStatusChange: (status: ContactStatus) => void
-  onSaveNotes: (notes: string) => void
+  onSaveNotes: () => void
 }
 
 /** One message with a way to answer it, private notes and its status. Give it the message id as `key`. */
-export function ContactMessageView({ message, isSaving, onBack, onStatusChange, onSaveNotes }: ContactMessageViewProps) {
-  const [notes, setNotes] = React.useState(message.notes)
+export function ContactMessageView({
+  message,
+  notes,
+  isSaving,
+  onBack,
+  onStatusChange,
+  onSaveNotes,
+}: ContactMessageViewProps) {
   const headingRef = React.useRef<HTMLHeadingElement>(null)
 
   // Opening a message replaces the list on a phone, so the focus has to follow.
@@ -95,10 +104,28 @@ export function ContactMessageView({ message, isSaving, onBack, onStatusChange, 
         </div>
 
         <div className="space-y-2 border-t border-admin-border pt-4">
+          {notes.isOutdated && (
+            <AdminAlert
+              variant="warning"
+              announce
+              title="Someone else changed these notes"
+              description={
+                <div className="space-y-2">
+                  <p className="whitespace-pre-wrap text-admin-fg">{message.notes || 'They are empty now.'}</p>
+                  <p>Your text below is not saved. If you save it, it replaces theirs.</p>
+                </div>
+              }
+              action={
+                <AdminButton size="sm" onClick={notes.discard}>
+                  Use their notes
+                </AdminButton>
+              }
+            />
+          )}
           <AdminField label="Notes" hint="Only visible in this console.">
-            <AdminTextarea value={notes} maxLength={5000} onChange={(event) => setNotes(event.target.value)} />
+            <AdminTextarea value={notes.text} maxLength={5000} onChange={(event) => notes.write(event.target.value)} />
           </AdminField>
-          <AdminButton size="sm" disabled={isSaving || notes === message.notes} onClick={() => onSaveNotes(notes)}>
+          <AdminButton size="sm" disabled={isSaving || !notes.isUnsaved} onClick={onSaveNotes}>
             Save notes
           </AdminButton>
         </div>

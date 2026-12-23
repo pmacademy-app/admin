@@ -16,6 +16,7 @@ import type { NotificationPriorityLevel } from '@/lib/notifications/types'
 import { createServiceRoleClient } from '@/lib/supabase'
 import { actionPrefix, EARLIER_ROWS, isRepeat, nextActionKey } from './action-key'
 import type { RecordAudit } from './comms-route'
+import { readNumberedPage } from './numbered-page'
 import { buildIlikeOrFilter } from './search-filter'
 import { assertUnchanged } from './seen-version'
 import type { AdminUserFilters } from './types'
@@ -483,7 +484,7 @@ function describeRun(status: InAppBroadcastStatus, delivered: number, tally: Run
 /* ─── Service ────────────────────────────────────────────────────────────── */
 
 export class InAppManagerService {
-  /** One page of notifications, newest first, with the totals of all of them. */
+  /** One page of notifications, newest first, with the totals of all of them. A page past the end gives the last page. */
   static async listBroadcasts(
     page = 1,
     pageSize = 25,
@@ -491,19 +492,18 @@ export class InAppManagerService {
     search?: string
   ): Promise<InAppBroadcastListResult> {
     const supabase = createServiceRoleClient()
-    const offset = (page - 1) * pageSize
+    const build = () => {
+      let q = supabase
+        .from('in_app_broadcasts')
+        .select('*', { count: 'exact' })
+        .order('created_at', { ascending: false })
+        .order('id')
 
-    let q = supabase
-      .from('in_app_broadcasts')
-      .select('*', { count: 'exact' })
-      .order('created_at', { ascending: false })
-      .order('id')
-
-    if (status && status !== 'all') q = q.eq('status', status)
-    if (search && search.trim()) q = q.or(buildIlikeOrFilter(['title', 'body'], search))
-
-    const { data, count, error } = await q.range(offset, offset + pageSize - 1)
-    if (error) throw new Error(`In-app notifications could not be read: ${error.message}`)
+      if (status && status !== 'all') q = q.eq('status', status)
+      if (search && search.trim()) q = q.or(buildIlikeOrFilter(['title', 'body'], search))
+      return q
+    }
+    const { rows, ...paging } = await readNumberedPage<Record<string, unknown>>(build, page, pageSize)
 
     const summaries = await fetchAllRows<{ id: string; status: string; total_delivered: number; total_read: number }>(
       (from, to) =>
@@ -517,10 +517,9 @@ export class InAppManagerService {
       totals.delivered += delivered
       totals.read += read
     }
-    const total = count ?? 0
     return {
-      broadcasts: (data ?? []).map((row) => {
-        const item = mapRowToItem(row as unknown as Record<string, unknown>)
+      broadcasts: rows.map((row) => {
+        const item = mapRowToItem(row)
         const itemCounts = counts.get(item.id) ?? { delivered: item.totalDelivered, read: item.totalRead }
         return {
           ...item,
@@ -529,10 +528,7 @@ export class InAppManagerService {
           readRate: readRate(itemCounts),
         }
       }),
-      total,
-      page,
-      pageSize,
-      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      ...paging,
       metrics: {
         totalCreated: summaries.length,
         totalDelivered: totals.delivered,

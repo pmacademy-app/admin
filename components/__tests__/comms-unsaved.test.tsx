@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installNavigation, traverse } from './helpers/browser-back'
 import { button, cleanup, click, one, press, render, type, wait } from './helpers/dom'
 import { buttonIn, choose, field, hasButton, ok, pageText, rowOf, write } from './helpers/comms'
 
@@ -16,6 +17,7 @@ import { AdminInAppNotificationView } from '@/components/admin/communications/Ad
 import { AdminToastProvider } from '@/components/admin/shell/admin-toast'
 import type { SystemAnnouncementItem } from '@/lib/admin/announcements-service'
 import type { AdminTemplateListItem } from '@/lib/admin/communications-service'
+import { router } from './helpers/live-navigation'
 
 const NOW = '2026-12-23T06:00:00.000Z'
 
@@ -170,6 +172,26 @@ describe.each(DIALOGS)('$name', ({ open, write: writeText, text, written }) => {
     await wait()
     await click(button('Cancel'))
     expect(pageText()).toContain(QUESTION)
+  })
+
+  it('asks when browser Back would take the dialog away', async () => {
+    const removeNavigation = installNavigation()
+    try {
+      router.push.mockReset()
+      await open()
+      await writeText()
+      // Another page of the same list keeps the dialog.
+      expect(await traverse('/admin/communications?tab=broadcasts&page=2')).toBe(false)
+      expect(await traverse('/admin/communications?tab=overview')).toBe(true)
+      expect(pageText()).toContain(QUESTION)
+      expect(text()).toBe(written)
+      await click(button('Close without saving'))
+      await wait()
+      expect(router.push).toHaveBeenCalledWith('/admin/communications?tab=overview')
+      expect(hasButton('Cancel')).toBe(false)
+    } finally {
+      removeNavigation()
+    }
   })
 
   it('closes after a yes, and lets go of the browser tab', async () => {

@@ -124,6 +124,43 @@ describe('saving a template', () => {
   })
 })
 
+describe('saving a template from an old tab', () => {
+  const save = (expectedVersion: number | undefined, status = 'published', key = 'auth.welcome') =>
+    callRoute(template.PATCH, {
+      method: 'PATCH',
+      params: { key },
+      body: { subjectLine: 'Mine', bodyHtml: '<p>Mine</p>', status, expectedVersion },
+    })
+
+  it.each(['draft', 'published'])('refuses a %s based on an older version, and changes nothing', async (status) => {
+    useTemplate('auth.welcome', [[1, 'archived'], [2, 'published']], 2)
+    expect(await save(1, status)).toMatchObject({ status: 409, body: { code: 'CONTENT_CHANGED', version: 2 } })
+    expect(statuses()).toEqual([[1, 'archived'], [2, 'published']])
+    expect(state.audits).toHaveLength(0)
+  })
+
+  it('counts a draft as a newer version too', async () => {
+    useTemplate('auth.welcome', [[1, 'published'], [2, 'draft']])
+    expect((await save(1)).status).toBe(409)
+    expect((await save(2)).status).toBe(200)
+  })
+
+  it('compares the built-in text as version 0', async () => {
+    expect((await save(0)).status).toBe(200)
+    expect((await save(0)).status).toBe(409)
+    expect(statuses()).toEqual([[1, 'published']])
+  })
+
+  it('gives the same answer when both save at the same moment', async () => {
+    useTemplate('auth.welcome', [[1, 'published']])
+    const answers = await Promise.all([save(1), save(1)])
+    expect(answers.map(({ status, body }) => [status, body.code]).sort()).toEqual([
+      [200, undefined],
+      [409, 'CONTENT_CHANGED'],
+    ])
+  })
+})
+
 describe('creating a template', () => {
   const create = (body: Row = {}) =>
     callRoute(templates.POST, { body: { key: 'Custom.Offer', subjectLine: 'Offer', bodyHtml: '<p>Hi</p>', ...body } })
@@ -254,6 +291,38 @@ describe('the template list', () => {
   })
 })
 
+describe('the list of emails', () => {
+  const failed = (n: number): Row => ({ id: uuid(n), status: 'failed', to_email: `p${n}@example.com`, created_at: inHours(-1) })
+  const failedPage = (page: number) => CommunicationsService.getEmailHistory({ status: 'failed', page, pageSize: 25 })
+
+  it.each([
+    ['far past the end', 27, 9, 2, 2],
+    ['right after the end', 25, 2, 1, 25],
+    ['of a list that is empty now', 0, 4, 1, 0],
+    ['that is not a page number', 27, -1, 1, 25],
+    ['that is not a whole number', 27, 1.5, 1, 25],
+  ])('shows the last page for a page %s', async (_, rows, asked, page, shown) => {
+    db.tables.email_queue = Array.from({ length: rows }, (_, i) => failed(i + 1))
+    const result = await failedPage(asked)
+    expect(result).toMatchObject({ page, total: rows, totalPages: Math.max(1, Math.ceil(rows / 25)) })
+    expect(result.items).toHaveLength(shown)
+  })
+
+  it('has every email on exactly one page, also when many were queued at the same moment', async () => {
+    const queuedAt = inHours(-1)
+    db.tables.email_queue = Array.from({ length: 40 }, (_, i) => ({ ...failed(i + 1), created_at: queuedAt }))
+    // The database may give rows with the same time in another order for each query.
+    db.beforeQuery = () => void db.tables.email_queue.reverse()
+    const pages = [await failedPage(1), await failedPage(2)]
+    expect(new Set(pages.flatMap(({ items }) => items.map(({ id }) => id))).size).toBe(40)
+  })
+
+  it('still reports a list that cannot be read', async () => {
+    db.fail('email_queue')
+    await expect(failedPage(1)).rejects.toThrow('email_queue is unavailable')
+  })
+})
+
 describe('the email chart', () => {
   it('counts more than 1,000 emails', async () => {
     db.tables.email_queue = Array.from({ length: 2500 }, (_, i) => ({
@@ -355,6 +424,84 @@ describe('contact messages and events', () => {
     expect((await update({ adminNotes: 'Done' })).status).toBe(200)
     expect(db.tables.contact_messages[0]).toMatchObject({ status: 'replied', admin_notes: 'Done' })
     expect((await update({ messageId: uuid(8) })).status).toBe(404)
+  })
+
+  describe('with another admin in the same inbox', () => {
+    const patch = (body: Row) => callRoute(contact.PATCH, { method: 'PATCH', body: { messageId: uuid(7), ...body } })
+    const message = () => db.tables.contact_messages[0]
+    beforeEach(() => {
+      db.tables.contact_messages = [{ id: uuid(7), status: 'replied', admin_notes: 'Refund sent' }]
+    })
+
+    it('saves notes without touching the status', async () => {
+      expect((await patch({ adminNotes: 'Refund arrived', expectedNotes: 'Refund sent' })).status).toBe(200)
+      expect(message()).toMatchObject({ status: 'replied', admin_notes: 'Refund arrived' })
+      expect(state.audits.map((audit) => audit[2])).toEqual(['contact_message_notes_saved'])
+    })
+
+    it('refuses notes based on older notes, and gives the current ones', async () => {
+      const answer = await patch({ adminNotes: 'Will reply', expectedNotes: '' })
+      expect(answer).toMatchObject({
+        status: 409,
+        body: { code: 'CONTENT_CHANGED', current: { status: 'replied', adminNotes: 'Refund sent' } },
+      })
+      expect(message().admin_notes).toBe('Refund sent')
+      expect(state.audits).toHaveLength(0)
+    })
+
+    it('refuses a status based on an older status', async () => {
+      expect(await patch({ status: 'in_progress', expectedStatus: 'new' })).toMatchObject({
+        status: 409,
+        body: { code: 'CONTENT_CHANGED', current: { status: 'replied' } },
+      })
+      expect(message().status).toBe('replied')
+    })
+
+    it('does not mind a change to the other field', async () => {
+      expect((await patch({ status: 'archived', expectedStatus: 'replied' })).status).toBe(200)
+      expect((await patch({ adminNotes: 'Closed', expectedNotes: 'Refund sent' })).status).toBe(200)
+      expect(message()).toMatchObject({ status: 'archived', admin_notes: 'Closed' })
+    })
+
+    it('accepts the same change twice, because an answer can get lost', async () => {
+      expect((await patch({ status: 'replied', expectedStatus: 'new' })).status).toBe(200)
+      expect((await patch({ adminNotes: 'Refund sent', expectedNotes: '' })).status).toBe(200)
+    })
+
+    it.each([null, 'Refund sent'])('lets only one of two save at the same moment over %s', async (notes) => {
+      message().admin_notes = notes
+      const expectedNotes = notes ?? ''
+      const answers = await Promise.all([
+        patch({ adminNotes: 'One', expectedNotes }),
+        patch({ adminNotes: 'Two', expectedNotes }),
+      ])
+      expect(answers.map(({ status }) => status).sort()).toEqual([200, 409])
+    })
+
+    it('saves over long notes in any language', async () => {
+      const long = 'नोट '.repeat(1_200)
+      message().admin_notes = long
+      expect((await patch({ adminNotes: 'Short', expectedNotes: long })).status).toBe(200)
+      expect(message().admin_notes).toBe('Short')
+    })
+
+    it('treats a status the inbox shows as new as new', async () => {
+      message().status = 'read'
+      expect((await patch({ status: 'archived', expectedStatus: 'new' })).status).toBe(200)
+    })
+
+    it('refuses a request that changes nothing', async () => {
+      expect((await patch({})).status).toBe(400)
+      expect((await patch({ adminNotes: null })).status).toBe(400)
+    })
+  })
+
+  it('answers a page past the end with no messages and the real total', async () => {
+    db.tables.contact_messages = [{ id: uuid(7), status: 'new', created_at: inHours(-1) }]
+    expect(await callRoute(contact.GET, { method: 'GET', search: '?offset=50' })).toMatchObject({
+      status: 200,
+      body: { items: [], messages: [], pagination: { total: 1, hasMore: false } },
+    })
   })
 
   it('reports a failed read instead of an empty inbox', async () => {

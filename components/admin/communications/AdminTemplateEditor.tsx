@@ -13,16 +13,34 @@ import {
 } from '@/components/admin/communications/TemplateFields'
 import { TemplatePauseDialog, type PauseTarget } from '@/components/admin/communications/TemplatePauseDialog'
 import { TemplateStatus } from '@/components/admin/communications/TemplateStatus'
+import { useUnsavedQuestion } from '@/components/admin/communications/use-unsaved-question'
 import { useAdminToast } from '@/components/admin/shell/admin-toast'
 import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
-import { apiPatch } from '@/lib/api/client'
+import { apiPatch, type ApiResult } from '@/lib/api/client'
 import type { AdminTemplateDetail } from '@/lib/admin/communications-service'
 
 type SaveStatus = 'draft' | 'published'
+
+/** A stored text and which one it is. */
+interface StoredText extends TemplateText {
+  /** 0 is the built-in text. */
+  version: number
+  isDraft: boolean
+}
+
+const storedText = (detail: AdminTemplateDetail): StoredText => ({
+  subject: detail.subjectLine,
+  html: detail.bodyHtml,
+  version: detail.hasCustomVersion ? detail.currentVersion : 0,
+  isDraft: detail.hasCustomVersion && detail.versionStatus === 'draft',
+})
+
+/** Someone else saved a newer version than the one that was open here. */
+const isRefusedAsOld = (result: ApiResult<unknown>) => !result.ok && result.error.code === 'CONTENT_CHANGED'
 
 /** Which text this is, compared with what learners get. */
 function describeVersion({ hasCustomVersion, versionStatus, currentVersion, ...template }: AdminTemplateDetail): string {
@@ -37,8 +55,10 @@ function describeVersion({ hasCustomVersion, versionStatus, currentVersion, ...t
 export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail }) {
   const router = useRouter()
   const { toast } = useAdminToast()
-  const saved: TemplateText = { subject: detail.subjectLine, html: detail.bodyHtml }
-  const [text, setText] = React.useState(saved)
+  const latest = storedText(detail)
+  /** What the text in the fields is based on. */
+  const [base, setBase] = React.useState(latest)
+  const [text, setText] = React.useState<TemplateText>({ subject: base.subject, html: base.html })
   const [errors, setErrors] = React.useState<TemplateTextErrors>({})
   const [saving, setSaving] = React.useState<SaveStatus | null>(null)
   const [isPublishing, setIsPublishing] = React.useState(false)
@@ -46,9 +66,21 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
   const [pausing, setPausing] = React.useState<PauseTarget | null>(null)
 
   const isLocked = detail.isCritical
-  const isEdited = text.subject !== saved.subject || text.html !== saved.html
-  const isDraft = detail.hasCustomVersion && detail.versionStatus === 'draft'
+  const isEdited = text.subject !== base.subject || text.html !== base.html
+  const isOutdated = latest.version > base.version
   const unknown = unknownNames(text)
+  const { question } = useUnsavedQuestion(isEdited, {
+    title: 'Leave without saving?',
+    description: 'What you changed in this email will be lost.',
+    confirmLabel: 'Leave',
+  })
+
+  const openLatest = () => {
+    setBase(latest)
+    setText({ subject: latest.subject, html: latest.html })
+    setErrors({})
+  }
+  if (isOutdated && !isEdited) openLatest()
 
   const isComplete = () => {
     const found = checkTemplateText(text)
@@ -58,13 +90,19 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
 
   const save = async (status: SaveStatus) => {
     setSaving(status)
-    const result = await apiPatch<{ message: string; data: { subject_line: string; body_html: string } }>(
-      `/api/admin/notifications/templates/${encodeURIComponent(detail.key)}`,
-      { subjectLine: text.subject.trim(), bodyHtml: text.html, status }
-    )
+    const result = await apiPatch<{
+      message: string
+      data: { subject_line: string; body_html: string; version: number }
+    }>(`/api/admin/notifications/templates/${encodeURIComponent(detail.key)}`, {
+      subjectLine: text.subject.trim(),
+      bodyHtml: text.html,
+      status,
+      expectedVersion: base.version,
+    })
     setSaving(null)
     if (result.ok) {
-      const { subject_line: subject, body_html: html } = result.data.data
+      const { subject_line: subject, body_html: html, version } = result.data.data
+      setBase({ subject, html, version, isDraft: status === 'draft' })
       // The server cleans the HTML, so what is stored can differ from what was typed. A field that
       // changed while it was being saved keeps the newer text.
       setText((current) => ({
@@ -72,6 +110,9 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
         html: current.html === text.html ? html : current.html,
       }))
       toast(result.data.message, 'success')
+      router.refresh()
+    } else if (isRefusedAsOld(result)) {
+      // Brings the newer version, which the page then offers.
       router.refresh()
     }
     return result
@@ -81,6 +122,14 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
     if (!isComplete()) return
     const result = await save('draft')
     if (!result.ok) toast(result.error.message, 'error')
+  }
+
+  const publish = async () => {
+    const result = await save('published')
+    if (result.ok || !isRefusedAsOld(result)) return result
+    // Closes the dialog: what to do about the newer version is asked on the page.
+    toast(result.error.message, 'error')
+    return null
   }
 
   return (
@@ -128,6 +177,24 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
       {detail.isPaused && detail.sendable && (
         <AdminAlert variant="warning" title="This email is paused" description="Nobody gets it until you resume it." />
       )}
+      {isOutdated && (
+        <AdminAlert
+          variant="warning"
+          announce
+          title="There is a newer version of this email"
+          description={`Someone saved version ${latest.version} after you opened this page, so your text is not saved. Loading that version replaces your text. If you keep yours, you can save it as the next version.`}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <AdminButton size="sm" onClick={openLatest}>
+                Load the newer version
+              </AdminButton>
+              <AdminButton size="sm" variant="ghost" onClick={() => setBase(latest)}>
+                Keep my text
+              </AdminButton>
+            </div>
+          }
+        />
+      )}
 
       <AdminSection
         title="Text"
@@ -141,7 +208,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
                 variant="ghost"
                 disabled={!isEdited || saving !== null}
                 onClick={() => {
-                  setText(saved)
+                  setText({ subject: base.subject, html: base.html })
                   setErrors({})
                 }}
               >
@@ -158,7 +225,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
               <AdminButton
                 size="sm"
                 variant="primary"
-                disabled={(!isEdited && !isDraft) || saving !== null}
+                disabled={(!isEdited && !base.isDraft) || saving !== null}
                 onClick={() => isComplete() && setIsPublishing(true)}
               >
                 Publish
@@ -189,7 +256,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
             : 'This becomes the current text. Nobody gets it until the learner site can send this template.'
         }
         confirmLabel="Publish"
-        onConfirm={() => save('published')}
+        onConfirm={publish}
       >
         {unknown.length > 0 && (
           <AdminAlert
@@ -199,6 +266,7 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
           />
         )}
       </AdminConfirmDialog>
+      {question}
     </div>
   )
 }

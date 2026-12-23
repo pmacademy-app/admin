@@ -23,6 +23,11 @@ export const createTemplateSchema = z.object({
     .transform((category) => category || 'Custom'),
 })
 
-export const saveTemplateSchema = z.object({ ...content, status: z.enum(['draft', 'published']).default('published') })
+export const saveTemplateSchema = z.object({
+  ...content,
+  status: z.enum(['draft', 'published']).default('published'),
+  /** The version the text is based on, 0 for the built-in text. */
+  expectedVersion: z.number().int().min(0).optional(),
+})
 
 export const pauseTemplateSchema = z.object({ paused: z.boolean('paused boolean field is required') })

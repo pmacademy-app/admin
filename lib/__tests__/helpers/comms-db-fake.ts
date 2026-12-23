@@ -1,7 +1,8 @@
 /**
  * In-memory database for the communications tests. It keeps the PostgREST behaviour the old
  * code got wrong: a read stops at 1,000 rows without an error, a long `.in()` list does not fit
- * in a URL, a query that is never awaited never runs, and unique indexes refuse a second row.
+ * in a URL, a query that is never awaited never runs, unique indexes refuse a second row, and a
+ * counted page that starts past the end is an error instead of an empty page.
  */
 export type Row = Record<string, unknown>
 export type DbError = { message: string; code?: string }
@@ -9,6 +10,7 @@ type Op = 'select' | 'insert' | 'update' | 'upsert' | 'delete'
 
 const ROW_CAP = 1000
 const MAX_IN_LIST = 200
+const MAX_FILTER = 8_000
 
 let nextId = 0
 /** A valid, predictable UUID, in insertion order. */
@@ -57,7 +59,10 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null; count
   delete(options?: { count?: string }) { return this.write('delete', null, options) }
 
   private where(test: (row: Row) => boolean) { this.tests.push(test); return this }
-  eq(c: string, v: unknown) { return this.where((r) => r[c] === v) }
+  eq(c: string, v: unknown) {
+    if (encodeURIComponent(String(v)).length > MAX_FILTER) this.longList = true
+    return this.where((r) => r[c] === v)
+  }
   neq(c: string, v: unknown) { return this.where((r) => r[c] !== v) }
   gt(c: string, v: unknown) { return this.where((r) => r[c] != null && compare(r[c], v) > 0) }
   gte(c: string, v: unknown) { return this.where((r) => r[c] != null && compare(r[c], v) >= 0) }
@@ -149,6 +154,9 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null; count
       }
       return 0
     })
+    if (this.wantsCount && this.from > matches.length) {
+      return fail({ code: 'PGRST103', message: 'Requested range not satisfiable' })
+    }
     this.returning = true
     return this.answer(this.head ? [] : sorted.slice(this.from, this.to + 1), matches.length)
   }

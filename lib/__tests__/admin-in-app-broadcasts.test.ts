@@ -333,6 +333,22 @@ describe('changing', () => {
 })
 
 describe('the list', () => {
+  it.each([
+    ['far past the end', 27, 9, 2, 2],
+    ['right after the end', 25, 2, 1, 25],
+    ['of a filter with nothing left', 0, 3, 1, 0],
+    ['that is not a page number', 27, -1, 1, 25],
+  ])('shows the last page for a page %s', async (_, rows, asked, page, shown) => {
+    db.tables.in_app_broadcasts = [
+      broadcast({ id: uuid(900), status: 'completed' }),
+      ...Array.from({ length: rows }, (_, i) => broadcast({ id: uuid(i + 1) })),
+    ]
+    const list = await InAppManagerService.listBroadcasts(asked, 25, 'draft')
+    expect(list).toMatchObject({ page, total: rows, totalPages: Math.max(1, Math.ceil(rows / 25)) })
+    expect(list.broadcasts).toHaveLength(shown)
+    expect(list.metrics.totalCreated).toBe(rows + 1)
+  })
+
   beforeEach(() => {
     db.tables.in_app_broadcasts = [
       broadcast({ status: 'completed', total_delivered: 10, total_read: 0 }),

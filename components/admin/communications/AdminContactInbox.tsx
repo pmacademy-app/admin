@@ -10,6 +10,8 @@ import {
 } from '@/components/admin/communications/contact-message'
 import { ContactMessageView, ContactStatusBadge } from '@/components/admin/communications/ContactMessageView'
 import { useContactMessages } from '@/components/admin/communications/use-contact-messages'
+import { useTypedNotes } from '@/components/admin/communications/use-typed-notes'
+import { useUnsavedQuestion } from '@/components/admin/communications/use-unsaved-question'
 import { AdminSelect } from '@/components/admin/ui/AdminControls'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
@@ -105,6 +107,30 @@ function InboxPanes({ loaded, isCut }: { loaded: ContactMessage[]; isCut: boolea
   const currentPage = Math.min(page, totalPages)
   const open = messages.find((message) => message.id === openId) ?? null
   const topics = [...new Set(messages.map((message) => message.topic))].sort()
+  const notes = useTypedNotes(open)
+  const { askBefore, question } = useUnsavedQuestion(
+    notes.isUnsaved,
+    {
+      title: 'Leave without saving?',
+      description: 'Your notes on this message are not saved. They will be lost.',
+      confirmLabel: 'Leave',
+    },
+    notes.discard
+  )
+
+  /** Shows another message, or the list with `null`. */
+  const show = (id: string | null) => {
+    if (id === openId) return
+    askBefore(() => {
+      notes.discard()
+      setOpenId(id)
+    })
+  }
+
+  const saveNotes = async (message: ContactMessage) => {
+    const text = notes.text.trim()
+    if (await update(message, { notes: text }, 'Notes saved.')) notes.markSaved(message.id, text)
+  }
 
   const filterBy = (changes: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...changes }))
@@ -150,7 +176,7 @@ function InboxPanes({ loaded, isCut }: { loaded: ContactMessage[]; isCut: boolea
             <ul aria-label="Messages" className="divide-y divide-admin-border">
               {found.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((message) => (
                 <li key={message.id}>
-                  <MessageRow message={message} isOpen={message.id === openId} onOpen={() => setOpenId(message.id)} />
+                  <MessageRow message={message} isOpen={message.id === openId} onOpen={() => show(message.id)} />
                 </li>
               ))}
             </ul>
@@ -173,17 +199,19 @@ function InboxPanes({ loaded, isCut }: { loaded: ContactMessage[]; isCut: boolea
           <ContactMessageView
             key={open.id}
             message={open}
-            isSaving={savingId === open.id}
-            onBack={() => setOpenId(null)}
+            notes={notes}
+            isSaving={savingId !== null}
+            onBack={() => show(null)}
             onStatusChange={(status) =>
               void update(open, { status }, `Moved to ${CONTACT_STATUSES[status].label.toLowerCase()}.`)
             }
-            onSaveNotes={(notes) => void update(open, { notes }, 'Notes saved.')}
+            onSaveNotes={() => void saveNotes(open)}
           />
         ) : (
           <AdminEmptyState icon={MailOpen} title="Pick a message" description="You can read and answer it here." />
         )}
       </div>
+      {question}
     </div>
   )
 }

@@ -14,6 +14,7 @@ import { DEFAULT_LIFECYCLE_HOLDOUT_PERCENT } from '@/lib/notifications/lifecycle
 import type { AdminAttentionItem } from './types'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { formatDateKey } from './format'
+import { readNumberedPage } from './numbered-page'
 import { buildAttentionItems, FAILED_EMAIL_STATUSES, loadOpsSignals } from './ops-signals'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
@@ -116,9 +117,9 @@ export interface AdminTemplateDetail {
   variables: AdminTemplateVariable[]
   bodyHtml: string
   bodyText: string
-  currentVersion?: number
-  versionStatus?: 'draft' | 'published'
-  hasCustomVersion?: boolean
+  currentVersion: number
+  versionStatus: 'draft' | 'published'
+  hasCustomVersion: boolean
   sendable: boolean
   notSendableReason?: string
   /** True for admin-created HTML email templates that exist only in the database (no static component). */
@@ -238,25 +239,23 @@ export class CommunicationsService {
     pageSize?: number
   }): Promise<AdminEmailHistoryResult> {
     const supabase = createServiceRoleClient()
-    const page = Math.max(1, Number(params.page) || 1)
     const pageSize = Math.min(100, Math.max(5, Number(params.pageSize) || 25))
     const status = params.status && params.status !== 'all' ? params.status : null
     const search = params.search?.trim() || null
 
-    let query = supabase.from('email_queue').select(
-      'id, to_email, to_name, template_key, status, created_at, updated_at, attempt_count, max_attempts, error_message, skipped_reason',
-      { count: 'exact' }
-    )
-    if (status) query = query.eq('status', status)
-    if (search) {
-      query = query.or(buildIlikeOrFilter(['to_email', 'template_key'], search))
+    const build = () => {
+      let query = supabase.from('email_queue').select(
+        'id, to_email, to_name, template_key, status, created_at, updated_at, attempt_count, max_attempts, error_message, skipped_reason',
+        { count: 'exact' }
+      )
+      if (status) query = query.eq('status', status)
+      if (search) {
+        query = query.or(buildIlikeOrFilter(['to_email', 'template_key'], search))
+      }
+      // Emails queued together have the same time, so the id decides between them.
+      return query.order('created_at', { ascending: false }).order('id')
     }
-    query = query.order('created_at', { ascending: false }).range((page - 1) * pageSize, page * pageSize - 1)
-
-    const { data, count, error } = await query
-    if (error) throw new Error(`Failed to fetch email queue history: ${error.message}`)
-
-    const rows = (data || []) as unknown as Array<{
+    const { rows, ...paging } = await readNumberedPage<{
       id: string
       to_email: string
       to_name: string | null
@@ -268,9 +267,8 @@ export class CommunicationsService {
       max_attempts: number
       error_message: string | null
       skipped_reason: string | null
-    }>
+    }>(build, Number(params.page) || 1, pageSize)
 
-    const total = count || 0
     return {
       items: rows.map((r) => ({
         id: r.id,
@@ -285,10 +283,7 @@ export class CommunicationsService {
         errorMessage: r.error_message,
         skippedReason: r.skipped_reason,
       })),
-      total,
-      page,
-      pageSize,
-      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      ...paging,
     }
   }
 

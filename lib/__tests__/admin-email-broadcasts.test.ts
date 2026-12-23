@@ -80,6 +80,28 @@ beforeEach(() => {
   state.db = db
 })
 
+describe('the list', () => {
+  const drafts = (count: number) =>
+    Array.from({ length: count }, (_, i) => broadcast({ id: uuid(i + 1), created_at: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString() }))
+
+  it.each([
+    ['far past the end', 27, 9, 2, 2],
+    ['right after the end', 25, 2, 1, 25],
+    ['of an empty list', 0, 3, 1, 0],
+    ['that is not a page number', 27, -1, 1, 25],
+  ])('shows the last page for a page %s', async (_, rows, asked, page, shown) => {
+    db.tables.email_broadcasts = drafts(rows)
+    const list = await BroadcastService.listBroadcasts(asked)
+    expect(list).toMatchObject({ page, total: rows, totalPages: Math.max(1, Math.ceil(rows / 25)) })
+    expect(list.broadcasts).toHaveLength(shown)
+  })
+
+  it('still reports a list that cannot be read', async () => {
+    db.fail('email_broadcasts')
+    await expect(BroadcastService.listBroadcasts()).rejects.toThrow('email_broadcasts is unavailable')
+  })
+})
+
 describe('sending now', () => {
   it('queues one email per person, fixes the audience and starts the learner queue once', async () => {
     const result = await BroadcastService.executeBroadcast(ID, { expectedCount: 5 })

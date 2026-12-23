@@ -32,11 +32,11 @@ export const PATCH = withRoute(
     summary: 'Unexpected failure in PATCH /api/admin/notifications/templates/[key]',
     body: saveTemplateSchema,
   },
-  async ({ actor, params: { key }, body: { status, ...content } }) => {
+  async ({ actor, params: { key }, body: { status, expectedVersion, ...content } }) => {
     const isPublished = status === 'published'
     const action = isPublished ? 'notification_template_published' : 'notification_template_draft_saved'
     const recordAudit = auditFirst(requireAdmin(actor), action, 'notification_template', key)
-    const version = await saveTemplate(key, status, content, recordAudit)
+    const version = await saveTemplate({ key, status, content, expectedVersion }, recordAudit)
 
     revalidatePath('/admin/communications')
     revalidatePath(`/admin/communications/templates/${key}`)

@@ -3,34 +3,26 @@
  */
 
 import * as React from 'react'
-import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { followLink, installNavigation, traverse } from './helpers/browser-back'
 import { cleanup, render } from './helpers/dom'
 import { useLeaveGuard } from '@/components/admin/ui/use-leave-guard'
 
-// Links and closing the tab are covered where the guard is used. This is browser Back.
+// Closing the tab is covered where the guard is used. This is browser Back, and links inside one page.
 
-function Page({ unsaved }: { unsaved: boolean }) {
-  const { leavingTo } = useLeaveGuard(unsaved)
+function Page({ unsaved, formParam }: { unsaved: boolean; formParam?: string }) {
+  const { leavingTo } = useLeaveGuard(unsaved, formParam)
   return <p>{leavingTo ?? 'here'}</p>
 }
 
-/** The browser is about to show another entry of its history. */
-async function traverse(url: string, over: { navigationType?: string; cancelable?: boolean } = {}) {
-  const event = Object.assign(new Event('navigate', { cancelable: over.cancelable ?? true }), {
-    navigationType: over.navigationType ?? 'traverse',
-    destination: { url: new URL(url, window.location.href).href },
-  })
-  await act(async () => (window as unknown as { navigation: EventTarget }).navigation.dispatchEvent(event))
-  return event.defaultPrevented
-}
-
+let removeNavigation: () => void
 beforeEach(() => {
-  Object.defineProperty(window, 'navigation', { value: new EventTarget(), configurable: true })
+  removeNavigation = installNavigation()
 })
 afterEach(async () => {
   await cleanup()
-  Reflect.deleteProperty(window, 'navigation')
+  removeNavigation()
+  window.history.replaceState(null, '', '/')
 })
 
 describe('browser Back with unsaved text', () => {
@@ -55,5 +47,36 @@ describe('browser Back with unsaved text', () => {
     const page = await render(<Page unsaved />)
     expect(await traverse('/admin/users', { cancelable: false })).toBe(false)
     expect(page.textContent).toBe('here')
+  })
+})
+
+describe.each([
+  ['browser Back', traverse],
+  ['a link', followLink],
+])('%s inside a page that shows one tab at a time', (_, go) => {
+  beforeEach(() => window.history.replaceState(null, '', '/admin/communications?tab=contact&page=2'))
+
+  it('stops when another tab takes the form away', async () => {
+    const page = await render(<Page unsaved formParam="tab" />)
+    expect(await go('/admin/communications?tab=queue')).toBe(true)
+    expect(page.textContent).toBe('/admin/communications?tab=queue')
+    // No tab in the address opens the first one.
+    expect(await go('/admin/communications')).toBe(true)
+  })
+
+  it.each(['?tab=contact&page=3', '?tab=contact', '?tab=contact&page=2#notes'])('goes on for %s', async (href) => {
+    const page = await render(<Page unsaved formParam="tab" />)
+    expect(await go(href)).toBe(false)
+    expect(page.textContent).toBe('here')
+  })
+
+  it('goes on when nothing was typed', async () => {
+    await render(<Page unsaved={false} formParam="tab" />)
+    expect(await go('/admin/communications?tab=queue')).toBe(false)
+  })
+
+  it('goes on in a page that keeps its form in every tab', async () => {
+    await render(<Page unsaved />)
+    expect(await go('/admin/communications?tab=queue')).toBe(false)
   })
 })
