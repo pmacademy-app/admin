@@ -248,6 +248,29 @@ describe('after a decision', () => {
     await show([list[1]], list[1])
     expect(document.activeElement?.getAttribute('aria-label')).toBe('What Learner b sent')
   })
+
+  it('does the same when the next capstone is there before the question has faded out', async () => {
+    let fadedOut = () => {}
+    const finished = new Promise<void>((resolve) => (fadedOut = resolve))
+    const getAnimations = vi.fn(() => [{ finished, pending: false, playState: 'running' }])
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', { configurable: true, value: getAnimations })
+    onTestFinished(() => void Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations'))
+
+    await show(list, list[0])
+    await scoreEverything()
+    await writeFeedback('Add evidence.')
+    await click(button('Ask for changes'))
+    confirmButton().focus()
+    await click(confirmButton())
+    await show([list[1]], list[1])
+    expect(question()).not.toBeNull()
+
+    getAnimations.mockReturnValue([])
+    await act(async () => fadedOut())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(question()).toBeNull()
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('What Learner b sent')
+  })
 })
 
 describe('a review that is not sent yet', () => {

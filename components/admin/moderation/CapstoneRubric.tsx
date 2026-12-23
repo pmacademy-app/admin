@@ -56,7 +56,7 @@ export function CapstoneRubric({
                 <label
                   key={score.value}
                   className={cn(
-                    'flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors max-sm:h-10',
+                    'relative flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors max-sm:h-10',
                     'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-admin-accent has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60',
                     scores[id] === score.value
                       ? 'border-admin-accent bg-admin-accent-soft text-admin-accent'

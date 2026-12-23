@@ -21,7 +21,7 @@ export function ChartTable({
         role="region"
         aria-label={label}
         tabIndex={0}
-        className="focus-inset mt-2 max-h-64 overflow-auto rounded-lg border border-admin-border"
+        className="focus-inset relative mt-2 max-h-64 overflow-auto rounded-lg border border-admin-border"
       >
         <table className="w-full text-xs">
           <caption className="sr-only">{label}</caption>

@@ -26,7 +26,7 @@ export function AdminTableScroller({ label, children }: { label: string; childre
   return (
     <div
       ref={ref}
-      className={scrolls ? 'focus-inset overflow-x-auto [&_thead]:static' : undefined}
+      className={scrolls ? 'focus-inset relative overflow-x-auto [&_thead]:static' : undefined}
       {...(scrolls && { tabIndex: 0, role: 'region', 'aria-label': `${label}, scrolls sideways` })}
     >
       {children}

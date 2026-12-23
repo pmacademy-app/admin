@@ -144,7 +144,7 @@ export function CapstoneReviewDrawer({
           ) : (
             <div className="grid gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-0">
               <LearnerWork key={capstone.id} capstone={capstone} />
-              <div className="min-w-0 space-y-6 max-lg:border-t max-lg:border-admin-border max-lg:pt-5 lg:overflow-y-auto lg:pl-6 lg:pr-1">
+              <div className="relative min-w-0 space-y-6 max-lg:border-t max-lg:border-admin-border max-lg:pt-5 lg:overflow-y-auto lg:pl-6 lg:pr-1">
                 {review.notice && <ReviewMessage {...review.notice} />}
                 {canDecide && reach ? (
                   <>
@@ -227,9 +227,13 @@ function LearnerWork({ capstone }: { capstone: ModerationCapstoneRow }) {
   const ref = useRef<HTMLElement>(null)
   const reach = capstoneReach(capstone)
   const ReachIcon = reach.isLive === false ? Lock : Globe
-  // The buttons of the capstone before this one are gone, so the focus is on the dialog or the page.
+  // The buttons of the capstone before this one are gone, so the focus is on the dialog or the page,
+  // or still in the question about that one, which takes a moment to fade out.
   useEffect(() => {
-    if (document.activeElement?.contains(ref.current)) ref.current?.focus({ preventScroll: true })
+    const focused = document.activeElement
+    if (focused?.contains(ref.current) || focused?.closest('[role="alertdialog"]')) {
+      ref.current?.focus({ preventScroll: true })
+    }
   }, [])
 
   return (
@@ -238,7 +242,7 @@ function LearnerWork({ capstone }: { capstone: ModerationCapstoneRow }) {
       // It scrolls on its own, so the keyboard has to reach it.
       tabIndex={0}
       aria-label={`What ${capstone.learnerName} sent`}
-      className="focus-inset min-w-0 space-y-4 rounded-md lg:overflow-y-auto lg:border-r lg:border-admin-border lg:pr-6"
+      className="focus-inset relative min-w-0 space-y-4 rounded-md lg:overflow-y-auto lg:border-r lg:border-admin-border lg:pr-6"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs tabular-nums text-admin-fg-muted">
         <AdminStatusBadge status={capstone.status} {...capstoneStatus(capstone)} />

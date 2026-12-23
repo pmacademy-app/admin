@@ -233,8 +233,10 @@ export function AdminDialogFrame({
               {children && (
                 <div
                   ref={bodyRef}
+                  // `relative` holds hidden inputs and labels. Without it they are placed on the screen,
+                  // far below it, and the browser slides the whole dialog up to reach a focused one.
                   className={cn(
-                    'min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4',
+                    'relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4',
                     alert && 'pb-0',
                     !footer && 'pb-[calc(1rem+env(safe-area-inset-bottom))]',
                     bodyClassName
