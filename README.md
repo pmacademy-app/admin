@@ -97,6 +97,22 @@ links in emails, certificates and portfolios must point at the learner site.
 
 Never run a `supabase` command from this repo, and never commit `.env*` files.
 
+## Dependency audit
+
+CI runs `npm run audit:gate` before the other checks. It fails on every high or critical `npm audit`
+finding, development tools included; moderate and low ones are only printed. A new advisory can
+therefore stop a deploy that did not touch any dependency. When that happens:
+
+1. Run `npm audit`, then `npm audit fix`. Do not use `--force`: read what it wants to change first.
+2. If there is no safe fix and the vulnerable code cannot be reached in production, add the
+   advisory to `scripts/ci/npm-audit-allowlist.json` with what you checked and a review date.
+   The gate blocks again after that date.
+
+No package that ships to the server may install jsdom. Next loads jsdom at runtime, and newer
+versions cannot be loaded on Vercel, so pages fail there while the build and the tests pass. HTML
+is cleaned with `sanitize-html` instead: `lib/markdown/sanitize-html.ts` for Markdown,
+`lib/admin/sanitize-email-html.ts` for emails.
+
 ## Monitoring
 
 Errors are recorded in the shared `system_errors` table, self-hosted, with no third-party SDK.
