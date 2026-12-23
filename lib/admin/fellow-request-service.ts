@@ -357,13 +357,16 @@ export class FellowRequestAdminService {
 
     if (decision === 'approved') {
       const { data: learner, error } = await (supabase.from('users') as unknown as DBChain)
-        .select('is_portfolio_public')
+        .select('is_portfolio_public, is_fellow')
         .eq('id', request.user_id)
         .maybeSingle()
       if (error) return { status: 'failed' }
-      if (!(learner as { is_portfolio_public?: boolean } | null)?.is_portfolio_public) {
-        return { status: 'portfolio_private' }
+      const { is_portfolio_public: isPublic, is_fellow: isFellow } = (learner ?? {}) as {
+        is_portfolio_public?: boolean
+        is_fellow?: boolean
       }
+      // A current Fellow gains nothing here. Approving only takes the request out of the queue.
+      if (!isPublic && !isFellow) return { status: 'portfolio_private' }
     }
 
     if (decision === 'rejected') {

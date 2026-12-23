@@ -717,7 +717,7 @@ export class AdminConsoleService {
       return false
     }
 
-    if (isFellow && !userRow.is_portfolio_public) {
+    if (isFellow && !userRow.is_fellow && !userRow.is_portfolio_public) {
       throw new Error('Cannot verify a private portfolio. The user portfolio must be public.')
     }
 

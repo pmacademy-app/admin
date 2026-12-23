@@ -354,6 +354,14 @@ describe('Fellow request review', () => {
     expect(row().status).toBe('pending')
   })
 
+  it('closes the request of a current Fellow whose portfolio is private', async () => {
+    user().is_portfolio_public = false
+    user().is_fellow = true
+    expect((await call(reviewFellow, 'PATCH', ID, { decision: 'approved' })).status).toBe(200)
+    expect(row().status).toBe('approved')
+    expect(user().is_fellow).toBe(true)
+  })
+
   it('tells the learner about a rejection with a key that stops a second notice', async () => {
     const result = await call(reviewFellow, 'PATCH', ID, { decision: 'rejected', rejectionReason: ' Not yet. ' })
     expect(result).toEqual({ status: 200, body: { success: true, status: 'rejected' } })
