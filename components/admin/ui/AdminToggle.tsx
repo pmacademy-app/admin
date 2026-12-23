@@ -1,78 +1,72 @@
 'use client'
 
 import * as React from 'react'
+import { useAdminFieldControl } from '@/components/admin/ui/AdminField'
 import { cn } from '@/lib/utils'
 
 export interface AdminToggleProps {
+  /** Leave out, and use `defaultPressed`, for a switch that keeps its own state. */
   pressed?: boolean
   defaultPressed?: boolean
   onPressedChange?: (pressed: boolean) => void
   disabled?: boolean
+  /** The change is being saved: the switch shows it and ignores further presses. */
+  busy?: boolean
+  id?: string
   className?: string
+  /** Not needed inside an AdminField, or when a `<label htmlFor>` points at `id`. */
   'aria-label'?: string
+  'aria-labelledby'?: string
+  'aria-describedby'?: string
 }
 
-/**
- * Accessible SaaS switch toggle component.
- * Features:
- * - Proper role="switch" & aria-checked
- * - Distinct ON (Prodily Green) / OFF (Neutral Slate) states
- * - Smooth animated sliding thumb
- * - Hover, focus-visible ring and disabled states
- */
+/** An on or off switch. Name the setting, not the action: "Maintenance mode". */
 export function AdminToggle({
-  pressed = false,
-  defaultPressed,
+  pressed,
+  defaultPressed = false,
   onPressedChange,
   disabled = false,
+  busy = false,
+  id,
   className,
-  'aria-label': ariaLabel = 'Toggle setting',
+  'aria-describedby': describedBy,
+  ...labelling
 }: AdminToggleProps) {
-  const [internalPressed, setInternalPressed] = React.useState<boolean>(
-    defaultPressed ?? pressed
-  )
+  const [ownPressed, setOwnPressed] = React.useState(defaultPressed)
+  const field = useAdminFieldControl()
+  const isOn = pressed ?? ownPressed
 
-  const isControlled = pressed !== undefined
-  const isChecked = isControlled ? pressed : internalPressed
-
-  const handleToggle = () => {
-    if (disabled) return
-    const next = !isChecked
-    if (!isControlled) {
-      setInternalPressed(next)
-    }
-    onPressedChange?.(next)
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault()
-      handleToggle()
-    }
+  const handleClick = () => {
+    if (busy) return
+    setOwnPressed(!isOn)
+    onPressedChange?.(!isOn)
   }
 
   return (
     <button
       type="button"
       role="switch"
-      aria-checked={isChecked}
-      aria-label={ariaLabel}
+      aria-checked={isOn}
+      aria-busy={busy || undefined}
+      aria-disabled={busy || undefined}
       disabled={disabled}
-      onClick={handleToggle}
-      onKeyDown={handleKeyDown}
+      onClick={handleClick}
+      id={id ?? field.id}
+      aria-describedby={describedBy ?? field['aria-describedby']}
+      {...labelling}
       className={cn(
-        'group relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent focus-visible:ring-offset-2 focus-visible:ring-offset-admin-surface',
-        isChecked ? 'bg-admin-accent' : 'bg-slate-300',
-        disabled && 'cursor-not-allowed opacity-50',
+        // The pseudo-element makes the area to press 40px high without a bigger switch.
+        'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 before:absolute before:-inset-2',
+        isOn ? 'bg-admin-accent' : 'bg-admin-control',
+        'disabled:cursor-not-allowed disabled:opacity-50 aria-busy:cursor-progress aria-busy:opacity-70',
         className
       )}
     >
       <span
         aria-hidden="true"
         className={cn(
-          'pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out',
-          isChecked ? 'translate-x-5' : 'translate-x-0'
+          'pointer-events-none size-5 rounded-full bg-white shadow-card transition-[translate] duration-150 ease-out',
+          isOn ? 'translate-x-5.5' : 'translate-x-0.5'
         )}
       />
     </button>

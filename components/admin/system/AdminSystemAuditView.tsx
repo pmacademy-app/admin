@@ -1,240 +1,158 @@
 'use client'
 
-import React, { useCallback, useState } from 'react'
-import { Info, RefreshCw } from 'lucide-react'
-import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
-import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
-import { AdminPagination } from '@/components/admin/ui/AdminPagination'
-import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
-import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
-import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
+import React from 'react'
+import { ADMIN_DEDUPE_INTERVAL_MS } from '@/components/admin/shell/admin-swr-config'
 import { AdminAuditEntryDrawer } from '@/components/admin/system/AdminAuditEntryDrawer'
-import { useIsMounted } from '@/lib/admin/use-is-mounted'
-import { useApiQuery } from '@/lib/api/hooks'
-import { ADMIN_LIST_SWR_CONFIG } from '@/components/admin/shell/admin-swr-config'
-import type { AdminAuditEntry, AdminAuditLogResult } from '@/lib/admin/types'
+import { FilterSearch, SystemFilterBar } from '@/components/admin/system/SystemFilterBar'
+import { SystemTabIntro } from '@/components/admin/system/SystemTabIntro'
+import { readAuditDetails } from '@/components/admin/system/audit-changes'
+import { auditTargetLabel } from '@/components/admin/system/audit-target'
+import { usePreviousWhileLoading, useUrlFilters } from '@/components/admin/system/use-system-list'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
+import { AdminDateFilter } from '@/components/admin/ui/AdminDateFilter'
+import { AdminField } from '@/components/admin/ui/AdminField'
+import { AdminPagination } from '@/components/admin/ui/AdminPagination'
+import type { AdminAuditEntry } from '@/lib/admin/types'
 import type { AdminSystemAuditLogResponse } from '@/lib/api/contracts/admin'
+import { EMPTY_VALUE, formatDateTime } from '@/lib/admin/format'
+import { useApiQuery } from '@/lib/api/hooks'
 
-interface AdminSystemAuditViewProps {
-  initial: AdminAuditLogResult
+const PAGE_SIZE = 25
+const FILTERS = ['action', 'admin', 'target', 'from', 'to'] as const
+const LOAD_FAILED = 'The audit log could not be loaded.'
+
+/** The first change in one line, enough to scan the list. The drawer has them all. */
+function ChangeSummary({ entry }: { entry: AdminAuditEntry }) {
+  const { changes } = readAuditDetails(entry.details)
+  if (changes.length === 0) return EMPTY_VALUE
+  const [{ field, before, after }] = changes
+  return (
+    <p className="line-clamp-2 max-w-sm font-normal text-admin-fg-muted [overflow-wrap:anywhere]">
+      <span className="font-medium text-admin-fg">{field}</span>: {before} to {after}
+      {changes.length > 1 && ` and ${changes.length - 1} more`}
+    </p>
+  )
 }
 
-/**
- * Audit Log tab (spec §7.6): read-only view of `admin_audit_logs`. The table
- * exists but writes are not yet wired to administrative actions, so this view
- * surfaces the empty state until persistence is enabled. Filters refetch
- * client-side; initial data is server-rendered.
- */
-export function AdminSystemAuditView({ initial }: AdminSystemAuditViewProps) {
-  const [admin, setAdmin] = useState('')
-  const [action, setAction] = useState('')
-  const [target, setTarget] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [page, setPage] = useState(1)
-  const [selected, setSelected] = useState<AdminAuditEntry | null>(null)
-  const mounted = useIsMounted()
+const COLUMNS: Column<AdminAuditEntry>[] = [
+  { header: 'Action', cell: (entry) => <p className="font-medium text-admin-fg md:min-w-44">{entry.label}</p> },
+  { header: 'Change', cell: (entry) => <ChangeSummary entry={entry} /> },
+  {
+    header: 'Target',
+    cell: (entry) => (
+      <>
+        <p className="text-admin-fg">{auditTargetLabel(entry.targetResource)}</p>
+        {entry.targetId && (
+          <p className="max-w-52 truncate font-mono font-normal text-admin-fg-subtle">{entry.targetId}</p>
+        )}
+      </>
+    ),
+  },
+  { header: 'Who', className: '[overflow-wrap:anywhere]', cell: (entry) => entry.adminEmail },
+  {
+    header: 'When',
+    className: 'whitespace-nowrap tabular-nums',
+    cell: (entry) => formatDateTime(entry.createdAt),
+  },
+]
 
-  // Convert local date string (YYYY-MM-DD) to UTC ISO range for API.
-  // The AdminDatePicker returns local dates; we convert to UTC midnight boundaries.
-  const toUtcRange = (dateStr: string, endOfDay = false) => {
-    if (!dateStr) return ''
-    const [year, month, day] = dateStr.split('-').map(Number)
-    const date = new Date(Date.UTC(year, month - 1, day, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0))
-    return date.toISOString()
-  }
+/** What admins did in the console, newest first. */
+export function AdminSystemAuditView() {
+  const url = useUrlFilters()
+  const [opened, setOpened] = React.useState<AdminAuditEntry | null>(null)
 
-  const query = new URLSearchParams({
-    admin,
-    action,
-    target,
-    from: toUtcRange(from, false),
-    to: toUtcRange(to, true),
-    page: String(page),
-    pageSize: '25',
+  const filters = new URLSearchParams({ page: String(url.page), pageSize: String(PAGE_SIZE) })
+  for (const name of FILTERS) if (url.get(name)) filters.set(name, url.get(name))
+
+  const query = useApiQuery<AdminSystemAuditLogResponse>(`/api/admin/system/audit?${filters}`, {
+    dedupingInterval: ADMIN_DEDUPE_INTERVAL_MS,
   })
-  const swrKey = `/api/admin/system/audit?${query.toString()}`
-  const {
-    data: queryData,
-    error: apiError,
-    isLoading,
-    mutate: revalidateAudit,
-  } = useApiQuery<AdminSystemAuditLogResponse>(swrKey, {
-    fallbackData: initial,
-    ...ADMIN_LIST_SWR_CONFIG,
-  })
+  const list = usePreviousWhileLoading(query)
 
-  const data = queryData || initial
-  const loading = isLoading
-  const error =
-    apiError?.message ||
-    (data && 'success' in data && !data.success ? (data as AdminSystemAuditLogResponse).error || 'Failed to load the audit log.' : null)
+  // An old link can ask for a page the list no longer has. The last one is what there is to show.
+  const lastPage = list && !list.failed && list.entries.length === 0 && url.page > list.totalPages ? list.totalPages : null
+  React.useEffect(() => {
+    if (lastPage !== null) url.correctPage(lastPage)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `url` is a new object on every render
+  }, [lastPage])
 
-  const refresh = useCallback(() => {
-    void revalidateAudit()
-  }, [revalidateAudit])
-
-  const formatDateTime = (iso: string) => {
-    if (!mounted || !iso) return ''
-    try {
-      return new Date(iso).toLocaleString()
-    } catch {
-      return iso
-    }
-  }
-
-  const columns: Column<AdminAuditEntry>[] = [
-    {
-      header: 'Time',
-      cell: (e) => <span className="font-mono text-[11px] text-admin-fg-muted">{formatDateTime(e.createdAt)}</span>,
-    },
-    {
-      header: 'Admin',
-      cell: (e) => <span className="text-xs text-admin-fg">{e.adminEmail}</span>,
-    },
-    {
-      header: 'Action',
-      cell: (e) => <span className="font-mono text-[11px] text-admin-accent font-semibold">{e.action}</span>,
-    },
-    {
-      header: 'Target',
-      cell: (e) => (
-        <div className="min-w-0">
-          <p className="text-xs text-admin-fg">{e.targetResource}</p>
-          {e.targetId && <p className="text-[10px] font-mono text-admin-fg-subtle truncate max-w-[200px]">{e.targetId}</p>}
-        </div>
-      ),
-    },
-    {
-      header: 'Status',
-      cell: (e) =>
-        e.details ? (
-          <AdminStatusBadge status="info" label="With context" />
-        ) : (
-          <AdminStatusBadge status="archived" label="Recorded" />
-        ),
-    },
-  ]
+  const filtered = FILTERS.some((name) => url.get(name))
+  const clearFilters = () => url.setFilter(Object.fromEntries(FILTERS.map((name) => [name, null])))
 
   return (
-    <div className="space-y-6">
-      {/* Filter toolbar */}
-      <div className="p-4 bg-admin-surface/50 border border-admin-border rounded-xl space-y-3">
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-3">
-          <AdminSearchInput
-            value={admin}
-            onValueChange={(v) => {
-              setAdmin(v)
-              setPage(1)
-            }}
-            placeholder="Admin email…"
-            aria-label="Filter by admin email"
-          />
-          <AdminSearchInput
-            value={action}
-            onValueChange={(v) => {
-              setAction(v)
-              setPage(1)
-            }}
-            placeholder="Action…"
-            aria-label="Filter by action"
-          />
-          <AdminSearchInput
-            value={target}
-            onValueChange={(v) => {
-              setTarget(v)
-              setPage(1)
-            }}
-            placeholder="Target…"
-            aria-label="Filter by target"
-          />
-          <AdminDatePicker
-            value={from}
-            onValueChange={(v) => {
-              setFrom(v)
-              setPage(1)
-            }}
-            placeholder="From date"
-            aria-label="Filter from date"
-          />
-          <AdminDatePicker
-            value={to}
-            onValueChange={(v) => {
-              setTo(v)
-              setPage(1)
-            }}
-            placeholder="To date"
-            aria-label="Filter to date"
-          />
-        </div>
-        <div className="flex items-center justify-between">
-          <p className="text-[11px] text-admin-fg-muted">{data.total} entries</p>
-          <button
-            type="button"
-            onClick={refresh}
-            className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-admin-border bg-admin-surface hover:bg-admin-surface-raised text-admin-fg transition-colors flex items-center gap-2 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
-      </div>
+    <div className="space-y-5">
+      <SystemTabIntro title="Audit log">
+        What admins did in this console, newest first. Dates are India time. Nothing here can be changed or deleted.
+      </SystemTabIntro>
 
-      {error ? (
-        <AdminErrorState
-          title="Unable to load the audit log"
-          description="Something went wrong while loading audit history."
-          error={error}
-          onRetry={refresh}
+      <SystemFilterBar onClear={filtered ? clearFilters : undefined}>
+        <FilterSearch
+          label="Action"
+          value={url.get('action')}
+          onChange={(action) => url.setSearch({ action })}
+          placeholder="Changed settings"
+          className="max-md:col-span-2 md:w-48"
         />
-      ) : loading && data.entries.length === 0 ? (
-        <div className="space-y-2" aria-busy="true" aria-label="Loading audit log">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-14 rounded-xl bg-admin-surface border border-admin-border animate-pulse" />
-          ))}
-        </div>
-      ) : (
-        <>
-          <AdminDataTable
-            columns={columns}
-            data={data.entries}
-            keyExtractor={(e) => e.id}
-            onRowClick={(e) => setSelected(e)}
-            rowAriaLabel={(e) => `Open details for ${e.action} on ${e.targetResource}`}
-            emptyTitle="No audit entries yet"
-            emptyDescription="Administrative actions will appear here once audit logging is enabled."
+        <FilterSearch
+          label="Admin"
+          value={url.get('admin')}
+          onChange={(admin) => url.setSearch({ admin })}
+          placeholder="Email"
+          className="max-md:col-span-2 md:w-48"
+        />
+        <FilterSearch
+          label="Target"
+          value={url.get('target')}
+          onChange={(target) => url.setSearch({ target })}
+          placeholder="Type or ID"
+          className="max-md:col-span-2 md:w-48"
+        />
+        <AdminField label="From" className="md:w-40">
+          <AdminDateFilter
+            value={url.get('from')}
+            max={url.get('to') || undefined}
+            onValueChange={(from) => url.setFilter({ from })}
           />
-          <AdminPagination
-            currentPage={data.page}
-            totalPages={data.totalPages}
-            onPageChange={setPage}
-            pageSize={data.pageSize}
-            totalItems={data.total}
+        </AdminField>
+        <AdminField label="To" className="md:w-40">
+          <AdminDateFilter
+            value={url.get('to')}
+            min={url.get('from') || undefined}
+            onValueChange={(to) => url.setFilter({ to })}
           />
-        </>
-      )}
+        </AdminField>
+      </SystemFilterBar>
 
-      {/* Show info banner only when audit logging is not yet populated and not in error state */}
-      {data.entries.length === 0 && !data.failed && !error && !loading && (
-        <div className="p-4 rounded-xl bg-admin-info-soft border border-admin-info/25 flex items-start gap-3">
-          <Info className="w-4 h-4 text-admin-info shrink-0 mt-0.5" />
-          <div className="text-[11px] text-admin-fg leading-relaxed space-y-1">
-            <p className="font-bold text-admin-info uppercase tracking-wider">Audit Logging</p>
-            <p>
-              The <span className="font-mono">admin_audit_logs</span> table exists but writes are not yet wired to
-              administrative actions. This view is read-only and will populate once persistence is enabled.
-            </p>
-          </div>
-        </div>
-      )}
-
-      <AdminAuditEntryDrawer
-        open={selected !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelected(null)
-        }}
-        entry={selected}
+      <AdminDataTable
+        label="Audit log"
+        columns={COLUMNS}
+        data={list?.failed ? [] : (list?.entries ?? [])}
+        keyExtractor={(entry) => entry.id}
+        loading={query.isLoading || lastPage !== null}
+        error={query.error ? query.error.message : list?.failed ? LOAD_FAILED : null}
+        onRetry={() => void query.mutate()}
+        onRowClick={setOpened}
+        rowAriaLabel={(entry) => `Open details: ${entry.label}, ${formatDateTime(entry.createdAt)}`}
+        emptyTitle={filtered ? 'No actions match' : 'No actions recorded yet'}
+        emptyDescription={
+          filtered ? 'Try another filter, or clear them all.' : 'Changes made in this console are listed here.'
+        }
+        emptyAction={filtered ? <AdminButton onClick={clearFilters}>Clear filters</AdminButton> : undefined}
       />
+
+      {list && !list.failed && list.total > 0 && (
+        <AdminPagination
+          currentPage={list.page}
+          totalPages={list.totalPages}
+          onPageChange={url.setPage}
+          pageSize={list.pageSize}
+          totalItems={list.total}
+          busy={query.isLoading}
+        />
+      )}
+
+      <AdminAuditEntryDrawer entry={opened} onClose={() => setOpened(null)} />
     </div>
   )
 }

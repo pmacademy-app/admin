@@ -37,7 +37,7 @@ const createChain = (table: string) => {
     maybeSingle: vi.fn(() => Promise.resolve({ data: null, error: null })),
     then: (resolve: any) => {
       if (table === 'testimonials') {
-        resolve({ data: mockTestimonials, error: null })
+        resolve({ data: mockTestimonials, count: mockTestimonials.length, error: null })
       } else if (table === 'user_feedback') {
         resolve({ data: mockFeedback, count: mockFeedback.length, error: null })
       } else if (table === 'users') {
@@ -89,7 +89,7 @@ describe('Phase 2 — Feedback & Moderation Data Mapping Integrity', () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'mock-service-role-key'
   })
 
-  describe('getModerationQueue()', () => {
+  describe('getModerationQueuePage()', () => {
     it('queries users.name (NOT users.full_name) and attributes names correctly with fallbacks', async () => {
       mockTestimonials = [
         {
@@ -161,7 +161,7 @@ describe('Phase 2 — Feedback & Moderation Data Mapping Integrity', () => {
       ]
 
       const { FeedbackAdminService } = await import('@/lib/admin/feedback-service')
-      const queue = await FeedbackAdminService.getModerationQueue()
+      const { items: queue } = await FeedbackAdminService.getModerationQueuePage({ status: 'all' })
 
       // Verify that query selects 'id, name, username, email' and NEVER 'full_name'
       expect(lastSelectedUsersColumns).toBe('id, name, username, email')

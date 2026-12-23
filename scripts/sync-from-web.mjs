@@ -97,16 +97,24 @@ export const PROTECTED = [
   'lib/xp/xp.ts',
   'lib/db/escape-like.ts',
   'lib/monitoring/logger.ts',
-  'lib/notifications/queue/processor.ts',
+  'lib/notifications/queue/processor.ts', // enqueue only, the learner site sends
+  'lib/notifications/automations/service.ts', // refuses to save after a failed read
+  'lib/notifications/automations/types.ts',
   'lib/referral/referral-service.ts',
   'lib/flashcards-service.ts',
   'lib/certificates/presentation.ts',
   'lib/academy/module-completion.ts',
+  // Fixed here and on the web branch fix/admin-overhaul-counterparts. Until that branch is merged,
+  // a sync would bring the old faults back: a growth reset that keeps its capstone, badges lost to
+  // a failed read, ratings cut off at 1,000. Once merged the copies are the same and these can go.
+  'lib/settings/settings-service.ts',
+  'lib/feedback/lesson-feedback-service.ts',
   // Self-hosted error monitoring (the shared details contract: stack, release, app, runtime,
   // source, user id, ignore list, regression, dedup on updated_at). The web repo implements the
   // same contract with app 'web', so these must not be overwritten with the web copies; the
   // files new to this repo warn as "removed or moved" until the web repo has them too.
   'lib/monitoring/redaction.ts', // redactStack, stackFromError
+  'lib/auth/revoke-session.ts', // a network failure is not reported as a revoked session
   'lib/monitoring/client-error-beacon.ts', // sources, stack, release, 8 KB cap
   'lib/monitoring/client-error-listeners.ts', // new: global error / unhandledrejection hooks
   'lib/monitoring/release.ts', // new: release tag from the commit SHA

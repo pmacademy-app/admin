@@ -2,12 +2,15 @@
  * @vitest-environment jsdom
  */
 
-import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { AdminUserProofSummary } from '@/lib/admin/user-proof-service'
-import { UserProofPanel, formatProofDate } from '@/components/admin/users/UserProofPanel'
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+
+import { UserProofPanel } from '@/components/admin/users/UserProofPanel'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -66,15 +69,15 @@ describe('UserProofPanel', () => {
     )
     expect(text).toContain('Fellow')
     expect(text).toContain('Approved')
-    expect(text).toContain('Requested Sep 1, 2026, reviewed Sep 3, 2026')
+    expect(text).toContain('Requested 1 Sep 2026, reviewed 3 Sep 2026')
   })
 
-  it('labels a held-out nudge as not sent', () => {
+  it('says when a reminder was held back', () => {
     const text = render(
       summary({ lastNudge: { key: 'nudge.fellow_eligible', round: 'initial', heldOut: true, at: '2026-10-01T00:00:00Z' } }),
     )
-    expect(text).toContain('Fellow eligible (first send)')
-    expect(text).toContain('Held out (no nudge sent)')
+    expect(text).toContain('Request the Fellow title')
+    expect(text).toContain('Not sent, in the comparison group')
     expect(text).not.toMatch(/Sent,/)
   })
 
@@ -82,14 +85,14 @@ describe('UserProofPanel', () => {
     const text = render(
       summary({ lastNudge: { key: 'nudge.portfolio_ready', round: 'reminder', heldOut: false, at: '2026-10-01T00:00:00Z' } }),
     )
-    expect(text).toContain('Portfolio ready (reminder)')
-    expect(text).toContain('Sent, Oct 1, 2026')
+    expect(text).toContain('Publish your portfolio (second time)')
+    expect(text).toContain('Sent, 1 Oct 2026')
   })
 
-  it('shows an inline note when the summary failed to load', () => {
+  it('says so and offers a retry when the summary failed to load', () => {
     const text = render(null)
-    expect(text).toContain('Proof state could not be loaded')
-    expect(container.querySelector('[role="status"]')).not.toBeNull()
+    expect(text).toContain('Portfolio and Fellow details could not be loaded')
+    expect(container.querySelector('[role="alert"] button')?.textContent).toBe('Try again')
   })
 
   it('never calls Fellow a certificate or credential', () => {
@@ -105,10 +108,5 @@ describe('UserProofPanel', () => {
       )
       expect(text).not.toMatch(/certificate|credential/i)
     }
-  })
-
-  it('formats missing or invalid dates as a dash', () => {
-    expect(formatProofDate(null)).toBe('—')
-    expect(formatProofDate('nope')).toBe('—')
   })
 })

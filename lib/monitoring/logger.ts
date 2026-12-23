@@ -77,6 +77,16 @@ export interface LogSystemErrorOptions extends IncidentContext {
  */
 export const DEDUP_WINDOW_MS = 15 * 60 * 1000
 
+/**
+ * An acknowledged incident means "known, not fixed": for this long after the
+ * acknowledgement, repeats count on the same row and stay out of the alert list. A repeat
+ * after that opens again as new, so an acknowledgement never silences a problem for good.
+ */
+export const ACKNOWLEDGED_QUIET_MS = 7 * 24 * 60 * 60 * 1000
+
+/** The same for a critical repeat, which also alerts again. */
+export const CRITICAL_QUIET_MS = 24 * 60 * 60 * 1000
+
 /** `system_settings` key holding the ignore list: a JSON array of fingerprints (contract C). */
 export const IGNORED_FINGERPRINTS_SETTING_KEY = 'monitoring_ignored_fingerprints'
 
@@ -236,6 +246,28 @@ export function isTestEnvironment(): boolean {
   )
 }
 
+interface LatestIncident {
+  id: string
+  occurrence_count?: number | null
+  status?: string | null
+  updated_at?: string | null
+  timestamp?: string | null
+  /** Written into `details` by the admin console (setErrorGroupStatus in lib/admin/error-groups.ts). */
+  acknowledged_at?: string | null
+}
+
+/** Whether a repeat is counted on the newest row instead of opening a new one. */
+function countsOnLatest(latest: LatestIncident, severity: ErrorSeverity, now: number): boolean {
+  if (latest.status === 'resolved') return false
+  if (latest.status !== 'acknowledged') {
+    return now - Date.parse(latest.updated_at || latest.timestamp || '') <= DEDUP_WINDOW_MS
+  }
+  // Never measured from the last repeat: a problem that repeats all the time would stay quiet
+  // for good. Without a noted time the insertion is used, which cannot be later than it.
+  const acknowledgedMs = Date.parse(latest.acknowledged_at || latest.timestamp || '')
+  return now - acknowledgedMs <= (severity === 'critical' ? CRITICAL_QUIET_MS : ACKNOWLEDGED_QUIET_MS)
+}
+
 /**
  * Writes one incident.
  *
@@ -243,8 +275,9 @@ export function isTestEnvironment(): boolean {
  * `(fingerprint, timestamp desc)`):
  *   - it is `resolved`: the failure came back after someone closed it, so a NEW row
  *     is inserted with status `new` and `details.regression = true` (contract D);
- *   - it was last seen (`updated_at`) inside the dedup window: its
- *     `occurrence_count` is incremented and `updated_at` moved to now (contract E);
+ *   - it was last seen (`updated_at`) inside the dedup window, or it is `acknowledged`
+ *     and still inside its quiet period: its `occurrence_count` is incremented and
+ *     `updated_at` moved to now (contract E);
  *   - otherwise, or when there is no row: a new row is inserted.
  *
  * An ignored fingerprint (contract C) is recorded exactly the same way but never
@@ -271,38 +304,32 @@ async function persistIncident(args: PersistArgs): Promise<string | null> {
     }
 
     const supabase = createServiceRoleClient()
-    const nowIso = new Date().toISOString()
-    const windowStartMs = Date.now() - DEDUP_WINDOW_MS
+    const now = Date.now()
+    const nowIso = new Date(now).toISOString()
 
     const { data: recentRows, error: lookupErr } = await supabase
       .from('system_errors')
-      .select('id, occurrence_count, status, updated_at, timestamp')
+      .select('id, occurrence_count, status, updated_at, timestamp, acknowledged_at:details->>acknowledgedAt')
       .eq('fingerprint', args.fingerprint)
       .order('timestamp', { ascending: false })
       .limit(1)
 
     const latest =
       !lookupErr && recentRows && recentRows.length > 0
-        ? (recentRows[0] as {
-            id: string
-            occurrence_count?: number | null
-            status?: string | null
-            updated_at?: string | null
-            timestamp?: string | null
-          })
+        ? (recentRows[0] as LatestIncident)
         : null
 
     const isRegression = latest?.status === 'resolved'
-    const lastSeenMs = latest ? Date.parse(latest.updated_at || latest.timestamp || '') : NaN
 
-    if (latest && !isRegression && Number.isFinite(lastSeenMs) && lastSeenMs >= windowStartMs) {
-      await supabase
+    if (latest && countsOnLatest(latest, args.severity, now)) {
+      const { error: updateErr } = await supabase
         .from('system_errors')
         .update({
           occurrence_count: (latest.occurrence_count ?? 1) + 1,
           updated_at: nowIso,
         })
         .eq('id', latest.id)
+      if (updateErr) console.warn('[logSystemError] Repeat could not be counted:', updateErr.message)
       return latest.id
     }
 
@@ -420,8 +447,8 @@ async function notifyAdminsOnce(
     if (adminList.length === 0) return
 
     const { createInAppNotification } = await import('@/lib/notifications/in-app/service')
-    const title = `🚨 ${args.kind ? args.kind.replace(/_/g, ' ') : args.category.toUpperCase()}`
-    const body = args.nextAction ? `${args.message} — ${args.nextAction}` : args.message
+    const title = `Critical error: ${(args.kind ?? args.category).replace(/_/g, ' ')}`
+    const body = args.nextAction ? `${args.message.replace(/[.\s]+$/, '')}. ${args.nextAction}` : args.message
 
     await Promise.all(
       adminList.map((admin) =>
@@ -430,7 +457,7 @@ async function notifyAdminsOnce(
           category: 'security',
           title,
           body,
-          actionUrl: '/admin/system',
+          actionUrl: '/admin/system?tab=alerts',
         }).catch(() => {})
       )
     )

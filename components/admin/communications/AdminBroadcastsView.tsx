@@ -1,266 +1,406 @@
 'use client'
 
-import React, { useState } from 'react'
-import { Send, Plus, Play, XCircle, Clock, CheckCircle, AlertTriangle, RotateCcw } from 'lucide-react'
+import * as React from 'react'
+import { Plus, Send } from 'lucide-react'
 import { AdminCreateBroadcastModal } from '@/components/admin/communications/AdminCreateBroadcastModal'
-import { useApiQuery } from '@/lib/api/hooks'
-import { ADMIN_LIST_SWR_CONFIG } from '@/components/admin/shell/admin-swr-config'
-import { apiPost } from '@/lib/api/client'
-import type { AdminBroadcastsResponse } from '@/lib/api/contracts/admin'
-import type { BroadcastListResult } from '@/lib/admin/broadcast-service'
+import {
+  BROADCAST_ROUTE,
+  BroadcastSendDialog,
+  readBroadcast,
+  type BroadcastTarget,
+} from '@/components/admin/communications/BroadcastSendDialog'
+import { emailName } from '@/components/admin/communications/automation-copy'
+import { SendResultDialog } from '@/components/admin/communications/SendResultDialog'
+import { broadcastStanding, emailOutcome, type SendOutcome } from '@/components/admin/communications/send-outcome'
+import { bulkSendDays, isProbablySending } from '@/components/admin/communications/send-pace'
+import { people } from '@/components/admin/communications/send-problem'
+import {
+  canContinue,
+  continueLabel,
+  describeLeft,
+  describeUnfinished,
+  type StartedMessage,
+} from '@/components/admin/communications/send-state'
+import { useAdminToast } from '@/components/admin/shell/admin-toast'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
+import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
+import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
+import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
+import { AdminPagination } from '@/components/admin/ui/AdminPagination'
+import { AdminSection } from '@/components/admin/ui/AdminSection'
+import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import { useUrlParams } from '@/components/admin/ui/use-url-params'
+import { apiDelete, apiPost } from '@/lib/api/client'
+import type {
+  BroadcastListResult,
+  BroadcastRecord,
+  BroadcastStatus,
+  ExecuteBroadcastResult,
+} from '@/lib/admin/broadcast-service'
 import type { AdminTemplateListItem } from '@/lib/admin/communications-service'
+import { formatDateTime, pluralize } from '@/lib/admin/format'
 
-interface AdminBroadcastsViewProps {
-  initialData: BroadcastListResult | null
-  templates: AdminTemplateListItem[]
+const DAY_MS = 24 * 60 * 60 * 1000
+
+const STOPPABLE: readonly BroadcastStatus[] = ['scheduled', 'sending', 'paused', 'failed']
+
+/** What the button does that sends it, or `null` when there is nothing to send. */
+function sendLabelOf(message: StartedMessage, now: number): string | null {
+  if (message.status === 'draft' || message.status === 'scheduled') return 'Send now'
+  // Paused here means that the email itself was paused while it was being sent.
+  if (message.status === 'paused' || canContinue(message, now)) return continueLabel(message.status)
+  return null
 }
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.ElementType }> = {
-  draft:     { label: 'Draft',     color: 'text-admin-fg-muted bg-admin-surface-raised border-admin-border',  icon: Send },
-  scheduled: { label: 'Scheduled', color: 'text-admin-info bg-admin-info-soft border-admin-info/25',            icon: Clock },
-  sending:   { label: 'Sending',   color: 'text-admin-warning bg-admin-warning-soft border-admin-warning/25',  icon: RotateCcw },
-  paused:    { label: 'Paused',    color: 'text-admin-warning bg-admin-warning-soft border-admin-warning/25',  icon: AlertTriangle },
-  completed: { label: 'Completed', color: 'text-admin-success bg-admin-success-soft border-admin-success/25',  icon: CheckCircle },
-  failed:    { label: 'Failed',    color: 'text-admin-danger bg-admin-danger-soft border-admin-danger/25',     icon: AlertTriangle },
+/** Emails of a finished broadcast can wait in the queue for a while, so stopping can still help. */
+function mayStillWait({ status, completed_at, sent_count }: BroadcastRecord, now: number): boolean {
+  if (status !== 'completed' || !completed_at || sent_count === 0) return false
+  return now - Date.parse(completed_at) < (bulkSendDays(sent_count) + 1) * DAY_MS
 }
 
-function StatusBadge({ status }: { status: string }) {
-  const cfg = STATUS_CONFIG[status] ?? STATUS_CONFIG.draft
-  const Icon = cfg.icon
+/** The badge knows the others. */
+function statusBadgeOf(broadcast: BroadcastRecord, message: StartedMessage, now: number) {
+  if (message.status === 'paused') return { label: 'Stopped part way', tone: 'warning' as const }
+  const { status, completed_at, sent_count } = broadcast
+  // The panel cannot see each email here, so this is worded as the estimate it is.
+  if (status === 'completed' && completed_at && isProbablySending(sent_count, now - Date.parse(completed_at))) {
+    return { label: 'Probably still sending', tone: 'info' as const }
+  }
+  return describeUnfinished(message, now)
+}
+
+interface StopQuestion {
+  broadcast: BroadcastRecord
+  title: string
+  description: string
+  confirmLabel: string
+  isDelete: boolean
+}
+
+function stopLabelOf({ status }: BroadcastRecord): string {
+  if (status === 'draft') return 'Delete'
+  if (status === 'scheduled') return 'Cancel'
+  return status === 'cancelled' ? 'Cancel again' : 'Stop'
+}
+
+/** What stops, and what already went out. */
+function stopQuestionFor(broadcast: BroadcastRecord): StopQuestion {
+  const queued = pluralize(broadcast.sent_count, 'email')
+  if (broadcast.status === 'draft') {
+    return {
+      broadcast,
+      title: 'Delete this draft?',
+      description: `“${broadcast.name}” was never sent. Deleting it cannot be undone.`,
+      confirmLabel: 'Delete draft',
+      isDelete: true,
+    }
+  }
+  if (broadcast.status === 'scheduled') {
+    return {
+      broadcast,
+      title: 'Cancel this broadcast?',
+      description: `“${broadcast.name}” has not started, so nobody gets this email. A cancelled broadcast cannot be scheduled again.`,
+      confirmLabel: 'Cancel broadcast',
+      isDelete: false,
+    }
+  }
+  return {
+    broadcast,
+    title: 'Stop this broadcast?',
+    description: `Emails that are still waiting in the queue will not go out, and nobody else is added. ${queued} ${
+      broadcast.sent_count === 1 ? 'was' : 'were'
+    } queued so far. Those that already went out, or are being sent at this moment, cannot be taken back.`,
+    confirmLabel: 'Stop broadcast',
+    isDelete: false,
+  }
+}
+
+function whenOf(broadcast: BroadcastRecord): string {
+  if (broadcast.status === 'scheduled') return `Goes out ${formatDateTime(broadcast.scheduled_at)}`
+  // The end of the queueing. When the last email went out is not known here.
+  if (broadcast.completed_at) return `Queued ${formatDateTime(broadcast.completed_at)}`
+  if (broadcast.started_at) return `Started ${formatDateTime(broadcast.started_at)}`
+  return `Created ${formatDateTime(broadcast.created_at)}`
+}
+
+/** People of a broadcast that is over, but with no count for them. Nobody knows whether they got it. */
+function withoutRecord(broadcast: BroadcastRecord): number {
+  const { status, started_at, total_recipients, sent_count, skipped_count, failed_count } = broadcast
+  // One that was cancelled before it started reached nobody, so there is nothing to explain.
+  const isOver = status === 'completed' || (status === 'cancelled' && started_at !== null)
+  return isOver ? Math.max(0, (total_recipients ?? 0) - sent_count - skipped_count - failed_count) : 0
+}
+
+/** Emails put in the queue so far, with what did not make it. */
+function Progress({ broadcast }: { broadcast: BroadcastRecord }) {
+  const { status, sent_count, skipped_count, failed_count, total_recipients } = broadcast
+  if (status === 'draft' || status === 'scheduled') return <span className="text-admin-fg-muted">Not started</span>
+  const left =
+    status === 'completed' || status === 'cancelled'
+      ? null
+      : describeLeft(total_recipients, sent_count + skipped_count + failed_count)
+  const unknown = withoutRecord(broadcast)
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${cfg.color}`}>
-      <Icon className="w-3 h-3" />
-      {cfg.label}
-    </span>
-  )
-}
-
-function ProgressBar({ sent, total }: { sent: number; total: number | null }) {
-  if (!total) return <span className="text-admin-fg-subtle text-xs">-</span>
-  const pct = Math.min(100, Math.round((sent / total) * 100))
-  return (
-    <div className="flex items-center gap-2">
-      <div className="w-24 h-1.5 rounded-full bg-admin-surface-raised overflow-hidden">
-        <div className="h-full bg-admin-success rounded-full transition-[width]" style={{ width: `${pct}%` }} />
-      </div>
-      <span className="text-[11px] text-admin-fg-muted font-mono">{sent}/{total}</span>
+    <div className="space-y-0.5 tabular-nums">
+      <p className="text-admin-fg">
+        {pluralize(sent_count, 'email')} queued{status === 'cancelled' && ' before it was stopped'}
+      </p>
+      {left && <p className="font-medium text-admin-warning">{left}</p>}
+      {skipped_count > 0 && <p>{people(skipped_count)} left out</p>}
+      {failed_count > 0 && <p className="text-admin-danger">{failed_count} failed</p>}
+      {unknown > 0 && <p className="font-medium text-admin-warning">No record for {people(unknown)}</p>}
     </div>
   )
 }
 
-export function AdminBroadcastsView({ initialData, templates }: AdminBroadcastsViewProps) {
-  const [showCreate, setShowCreate] = useState(false)
-  const [executing, setExecuting] = useState<string | null>(null)
-  const [cancelling, setCancelling] = useState<string | null>(null)
-  const [actionMsg, setActionMsg] = useState<{ id: string; msg: string; type: 'success' | 'error' } | null>(null)
+export interface AdminBroadcastsViewProps {
+  /** `null` when the list could not be read. */
+  list: BroadcastListResult | null
+  templates: AdminTemplateListItem[] | null
+  /** When the list was read, to tell a recent broadcast from an old one. */
+  loadedAt: string
+}
 
-  const { data, error, mutate: revalidateBroadcasts } = useApiQuery<AdminBroadcastsResponse>(
-    '/api/admin/emails/broadcasts',
-    {
-      fallbackData: initialData ? { success: true, data: initialData } : undefined,
-      ...ADMIN_LIST_SWR_CONFIG,
+export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcastsViewProps) {
+  const { toast } = useAdminToast()
+  const { isPending, setPage, refresh } = useUrlParams()
+  const [isCreating, setIsCreating] = React.useState(false)
+  /** A new number gives the next broadcast an empty form. */
+  const [formKey, setFormKey] = React.useState(0)
+  const [target, setTarget] = React.useState<BroadcastTarget | null>(null)
+  const [question, setQuestion] = React.useState<StopQuestion | null>(null)
+  /** Sends from this page that ended with people left. */
+  const [cutOff, setCutOff] = React.useState<string[]>([])
+  /** Cancelled, but some waiting emails could not be stopped. Cancelling again finishes it. */
+  const [halfStopped, setHalfStopped] = React.useState<string[]>([])
+  const [sent, setSent] = React.useState<{ target: BroadcastTarget; outcome: SendOutcome } | null>(null)
+
+  if (!list) return <AdminErrorState title="The broadcasts could not be loaded" />
+
+  const now = Date.parse(loadedAt)
+  const startedOf = (broadcast: BroadcastRecord): StartedMessage => ({
+    status: broadcast.status,
+    scheduledAt: broadcast.scheduled_at,
+    updatedAt: broadcast.updated_at,
+    isCutOff: cutOff.includes(broadcast.id),
+  })
+
+  const startNew = () => {
+    setFormKey((key) => key + 1)
+    setIsCreating(true)
+  }
+
+  const targetOf = (broadcast: BroadcastRecord): BroadcastTarget => ({
+    id: broadcast.id,
+    name: broadcast.name,
+    templateKey: broadcast.template_key,
+    templateName: emailName(broadcast.template_key),
+    filters: broadcast.recipient_filters,
+    fixedCount: broadcast.status === 'draft' ? null : broadcast.total_recipients,
+    alreadyQueued: ['draft', 'scheduled'].includes(broadcast.status) ? null : broadcast.sent_count,
+    seen: {
+      expectedUpdatedAt: broadcast.updated_at,
+      expectedTemplateUpdatedAt: templates?.find(({ key }) => key === broadcast.template_key)?.liveUpdatedAt,
+    },
+  })
+
+  const showResult = (sentTarget: BroadcastTarget, result: ExecuteBroadcastResult) => {
+    if (!result.isComplete) setCutOff((ids) => [...ids, sentTarget.id])
+    setSent({
+      outcome: emailOutcome(result),
+      target: {
+        ...sentTarget,
+        fixedCount: result.recipientCount,
+        alreadyQueued: result.totalQueued,
+        seen: undefined,
+      },
+    })
+    refresh()
+  }
+
+  /** The answer to a send got lost: shows where the broadcast stands instead. */
+  const showStanding = (broadcast: BroadcastRecord) => {
+    setSent({ outcome: broadcastStanding(broadcast), target: targetOf(broadcast) })
+    refresh()
+  }
+
+  const checkAgain = async () => {
+    if (!sent) return
+    const result = await readBroadcast(sent.target.id)
+    if (result.ok) showStanding(result.data)
+    else toast(result.error.message, 'error')
+  }
+
+  const continueSending = () => {
+    if (sent) setTarget(sent.target)
+    setSent(null)
+  }
+
+  const stop = async ({ broadcast, isDelete }: StopQuestion) => {
+    const result = isDelete
+      ? await apiDelete<{ message: string }>(`${BROADCAST_ROUTE}/${broadcast.id}`)
+      : await apiPost<{ message: string }>(`${BROADCAST_ROUTE}/${broadcast.id}/cancel`, {})
+    if (result.ok) {
+      setHalfStopped((ids) => ids.filter((id) => id !== broadcast.id))
+      toast(result.data.message, 'success')
+      refresh()
+    } else if (result.error.code === 'CANCEL_INCOMPLETE') {
+      setHalfStopped((ids) => [...ids, broadcast.id])
+      refresh()
     }
+    return result
+  }
+
+  const isStoppable = (broadcast: BroadcastRecord) =>
+    STOPPABLE.includes(broadcast.status) || mayStillWait(broadcast, now) || halfStopped.includes(broadcast.id)
+
+  const newButton = (
+    <AdminButton variant="primary" size="sm" icon={Plus} onClick={startNew} disabled={!templates}>
+      New broadcast
+    </AdminButton>
   )
 
-  const broadcasts = data?.data?.broadcasts ?? initialData?.broadcasts ?? []
-  const total = data?.data?.total ?? initialData?.total ?? 0
-
-  const refresh = () => {
-    void revalidateBroadcasts()
-  }
-
-  const handleExecute = async (id: string) => {
-    setExecuting(id)
-    setActionMsg(null)
-    try {
-      const result = await apiPost<{
-        success: boolean
-        data?: { sent: number; failed: number; isComplete: boolean }
-        error?: string
-      }>(`/api/admin/emails/broadcasts/${id}/execute`, {})
-
-      if (result.ok && result.data.success && result.data.data) {
-        setActionMsg({
-          id,
-          msg: `Batch sent: ${result.data.data.sent} emails, ${result.data.data.failed} failed. ${result.data.data.isComplete ? 'Broadcast complete!' : 'More batches remaining.'}`,
-          type: 'success',
-        })
-        refresh()
-      } else {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Execution failed.')
-        setActionMsg({ id, msg: errorMsg, type: 'error' })
-      }
-    } catch {
-      setActionMsg({ id, msg: 'Network error.', type: 'error' })
-    } finally {
-      setExecuting(null)
-    }
-  }
-
-  const handleCancel = async (id: string) => {
-    if (!confirm('Cancel this broadcast? It will be moved back to draft.')) return
-    setCancelling(id)
-    try {
-      const result = await apiPost<{ success: boolean; error?: string }>(
-        `/api/admin/emails/broadcasts/${id}/cancel`,
-        {}
-      )
-      if (result.ok && result.data.success) {
-        refresh()
-      } else {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Cancel failed.')
-        setActionMsg({ id, msg: errorMsg, type: 'error' })
-      }
-    } catch {
-      setActionMsg({ id, msg: 'Network error.', type: 'error' })
-    } finally {
-      setCancelling(null)
-    }
-  }
+  const columns: Column<BroadcastRecord>[] = [
+    {
+      header: 'Broadcast',
+      className: 'max-w-72',
+      cell: (broadcast) => (
+        <div className="min-w-0">
+          <p className="font-semibold text-admin-fg [overflow-wrap:anywhere]">{broadcast.name}</p>
+          <p className="text-xs text-admin-fg-muted">{emailName(broadcast.template_key)}</p>
+        </div>
+      ),
+    },
+    {
+      header: 'Status',
+      cell: (broadcast) => (
+        <div className="space-y-1">
+          <AdminStatusBadge
+            status={broadcast.status}
+            className="max-w-none"
+            {...statusBadgeOf(broadcast, startedOf(broadcast), now)}
+          />
+          <p className="text-admin-fg-muted">{whenOf(broadcast)}</p>
+        </div>
+      ),
+    },
+    {
+      header: 'People',
+      cell: (broadcast) =>
+        broadcast.total_recipients ? (
+          <span className="tabular-nums text-admin-fg">{people(broadcast.total_recipients)}</span>
+        ) : (
+          <span className="text-admin-fg-muted">Counted when you send</span>
+        ),
+    },
+    { header: 'Progress', cell: (broadcast) => <Progress broadcast={broadcast} /> },
+    {
+      header: 'Actions',
+      isActions: true,
+      headerClassName: 'text-right',
+      className: 'text-right',
+      cell: (broadcast) => {
+        const sendLabel = sendLabelOf(startedOf(broadcast), now)
+        const canStop = broadcast.status === 'draft' || isStoppable(broadcast)
+        // Nothing at all, so the card on a phone drops its footer too.
+        if (!sendLabel && !canStop) return null
+        return (
+          <div className="flex flex-wrap justify-end gap-2">
+            {sendLabel && (
+              <AdminButton size="sm" icon={Send} onClick={() => setTarget(targetOf(broadcast))}>
+                {sendLabel}
+              </AdminButton>
+            )}
+            {canStop && (
+              <AdminButton size="sm" variant="ghost" onClick={() => setQuestion(stopQuestionFor(broadcast))}>
+                {stopLabelOf(broadcast)}
+              </AdminButton>
+            )}
+          </div>
+        )
+      },
+    },
+  ]
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-bold text-admin-fg">Email Broadcasts</h2>
-          <p className="text-xs text-admin-fg-muted mt-0.5">{total} total broadcasts</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-admin-accent text-admin-accent-fg text-xs font-bold hover:bg-admin-accent/90 transition-colors cursor-pointer"
-          id="btn-new-broadcast"
-        >
-          <Plus className="w-4 h-4" />
-          New Broadcast
-        </button>
-      </div>
+    <AdminSection
+      title="Email broadcasts"
+      description="One email to many people. The learner site does the sending."
+      meta={pluralize(list.total, 'broadcast')}
+      actions={newButton}
+    >
+      {!templates && <AdminLoadWarning message="The templates could not be loaded, so a new broadcast has to wait." />}
 
-      {/* Broadcast List */}
-      {error && !data ? (
-        <div className="flex flex-col items-center justify-center py-16 rounded-xl border border-admin-danger/25 bg-admin-danger-soft/40 text-center space-y-3">
-          <AlertTriangle className="w-8 h-8 text-admin-danger" />
-          <p className="text-sm font-semibold text-admin-fg">Failed to load broadcasts</p>
-          <p className="text-xs text-admin-fg-muted">There was an error loading the broadcast list. Please try again.</p>
-          <button
-            type="button"
-            onClick={refresh}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-admin-border bg-admin-surface text-admin-fg text-xs font-bold hover:bg-admin-surface-raised transition-colors cursor-pointer"
-          >
-            Retry
-          </button>
-        </div>
-      ) : broadcasts.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 rounded-xl border border-dashed border-admin-border text-center space-y-3">
-          <Send className="w-8 h-8 text-admin-fg-subtle" />
-          <p className="text-sm font-semibold text-admin-fg">No broadcasts yet</p>
-          <p className="text-xs text-admin-fg-muted">Create your first email broadcast to target specific user segments.</p>
-          <button
-            type="button"
-            onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-admin-accent text-admin-accent-fg text-xs font-bold hover:bg-admin-accent/90 transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Create Broadcast
-          </button>
-        </div>
+      {list.total === 0 ? (
+        <AdminEmptyState
+          icon={Send}
+          title="No broadcasts yet"
+          description="A broadcast sends one email template to everyone who matches your filters. You see the number of people before anything goes out."
+          action={newButton}
+        />
       ) : (
-        <div className="rounded-xl border border-admin-border overflow-x-auto bg-admin-surface shadow-xl">
-          <table className="w-full min-w-[560px] text-xs">
-            <thead className="bg-admin-bg/60 border-b border-admin-border">
-              <tr>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Name</th>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Template</th>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Status</th>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Progress</th>
-                <th className="text-left px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Scheduled</th>
-                <th className="text-right px-4 py-3 font-bold text-admin-fg-muted uppercase tracking-wider">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-admin-border">
-              {broadcasts.map((b) => (
-                <React.Fragment key={b.id}>
-                  <tr className="hover:bg-admin-surface-raised/40 transition-colors">
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-admin-fg">{b.name}</p>
-                      {b.description && <p className="text-[11px] text-admin-fg-muted truncate max-w-48">{b.description}</p>}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="font-mono text-admin-fg-muted text-[11px] bg-admin-bg px-1.5 py-0.5 rounded">
-                        {b.template_key}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge status={b.status} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <ProgressBar sent={b.sent_count} total={b.total_recipients} />
-                      {(b.failed_count > 0) && (
-                        <p className="text-[10px] text-admin-danger mt-0.5">{b.failed_count} failed</p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-admin-fg-muted font-mono">
-                      {b.scheduled_at ? new Date(b.scheduled_at).toLocaleString() : '-'}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-2">
-                        {['draft', 'scheduled', 'sending', 'paused'].includes(b.status) && (
-                          <button
-                            id={`btn-execute-broadcast-${b.id.slice(0, 8)}`}
-                            type="button"
-                            onClick={() => handleExecute(b.id)}
-                            disabled={executing === b.id}
-                            title="Execute next batch"
-                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded bg-admin-success-soft border border-admin-success/25 text-admin-success text-[11px] font-semibold hover:bg-admin-success/20 transition-colors disabled:opacity-50 cursor-pointer"
-                          >
-                            <Play className="w-3 h-3" />
-                            {executing === b.id ? 'Sending…' : 'Execute'}
-                          </button>
-                        )}
-                        {['draft', 'scheduled', 'paused'].includes(b.status) && (
-                          <button
-                            id={`btn-cancel-broadcast-${b.id.slice(0, 8)}`}
-                            type="button"
-                            onClick={() => handleCancel(b.id)}
-                            disabled={cancelling === b.id}
-                            title="Cancel broadcast"
-                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded bg-admin-surface-raised border border-admin-border text-admin-fg-muted text-[11px] font-semibold hover:text-admin-danger hover:border-admin-danger/30 transition-colors disabled:opacity-50 cursor-pointer"
-                          >
-                            <XCircle className="w-3 h-3" />
-                            Cancel
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {actionMsg?.id === b.id && (
-                    <tr>
-                      <td colSpan={6} className="px-4 pb-3">
-                        <div className={`p-2.5 rounded-lg text-xs font-medium ${actionMsg.type === 'success' ? 'bg-admin-success-soft text-admin-success border border-admin-success/25' : 'bg-admin-danger-soft text-admin-danger border border-admin-danger/25'}`}>
-                          {actionMsg.msg}
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Create Broadcast Modal */}
-      {showCreate && (
-        <AdminCreateBroadcastModal
-          templates={templates}
-          onClose={() => setShowCreate(false)}
-          onCreated={() => {
-            setShowCreate(false)
-            refresh()
-          }}
+        <AdminDataTable
+          label="Email broadcasts"
+          columns={columns}
+          data={list.broadcasts}
+          keyExtractor={(broadcast) => broadcast.id}
+          loading={isPending}
         />
       )}
-    </div>
+      {list.totalPages > 1 && (
+        <AdminPagination
+          currentPage={list.page}
+          totalPages={list.totalPages}
+          pageSize={list.pageSize}
+          totalItems={list.total}
+          onPageChange={setPage}
+          busy={isPending}
+        />
+      )}
+
+      <AdminCreateBroadcastModal
+        key={formKey}
+        open={isCreating}
+        onClose={() => setIsCreating(false)}
+        templates={templates ?? []}
+        onSent={showResult}
+        onMoved={showStanding}
+        onUnsure={(message) => toast(message, 'error')}
+        onSaved={(message) => {
+          toast(message, 'success')
+          refresh()
+        }}
+        onContentChanged={refresh}
+      />
+      <BroadcastSendDialog
+        target={target}
+        onClose={() => setTarget(null)}
+        onSent={showResult}
+        onMoved={showStanding}
+        onUnsure={(message) => toast(message, 'error')}
+        onContentChanged={(message) => {
+          toast(message, 'error')
+          refresh()
+        }}
+      />
+      <AdminConfirmDialog
+        open={question !== null}
+        onOpenChange={(open) => !open && setQuestion(null)}
+        title={question?.title ?? ''}
+        description={question?.description}
+        confirmLabel={question?.confirmLabel}
+        cancelLabel="Keep it"
+        tone="danger"
+        onConfirm={async () => question && stop(question)}
+      />
+      <SendResultDialog
+        outcome={sent && sent.outcome}
+        onClose={() => setSent(null)}
+        onContinue={continueSending}
+        onCheckAgain={checkAgain}
+      />
+    </AdminSection>
   )
 }

@@ -1,163 +1,100 @@
 'use client'
 
 import React from 'react'
-import { PartyPopper, UserPlus, Globe, Sparkles, Info } from 'lucide-react'
+import { Globe, PartyPopper, Sparkles, UserPlus } from 'lucide-react'
+import { AnalyticsLead } from '@/components/admin/analytics/AnalyticsLead'
+import type { TabContext } from '@/components/admin/analytics/tab-data'
+import { BarList, toLargest, type BarRow } from '@/components/admin/dashboard/BarList'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
-import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
+import { formatNumber, pluralize } from '@/lib/admin/format'
 import type { AdminAnalyticsGrowthData } from '@/lib/admin/types'
 
-interface AnalyticsGrowthTabProps {
-  data?: AdminAnalyticsGrowthData
-}
+type Step = { label: string; count: number; hint: string }
 
-export const GROWTH_GA_NOTE =
-  'Share clicks by context (portfolio, badge, capstone, Fellow) are tracked in Google Analytics only.'
-
-/**
- * "Claimed" counts rows by their celebrated_at stamp. The stamp is not always a celebration the
- * learner saw: rows from before it existed were stamped when read in the bell, and an older
- * Fellow row is stamped when a newer grant replaces it.
- */
-export const CELEBRATIONS_CLAIMED_HINT =
-  'Rows marked celebrated in the range. Not all were shown: older rows were marked when read in the bell, and a Fellow row replaced by a newer grant is marked without being shown.'
-
-interface Step {
-  label: string
-  value: number
-  hint?: string
-}
-
-/** Plain CSS bars, scaled to the largest step so no bar ever overflows. */
-function StepBars({ steps, label }: { steps: Step[]; label: string }) {
-  const max = Math.max(1, ...steps.map((s) => s.value))
-  return (
-    <ol aria-label={label} className="space-y-4">
-      {steps.map((step) => {
-        const pct = Math.min(100, Math.round((step.value / max) * 100))
-        return (
-          <li key={step.label} className="space-y-1.5">
-            <div className="flex items-baseline justify-between gap-3 text-xs">
-              <span className="font-semibold text-admin-fg">{step.label}</span>
-              <span className="font-bold tabular-nums text-admin-fg">{step.value.toLocaleString()}</span>
-            </div>
-            <div className="h-2 w-full rounded-full bg-admin-surface-raised overflow-hidden" aria-hidden="true">
-              <div
-                className="h-full rounded-full bg-admin-accent transition-[width] duration-500 ease-out motion-reduce:transition-none"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            {step.hint && <p className="text-[11px] text-admin-fg-muted">{step.hint}</p>}
-          </li>
-        )
-      })}
-    </ol>
-  )
-}
-
-export function AnalyticsGrowthTab({ data }: AnalyticsGrowthTabProps) {
-  if (!data) {
-    return <AdminLoadWarning message="Growth metrics could not be loaded for this range." />
-  }
+export function AnalyticsGrowthTab({ data, range, read }: { data?: AdminAnalyticsGrowthData } & TabContext) {
+  if (!data) return <AdminErrorState title="The growth numbers could not be loaded" />
 
   const { celebrations, referrals, publicCapstonePages, fellowRequests } = data
 
+  /** The largest count fills the row. A later step can be larger, because each has its own date. */
+  const bars = (steps: Step[]): BarRow[] => {
+    const length = toLargest(steps.map((step) => step.count))
+    return steps.map(({ label, count, hint }) => {
+      const known = read(count)
+      return {
+        key: label,
+        label,
+        hint,
+        value: known === null ? 'Unavailable' : formatNumber(known),
+        length: length(count),
+      }
+    })
+  }
+
   return (
     <div className="space-y-6">
-      {data.failed && (
-        <AdminLoadWarning message="Some growth counts could not be loaded. Missing counts show as 0." />
-      )}
+      <AnalyticsLead
+        question="Do learners bring others?"
+        answer={
+          read(referrals.signedUp) === null
+            ? null
+            : referrals.signedUp === 0
+              ? `Nobody joined through an invite ${range.during}.`
+              : `${pluralize(referrals.signedUp, 'person', 'people')} joined through an invite ${range.during}. ${formatNumber(referrals.activated)} of them have finished a lesson.`
+        }
+        note={`Counted: ${range.dates}. Clicks on share buttons are only in Google Analytics.`}
+      />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <AdminKpiCard
-          title="Celebrations created"
-          value={celebrations.created.toLocaleString()}
-          subtitle="In selected range"
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <AdminKpiCard title="Joined through an invite" value={read(referrals.signedUp)} subtitle={`Signed up, ${range.window}`} icon={UserPlus} />
+        <AdminKpiCard title="Fellow requests" value={read(fellowRequests.total)} subtitle={`Sent in, ${range.window}`} icon={Sparkles} />
+        <AdminKpiCard title="Celebrations" value={read(celebrations.created)} subtitle={`Prepared for learners, ${range.window}`} icon={PartyPopper} />
+        <AdminKpiCard title="Public capstone pages" value={read(publicCapstonePages)} subtitle="Public now, whatever the period" icon={Globe} />
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+        <AdminSection title="Invites" description="People who signed up with a learner's invite link." icon={UserPlus}>
+          <BarList
+            label="Invites"
+            rows={bars([
+              { label: 'Signed up', count: referrals.signedUp, hint: 'Made an account in this period.' },
+              { label: 'Finished a lesson', count: referrals.activated, hint: 'Of those, how many have finished a first lesson by now.' },
+              { label: 'Rewarded', count: referrals.rewarded, hint: 'Rewards paid in this period, also for people who signed up earlier.' },
+            ])}
+          />
+        </AdminSection>
+
+        <AdminSection title="Fellow requests" description="Sent in during this period, by where they stand now." icon={Sparkles}>
+          <BarList
+            label="Fellow requests"
+            rows={bars([
+              { label: 'Waiting', count: fellowRequests.pending, hint: 'Nobody has decided yet.' },
+              { label: 'Approved', count: fellowRequests.approved, hint: 'The learner got the Fellow title.' },
+              { label: 'Declined', count: fellowRequests.rejected, hint: 'The learner did not get the title.' },
+            ])}
+          />
+        </AdminSection>
+
+        <AdminSection
+          title="Celebrations"
+          description="The full-screen congratulation for a certificate, a capstone, a module or the Fellow title."
           icon={PartyPopper}
-          iconColor="text-admin-accent"
-        />
-        <AdminKpiCard
-          title="Referrals (signed up)"
-          value={referrals.signedUp.toLocaleString()}
-          subtitle="In selected range"
-          icon={UserPlus}
-          iconColor="text-admin-info"
-        />
-        <AdminKpiCard
-          title="Public Capstone Pages"
-          value={publicCapstonePages.toLocaleString()}
-          subtitle="Currently public (not limited to the range)"
-          icon={Globe}
-          iconColor="text-admin-success"
-        />
-        <AdminKpiCard
-          title="Fellow Requests"
-          value={fellowRequests.total.toLocaleString()}
-          subtitle="Requested in selected range"
-          icon={Sparkles}
-          iconColor="text-admin-warning"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <AdminSection title="Referral Funnel" icon={UserPlus} meta="Selected range">
-          <StepBars
-            label="Referral funnel"
-            steps={[
-              { label: 'Referrals (signed up)', value: referrals.signedUp },
-              { label: 'Activated', value: referrals.activated },
-              {
-                label: 'Rewarded',
-                value: referrals.rewarded,
-                hint: 'Counted by reward date, so it can include referrals from before the range.',
-              },
-            ]}
-          />
-        </AdminSection>
-
-        <AdminSection title="Celebrations" icon={PartyPopper} meta="Selected range">
-          <StepBars
+        >
+          <BarList
             label="Celebrations"
-            steps={[
-              { label: 'Created', value: celebrations.created },
+            rows={bars([
+              { label: 'Prepared', count: celebrations.created, hint: 'The learner reached something worth celebrating.' },
               {
-                label: 'Claimed',
-                value: celebrations.claimed,
-                hint: CELEBRATIONS_CLAIMED_HINT,
+                label: 'Done',
+                count: celebrations.claimed,
+                hint: 'Shown to the learner, already read in the bell, or replaced by a newer Fellow title.',
               },
-            ]}
+            ])}
           />
         </AdminSection>
-
-        <AdminSection title="Fellow Requests" icon={Sparkles} meta="Requested in range, by current status">
-          <dl className="grid grid-cols-3 gap-3">
-            {(
-              [
-                ['Pending', fellowRequests.pending],
-                ['Approved', fellowRequests.approved],
-                ['Declined', fellowRequests.rejected],
-              ] as const
-            ).map(([label, value]) => (
-              <div key={label} className="rounded-lg border border-admin-border bg-admin-surface-raised px-3 py-3">
-                <dt className="text-[11px] font-semibold text-admin-fg-muted">{label}</dt>
-                <dd className="mt-1 text-lg font-bold tabular-nums text-admin-fg">{value.toLocaleString()}</dd>
-              </div>
-            ))}
-          </dl>
-        </AdminSection>
-
-        <AdminSection title="Public Capstone Pages" icon={Globe} meta="Current count">
-          <p className="text-2xl font-bold tabular-nums text-admin-fg">{publicCapstonePages.toLocaleString()}</p>
-          <p className="mt-1 text-xs text-admin-fg-muted">
-            Reviewed capstones that are public on a public portfolio, currently public (not limited to the range).
-          </p>
-        </AdminSection>
       </div>
-
-      <p className="flex items-start gap-2 text-xs text-admin-fg-muted">
-        <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
-        <span>{GROWTH_GA_NOTE}</span>
-      </p>
     </div>
   )
 }

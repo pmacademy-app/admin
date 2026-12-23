@@ -57,19 +57,18 @@ vi.mock('next/cache', () => ({
 // ─── Supabase fake ───────────────────────────────────────────────────────────
 
 const failingTables = new Set<string>()
-let authError: { message: string } | null = null
 const queries: string[] = []
-let authCalls = 0
 let shellCount = 2
 
-const SHELL_TABLES = ['contact_messages', 'testimonials', 'system_errors', 'email_queue', 'capstone_submissions', 'user_feedback']
+/** Five tables whose head count feeds one attention source each. */
+const SHELL_TABLES = ['contact_messages', 'testimonials', 'capstone_submissions', 'user_feedback', 'fellow_requests']
 
 vi.mock('@/lib/supabase', () => ({
   createServiceRoleClient: () => ({
     from: (table: string) => {
       queries.push(table)
       const chain: any = {}
-      for (const method of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'not', 'order', 'limit', 'range']) {
+      for (const method of ['select', 'eq', 'in', 'is', 'neq', 'gte', 'lte', 'lt', 'not', 'like', 'order', 'limit', 'range', 'maybeSingle']) {
         chain[method] = () => chain
       }
       chain.then = (resolve: any, reject: any) =>
@@ -80,16 +79,11 @@ vi.mock('@/lib/supabase', () => ({
         ).then(resolve, reject)
       return chain
     },
-    auth: {
-      admin: {
-        listUsers: () => {
-          authCalls += 1
-          return Promise.resolve({
-            data: { users: [{ id: 'user-1', email_confirmed_at: new Date().toISOString() }] },
-            error: authError,
-          })
-        },
-      },
+    rpc: () => {
+      const chain: any = Promise.resolve({ data: [], error: null })
+      chain.order = () => chain
+      chain.range = () => chain
+      return chain
     },
   }),
 }))
@@ -97,7 +91,7 @@ vi.mock('@/lib/supabase', () => ({
 vi.mock('@/emails', () => ({ EMAIL_TEMPLATE_MAP: {}, renderEmailTemplate: vi.fn() }))
 
 const { AdminConsoleService } = await import('../admin/service')
-const { loadDashboardKpis, loadDashboardVerifiedUsers } = await import('../admin/dashboard-service')
+const { loadDashboardFunnel, loadDashboardKpis } = await import('../admin/dashboard-service')
 const { AnalyticsService } = await import('../admin/analytics-service')
 const { CommunicationsService } = await import('../admin/communications-service')
 const { ADMIN_CACHE_TAGS, revalidateAdminTag } = await import('../admin/cache-tags')
@@ -119,9 +113,7 @@ beforeEach(() => {
   cacheState.background.length = 0
   cacheState.swallowed.length = 0
   failingTables.clear()
-  authError = null
   queries.length = 0
-  authCalls = 0
   shellCount = 2
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -135,98 +127,98 @@ afterEach(async () => {
 // ─── Console shell (30s) ─────────────────────────────────────────────────────
 
 describe('stale admin cache — console shell context', () => {
+  const load = () => AdminConsoleService.getConsoleShellContext()
+
   it('a fresh entry is served without running the counts again', async () => {
-    await AdminConsoleService.getConsoleShellContext()
-    expect(queries).toHaveLength(6)
+    await load()
+    const reads = queries.length
 
     advance(20_000)
-    const ctx = await AdminConsoleService.getConsoleShellContext()
+    const ctx = await load()
 
-    expect(queries).toHaveLength(6)
-    expect(ctx.systemOnline).toBe(true)
-    expect(ctx.attentionTotal).toBe(12)
+    expect(queries).toHaveLength(reads)
+    expect(ctx.attentionTotal).toBe(10)
   })
 
-  it('reports offline when the recompute of a stale healthy entry fails', async () => {
-    expect((await AdminConsoleService.getConsoleShellContext()).systemOnline).toBe(true)
+  it('shows the failure when the recompute of a stale healthy entry fails', async () => {
+    await load()
 
     advance(31_000)
-    failingTables.add('system_errors')
-    const ctx = await AdminConsoleService.getConsoleShellContext()
+    failingTables.add('users')
+    const down = await load()
+    expect(down.systemStatus).toBe('down')
 
-    expect(ctx.systemOnline).toBe(false)
-    expect(ctx.databaseLatencyMs).toBeNull()
-    // The counts that did come back are still shown.
-    expect(ctx.attention.contactMessages).toBe(2)
+    // One failed count is not an outage: the others are still shown.
+    failingTables.clear()
+    failingTables.add('testimonials')
+    const partial = await load()
+    expect(partial.attentionTotal).toBe(8)
+    expect(partial.attentionItems.map((item) => item.id)).not.toContain('pending-testimonials')
   })
 
   it('returns the fresh counts, not the stale ones, after the TTL', async () => {
-    await AdminConsoleService.getConsoleShellContext()
+    await load()
+    const reads = queries.length
 
     advance(8 * HOURS)
     shellCount = 5
-    const ctx = await AdminConsoleService.getConsoleShellContext()
+    const ctx = await load()
 
-    expect(ctx.attentionTotal).toBe(30)
-    expect(ctx.systemOnline).toBe(true)
+    expect(ctx.attentionTotal).toBe(25)
     // One recompute for the stale read, not two.
-    expect(queries).toHaveLength(12)
+    expect(queries).toHaveLength(reads * 2)
 
     // The recompute was stored, so the next read is a plain hit.
     await settle()
     advance(1_000)
-    expect((await AdminConsoleService.getConsoleShellContext()).attentionTotal).toBe(30)
-    expect(queries).toHaveLength(12)
+    expect((await load()).attentionTotal).toBe(25)
+    expect(queries).toHaveLength(reads * 2)
   })
 
   it('never stores a failed batch: recovery is visible on the next request', async () => {
-    failingTables.add('email_queue')
-    expect((await AdminConsoleService.getConsoleShellContext()).systemOnline).toBe(false)
+    failingTables.add('testimonials')
+    expect((await load()).attentionTotal).toBe(8)
     expect(cacheState.store.size).toBe(0)
 
     // Same after a healthy entry went stale: the failed recompute does not replace it.
     failingTables.clear()
-    await AdminConsoleService.getConsoleShellContext()
+    await load()
     const healthy = [...cacheState.store.values()][0].body
     advance(31_000)
-    failingTables.add('email_queue')
-    expect((await AdminConsoleService.getConsoleShellContext()).systemOnline).toBe(false)
+    failingTables.add('testimonials')
+    expect((await load()).attentionTotal).toBe(8)
     await settle()
     expect([...cacheState.store.values()][0].body).toBe(healthy)
 
     failingTables.clear()
-    expect((await AdminConsoleService.getConsoleShellContext()).systemOnline).toBe(true)
+    expect((await load()).attentionTotal).toBe(10)
   })
 
   it('recomputes directly when an over-age value comes back without a revalidation', async () => {
-    await AdminConsoleService.getConsoleShellContext()
+    await load()
     // An entry Next still treats as fresh (e.g. a second read in a request whose
     // revalidation is already pending) but whose payload is past TTL + grace.
     const entry = [...cacheState.store.values()][0]
     advance(30_000 + ADMIN_CACHE_GRACE_MS + 1)
     entry.storedAt = Date.now()
-    failingTables.add('system_errors')
+    failingTables.add('testimonials')
 
-    const ctx = await AdminConsoleService.getConsoleShellContext()
-
-    expect(ctx.systemOnline).toBe(false)
+    expect((await load()).attentionTotal).toBe(8)
     expect(cacheState.background).toHaveLength(0)
   })
 
   it('stores under a versioned key, so a payload shape change can be rolled by bumping it', async () => {
-    await AdminConsoleService.getConsoleShellContext()
-    expect([...cacheState.store.keys()]).toEqual([JSON.stringify([ADMIN_CACHE_VERSION, 'admin-console-shell-context'])])
-    expect(ADMIN_CACHE_VERSION).toBe('v1')
+    await load()
+    expect([...cacheState.store.keys()]).toEqual([JSON.stringify([ADMIN_CACHE_VERSION, 'admin-ops-signals'])])
   })
 
   it('still expires on demand through the admin-shell tag', async () => {
-    await AdminConsoleService.getConsoleShellContext()
+    await load()
     shellCount = 9
 
     revalidateAdminTag(ADMIN_CACHE_TAGS.shell)
-    const ctx = await AdminConsoleService.getConsoleShellContext()
 
-    expect(ctx.attentionTotal).toBe(54)
+    expect((await load()).attentionTotal).toBe(45)
   })
 })
 
@@ -234,39 +226,42 @@ describe('stale admin cache — console shell context', () => {
 
 describe('stale admin cache — dashboard slice', () => {
   it('a fresh entry is served without recomputing', async () => {
-    await loadDashboardVerifiedUsers('30d')
+    await loadDashboardFunnel()
+    const reads = queries.length
     advance(60_000)
-    const slice = await loadDashboardVerifiedUsers('30d')
+    const slice = await loadDashboardFunnel()
 
-    expect(authCalls).toBe(1)
-    expect(slice).toMatchObject({ verifiedUsers: 1, failed: false })
+    expect(reads).toBeGreaterThan(0)
+    expect(queries).toHaveLength(reads)
+    expect(slice.failed).toBe(false)
   })
 
   it('reports failed when the recompute of a stale healthy entry fails', async () => {
-    expect((await loadDashboardVerifiedUsers('30d')).failed).toBe(false)
+    expect((await loadDashboardFunnel()).failed).toBe(false)
 
     advance(91_000)
-    authError = { message: 'auth down' }
-    const slice = await loadDashboardVerifiedUsers('30d')
+    failingTables.add('certificates')
+    const slice = await loadDashboardFunnel()
 
-    expect(slice).toEqual({ verifiedUsers: 0, verifiedUsersTrend: null, failed: true })
+    expect(slice).toEqual({ funnel: [], failed: true })
   })
 
   it('returns the recomputed value once after the TTL, and stores it', async () => {
-    await loadDashboardVerifiedUsers('30d')
+    await loadDashboardFunnel()
+    const reads = queries.length
 
     advance(8 * HOURS)
-    const slice = await loadDashboardVerifiedUsers('30d')
+    const slice = await loadDashboardFunnel()
     expect(slice.failed).toBe(false)
-    expect(authCalls).toBe(2)
+    expect(queries).toHaveLength(reads * 2)
 
     await settle()
     advance(1_000)
-    await loadDashboardVerifiedUsers('30d')
-    expect(authCalls).toBe(2)
+    await loadDashboardFunnel()
+    expect(queries).toHaveLength(reads * 2)
   })
 
-  it('revives the range Dates on a real cache hit of a range-scoped slice', async () => {
+  it('returns the range as real Dates when the numbers of a range-scoped slice come from the cache', async () => {
     const first = await loadDashboardKpis('custom', '2026-08-01', '2026-08-05')
     const computeQueries = queries.length
     expect(computeQueries).toBeGreaterThan(0)
@@ -274,9 +269,11 @@ describe('stale admin cache — dashboard slice', () => {
     advance(60_000)
     const second = await loadDashboardKpis('custom', '2026-08-01', '2026-08-05')
 
-    // Served from the store: the JSON round trip turned the Dates into ISO strings.
+    // Served from the store, which keeps the numbers of a range and not the range itself.
     expect(queries).toHaveLength(computeQueries)
-    expect([...cacheState.store.values()][0].body).toMatch(/"start":"\d{4}-\d{2}-\d{2}T/)
+    expect([...cacheState.store.keys()]).toContain(
+      JSON.stringify([ADMIN_CACHE_VERSION, 'admin-range-activity', 'xp', '2026-08-01', '2026-08-05', 'whole-days'])
+    )
     expect(second.failed).toBe(false)
     expect(second.range.start).toBeInstanceOf(Date)
     expect(second.range.end).toBeInstanceOf(Date)
@@ -286,8 +283,8 @@ describe('stale admin cache — dashboard slice', () => {
   })
 
   it('never stores a failed slice', async () => {
-    authError = { message: 'auth down' }
-    expect((await loadDashboardVerifiedUsers('30d')).failed).toBe(true)
+    failingTables.add('certificates')
+    expect((await loadDashboardFunnel()).failed).toBe(true)
     expect(cacheState.store.size).toBe(0)
   })
 })

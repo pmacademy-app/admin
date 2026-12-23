@@ -1,3 +1,7 @@
+import type { Json } from '@/types/database'
+
+import { fetchAllRows } from '@/lib/db/pagination'
+
 import { createServiceRoleClient } from '../supabase'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
@@ -6,10 +10,10 @@ import { cacheWithMaxAge } from './bounded-cache'
  * North-star metric for the admin overview (PROD-15).
  *
  * "Weekly mastering learners": distinct learners who, in an ISO week (Monday start, UTC),
- * completed a lesson with a score of 70 or more or submitted a capstone. The counting lives
- * in the public.weekly_mastering_learners view (20261024000001_product_events.sql), which is
- * fed by lib/events/product-events.ts. This module only reads the current and previous week
- * and derives the trend, so the definition has exactly one home: the view.
+ * completed a lesson with a score of 70 or more or submitted a capstone. The
+ * public.weekly_mastering_learners view (20261024000001_product_events.sql) answers that for
+ * whole weeks only. The tile compares a week that is still running with last week up to the
+ * same moment, so this module applies the view's definition to the events themselves.
  *
  * Same contract as the other overview loaders in dashboard-service.ts: service-role client
  * only, cached for 90s under the dashboard tag, and never throws (a failure returns zeros with
@@ -18,10 +22,13 @@ import { cacheWithMaxAge } from './bounded-cache'
 
 const NORTH_STAR_CACHE_SECONDS = 90
 const DAY_MS = 24 * 60 * 60 * 1000
+const WEEK_MS = 7 * DAY_MS
+const MASTERY_SCORE = 70
 
-export interface NorthStarWeekRow {
-  week_start: string | null
-  mastering_learners: number | string | null
+interface MasteryEventRow {
+  user_id: string | null
+  event_name: string
+  properties: Json
 }
 
 export interface NorthStarSummary {
@@ -31,9 +38,9 @@ export interface NorthStarSummary {
   lastWeekStart: string
   /** Mastering learners so far this week (the week is still running). */
   thisWeek: number
-  /** Mastering learners in the whole of last week. */
-  lastWeek: number
-  /** thisWeek minus lastWeek. */
+  /** Mastering learners from last week's Monday up to this same moment last week. */
+  lastWeekToDate: number
+  /** thisWeek minus lastWeekToDate. */
   delta: number
   /** Percent change against last week, one decimal; null when last week was zero. */
   trendPct: number | null
@@ -51,58 +58,59 @@ export function isoWeekStartUtc(now: Date): string {
   return new Date(midnight - daysSinceMonday * DAY_MS).toISOString().slice(0, 10)
 }
 
-function previousWeekStart(weekStart: string): string {
-  return new Date(Date.parse(`${weekStart}T00:00:00Z`) - 7 * DAY_MS).toISOString().slice(0, 10)
-}
-
-function toCount(value: number | string | null | undefined): number {
-  const n = typeof value === 'string' ? Number(value) : value ?? 0
-  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0
-}
-
-/** Pure: picks this week and last week out of the view rows and derives the trend. */
-export function summarizeNorthStar(rows: readonly NorthStarWeekRow[], now: Date): NorthStarSummary {
-  const thisWeekStart = isoWeekStartUtc(now)
-  const lastWeekStart = previousWeekStart(thisWeekStart)
-
-  let thisWeek = 0
-  let lastWeek = 0
-  for (const row of rows) {
-    const week = row.week_start?.slice(0, 10)
-    if (week === thisWeekStart) thisWeek = toCount(row.mastering_learners)
-    else if (week === lastWeekStart) lastWeek = toCount(row.mastering_learners)
+function summarize(now: Date, thisWeek: number, lastWeekToDate: number): NorthStarSummary {
+  const delta = thisWeek - lastWeekToDate
+  return {
+    thisWeekStart: isoWeekStartUtc(now),
+    lastWeekStart: isoWeekStartUtc(new Date(now.getTime() - WEEK_MS)),
+    thisWeek,
+    lastWeekToDate,
+    delta,
+    trendPct: lastWeekToDate > 0 ? Math.round((delta / lastWeekToDate) * 1000) / 10 : null,
   }
-
-  const delta = thisWeek - lastWeek
-  const trendPct = lastWeek > 0 ? Math.round((delta / lastWeek) * 1000) / 10 : null
-  return { thisWeekStart, lastWeekStart, thisWeek, lastWeek, delta, trendPct }
 }
 
-/** Reads the current and previous week from the view. Throws on a query error. */
-export async function computeNorthStar(now: Date = new Date()): Promise<NorthStarSummary> {
-  const thisWeekStart = isoWeekStartUtc(now)
-  const lastWeekStart = previousWeekStart(thisWeekStart)
-  const supabase = createServiceRoleClient()
-  const { data, error } = await supabase
-    .from('weekly_mastering_learners')
-    .select('week_start, mastering_learners')
-    .in('week_start', [lastWeekStart, thisWeekStart])
+/** The view's rule: a submitted capstone, or a lesson whose score is a JSON number of 70 or more. */
+function showsMastery({ event_name, properties }: MasteryEventRow): boolean {
+  if (event_name === 'capstone_submitted') return true
+  const score = properties && typeof properties === 'object' && !Array.isArray(properties) ? properties.score : null
+  return typeof score === 'number' && score >= MASTERY_SCORE
+}
 
-  if (error) throw new Error(`weekly_mastering_learners: ${error.message}`)
-  return summarizeNorthStar(data ?? [], now)
+/** Distinct mastering learners from the Monday of the week containing `until`, up to `until`. */
+async function countMasteringLearners(until: Date): Promise<number> {
+  const supabase = createServiceRoleClient()
+  const rows = await fetchAllRows<MasteryEventRow>((from, to) =>
+    supabase
+      .from('product_events')
+      .select('user_id, event_name, properties')
+      .in('event_name', ['lesson_completed', 'capstone_submitted'])
+      .gte('occurred_at', `${isoWeekStartUtc(until)}T00:00:00.000Z`)
+      .lte('occurred_at', until.toISOString())
+      .order('id')
+      .range(from, to)
+  )
+  return new Set(rows.flatMap((row) => (row.user_id && showsMastery(row) ? [row.user_id] : []))).size
+}
+
+async function computeNorthStar(now: Date): Promise<NorthStarSummary> {
+  const [thisWeek, lastWeekToDate] = await Promise.all([
+    countMasteringLearners(now),
+    countMasteringLearners(new Date(now.getTime() - WEEK_MS)),
+  ])
+  return summarize(now, thisWeek, lastWeekToDate)
 }
 
 /** Cached, never-throwing loader for the overview tile. */
 export async function loadNorthStar(now: Date = new Date()): Promise<NorthStarSlice> {
-  const thisWeekStart = isoWeekStartUtc(now)
   try {
-    const cached = cacheWithMaxAge(() => computeNorthStar(now), ['admin-dashboard', 'north-star', thisWeekStart], {
+    const cached = cacheWithMaxAge(() => computeNorthStar(now), ['admin-dashboard', 'north-star', isoWeekStartUtc(now)], {
       revalidate: NORTH_STAR_CACHE_SECONDS,
       tags: [ADMIN_CACHE_TAGS.dashboard],
     })
     return { ...(await cached()), failed: false }
   } catch (err) {
     console.warn('[north-star] loader failed:', err)
-    return { ...summarizeNorthStar([], now), failed: true }
+    return { ...summarize(now, 0, 0), failed: true }
   }
 }

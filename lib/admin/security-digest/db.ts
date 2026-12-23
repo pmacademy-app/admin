@@ -79,17 +79,22 @@ export const PAGE_SIZE = 1000
 /** Hard cap so a runaway table cannot make the job unbounded (50k rows). */
 export const MAX_PAGES = 50
 
-/** Reads every page of a query (PostgREST caps a response at its max-rows setting). */
+/**
+ * Reads every page of a query (PostgREST caps a response at its max-rows setting). The query must
+ * be ordered by something unique, or a page can repeat or miss rows. `complete` is false when the
+ * cap stopped the read, so the caller can say that rows are missing.
+ */
 export async function fetchAllPages<T>(
   table: string,
-  build: () => DigestQuery
-): Promise<T[]> {
+  build: () => DigestQuery,
+  maxPages = MAX_PAGES
+): Promise<{ rows: T[]; complete: boolean }> {
   const rows: T[] = []
-  for (let page = 0; page < MAX_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const from = page * PAGE_SIZE
     const batch = rowsOrThrow<T>(table, await build().range(from, from + PAGE_SIZE - 1))
     rows.push(...batch)
-    if (batch.length < PAGE_SIZE) break
+    if (batch.length < PAGE_SIZE) return { rows, complete: true }
   }
-  return rows
+  return { rows, complete: false }
 }

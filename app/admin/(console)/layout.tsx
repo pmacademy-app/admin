@@ -2,20 +2,11 @@ import React from 'react'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { createAuthenticatedServerClient, createServiceRoleClient } from '@/lib/supabase'
-import { isAdminUser } from '@/lib/admin/authorization'
+import { lookupAdminStatus } from '@/lib/admin/authorization'
 import { getServerUser } from '@/lib/auth'
 import { AdminConsoleService } from '@/lib/admin/service'
-import { getNewBuildersCount } from '@/lib/admin/builders-service'
 import { AdminConsoleShell } from '@/components/admin/shell/AdminConsoleShell'
-
-export const metadata = {
-  title: 'Admin Console',
-  description: 'Operational control center for Prodily administrators.',
-  robots: {
-    index: false,
-    follow: false,
-  },
-}
+import { parseSidebarState, SIDEBAR_COOKIE } from '@/components/admin/shell/sidebar-state'
 
 /**
  * Server-side authorization guard for every Admin Console page.
@@ -35,8 +26,10 @@ export default async function AdminConsoleLayout({ children }: { children: React
   const accessToken = cookieStore.get('sb-access-token')?.value
   const supabase = accessToken ? createAuthenticatedServerClient(accessToken) : createServiceRoleClient()
 
-  const authorized = await isAdminUser(supabase, user.id)
-  if (!authorized) {
+  const status = await lookupAdminStatus(supabase, user.id)
+  // Reaches app/error.tsx, which offers a retry: a failed read says nothing about this account.
+  if (status === 'unknown') throw new Error('Administrator access could not be checked')
+  if (status !== 'admin') {
     redirect('/admin/access-denied')
   }
 
@@ -45,35 +38,18 @@ export default async function AdminConsoleLayout({ children }: { children: React
     email: user.email || '',
   }
 
-  // Live shell context: sidebar attention badges + header status chip.
-  let attention: Record<string, number> | undefined
-  let attentionTotal = 0
-  let systemOnline = true
-  try {
-    // The Builders count never throws (0 when unreadable, e.g. before its migration runs).
-    const [ctx, newBuilders] = await Promise.all([
-      AdminConsoleService.getConsoleShellContext(),
-      getNewBuildersCount(),
-    ])
-    attention = {
-      '/admin/communications': ctx.attention.contactMessages + ctx.attention.failedEmails,
-      '/admin/moderation':
-        ctx.attention.pendingTestimonials + ctx.attention.pendingCapstones + ctx.attention.newFeedback,
-      '/admin/system': ctx.attention.systemErrors,
-      '/admin/builders': newBuilders,
-    }
-    attentionTotal = ctx.attentionTotal + newBuilders
-    systemOnline = ctx.systemOnline
-  } catch {
-    // Shell context is best-effort; fall back to no badges / online.
-  }
+  // Never throws: when a count cannot be read the shell shows what it has and says so.
+  const shell = await AdminConsoleService.getConsoleShellContext()
 
   return (
     <AdminConsoleShell
       user={adminUser}
-      attention={attention}
-      attentionTotal={attentionTotal}
-      systemOnline={systemOnline}
+      badges={shell.badges}
+      attentionItems={shell.attentionItems}
+      attentionIncomplete={shell.attentionIncomplete}
+      systemStatus={shell.systemStatus}
+      hiddenNav={shell.buildersAvailable ? [] : ['/admin/builders']}
+      sidebar={parseSidebarState(cookieStore.get(SIDEBAR_COOKIE)?.value)}
     >
       {children}
     </AdminConsoleShell>

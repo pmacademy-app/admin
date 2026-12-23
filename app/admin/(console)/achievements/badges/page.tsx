@@ -1,42 +1,29 @@
 import React from 'react'
-import { AchievementsService } from '@/lib/admin/achievements-service'
 import { BadgesWorkspace } from '@/components/admin/achievements/BadgesWorkspace'
+import { AchievementsService } from '@/lib/admin/achievements-service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/achievements/badges')
 
 interface AdminBadgesPageProps {
-  searchParams: Promise<{
-    search?: string
-    category?: string
-    sort?: string
-    sortDir?: string
-    badge?: string
-  }>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }
 
 export default async function AdminBadgesPage({ searchParams }: AdminBadgesPageProps) {
   const params = await searchParams
-  const search = params.search || ''
-  const category = params.category || null
-  const sortKey = params.sort === 'name' || params.sort === 'category' ? params.sort : 'awardCount'
-  const sortDir = params.sortDir === 'asc' ? 'asc' : 'desc'
+  const text = (name: string) => (typeof params[name] === 'string' ? params[name] : undefined)
+  const openKey = text('badge') || null
 
-  const [badgesResult, badgeDetail] = await Promise.all([
-    AchievementsService.getBadges(search, category, sortKey, sortDir),
-    params.badge ? AchievementsService.getBadgeDetail(params.badge) : Promise.resolve(null),
+  const [{ badges, kpis, failed }, badge] = await Promise.all([
+    AchievementsService.getBadges(
+      text('search'),
+      text('category') || null,
+      params.sort === 'name' ? 'name' : 'awardCount',
+      params.sortDir === 'asc' ? 'asc' : 'desc'
+    ),
+    openKey ? AchievementsService.getBadgeDetail(openKey) : null,
   ])
 
-  return (
-    <BadgesWorkspace
-      initialBadges={badgesResult.badges}
-      kpis={badgesResult.kpis}
-      loadFailed={badgesResult.failed}
-      initialSearch={search}
-      initialCategory={category}
-      initialSortKey={sortKey}
-      initialSortDir={sortDir}
-      selectedBadgeKey={params.badge || null}
-      selectedBadgeDetail={badgeDetail}
-    />
-  )
+  return <BadgesWorkspace badges={badges} kpis={kpis} loadFailed={failed} opened={{ key: openKey, badge }} />
 }

@@ -1,459 +1,286 @@
 'use client'
 
-import React, { useMemo, useRef, useState } from 'react'
-import Link from 'next/link'
+import * as React from 'react'
+import { useRouter } from 'next/navigation'
+import { FileText, Pause, Play, Send } from 'lucide-react'
+import { AdminSendTestEmailModal, type TestTarget } from '@/components/admin/communications/AdminSendTestEmailModal'
 import {
-  ArrowLeft,
-  Code2,
-  Eye,
-  Save,
-  Send,
-  Copy,
-  Check,
-  FileCode,
-  Info,
-  RotateCcw,
-  AlertTriangle,
-  PlusSquare,
-} from 'lucide-react'
-import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
-import { AdminSendTestEmailModal } from '@/components/admin/communications/AdminSendTestEmailModal'
+  checkTemplateText,
+  TemplateFields,
+  unknownNames,
+  type TemplateText,
+  type TemplateTextErrors,
+} from '@/components/admin/communications/TemplateFields'
+import { TemplatePauseDialog, type PauseTarget } from '@/components/admin/communications/TemplatePauseDialog'
+import { TemplateStatus } from '@/components/admin/communications/TemplateStatus'
+import { useUnsavedQuestion } from '@/components/admin/communications/use-unsaved-question'
 import { useAdminToast } from '@/components/admin/shell/admin-toast'
-import { cn } from '@/lib/utils'
-import { apiPatch, apiPost } from '@/lib/api/client'
+import { AdminAlert } from '@/components/admin/ui/AdminAlert'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
+import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
+import { AdminSection } from '@/components/admin/ui/AdminSection'
+import { useShowProblem } from '@/components/admin/ui/use-show-problem'
+import { apiPatch, type ApiResult } from '@/lib/api/client'
 import type { AdminTemplateDetail } from '@/lib/admin/communications-service'
-import { TEMPLATE_SAMPLE_VARIABLES, findUnknownVariables } from '@/lib/admin/template-variables'
 
-interface AdminTemplateEditorProps {
-  detail: AdminTemplateDetail
-  initialMode?: 'code' | 'preview'
+type SaveStatus = 'draft' | 'published'
+
+/** A stored text and which one it is. */
+interface StoredText extends TemplateText {
+  /** 0 is the built-in text. */
+  version: number
+  isDraft: boolean
 }
 
-type ActiveField = 'subject' | 'body'
+const storedText = (detail: AdminTemplateDetail): StoredText => ({
+  subject: detail.subjectLine,
+  html: detail.bodyHtml,
+  version: detail.hasCustomVersion ? detail.currentVersion : 0,
+  isDraft: detail.hasCustomVersion && detail.versionStatus === 'draft',
+})
 
-export function AdminTemplateEditor({ detail, initialMode = 'code' }: AdminTemplateEditorProps) {
+/** Someone else saved a newer version than the one that was open here. */
+const isRefusedAsOld = (result: ApiResult<unknown>) => !result.ok && result.error.code === 'CONTENT_CHANGED'
+
+/** Which text this is, compared with what learners get. */
+function describeVersion({ hasCustomVersion, versionStatus, currentVersion, ...template }: AdminTemplateDetail): string {
+  if (!hasCustomVersion) return 'The built-in text. Nobody has changed it yet.'
+  if (!template.sendable && !template.isCritical) return `Version ${currentVersion}. Nobody gets this text yet.`
+  return versionStatus === 'draft'
+    ? `Version ${currentVersion}, a draft. Learners still get the version published before it.`
+    : `Version ${currentVersion}, published. Learners get this text.`
+}
+
+/** Reads or changes one email. Sign-in emails are read only, because their links must keep working. */
+export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail }) {
+  const router = useRouter()
   const { toast } = useAdminToast()
-  const [mode, setMode] = useState<'code' | 'preview'>(initialMode)
-  const [subject, setSubject] = useState(detail.subjectLine)
-  const [body, setBody] = useState(detail.bodyHtml)
-  const [copiedVar, setCopiedVar] = useState<string | null>(null)
-  const [testOpen, setTestOpen] = useState(false)
-  const [currentVersion, setCurrentVersion] = useState(detail.currentVersion || 1)
-  const [versionStatus, setVersionStatus] = useState(detail.versionStatus || 'published')
+  const latest = storedText(detail)
+  /** What the text in the fields is based on. */
+  const [base, setBase] = React.useState(latest)
+  const [text, setText] = React.useState<TemplateText>({ subject: base.subject, html: base.html })
+  const [errors, setErrors] = React.useState<TemplateTextErrors>({})
+  const [saving, setSaving] = React.useState<SaveStatus | null>(null)
+  const [isPublishing, setIsPublishing] = React.useState(false)
+  const [testing, setTesting] = React.useState<TestTarget | null>(null)
+  const [pausing, setPausing] = React.useState<PauseTarget | null>(null)
+  const { formRef, showProblem } = useShowProblem()
+  const htmlRef = React.useRef<HTMLTextAreaElement>(null)
 
-  const subjectRef = useRef<HTMLInputElement>(null)
-  const bodyRef = useRef<HTMLTextAreaElement>(null)
-  const [lastFocusedField, setLastFocusedField] = useState<ActiveField>('body')
+  const isLocked = detail.isCritical
+  const isEdited = text.subject !== base.subject || text.html !== base.html
+  const isOutdated = latest.version > base.version
+  const unknown = unknownNames(text)
+  const { question } = useUnsavedQuestion(isEdited, {
+    title: 'Leave without saving?',
+    description: 'What you changed in this email will be lost.',
+    confirmLabel: 'Leave',
+  })
 
-  const knownVariableNames = useMemo(() => detail.variables.map((v) => v.name), [detail.variables])
-  const unknownInSubject = useMemo(
-    () => findUnknownVariables(subject, knownVariableNames),
-    [subject, knownVariableNames]
-  )
-  const unknownInBody = useMemo(
-    () => findUnknownVariables(body, knownVariableNames),
-    [body, knownVariableNames]
-  )
+  const openLatest = () => {
+    setBase(latest)
+    setText({ subject: latest.subject, html: latest.html })
+    setErrors({})
+  }
+  if (isOutdated && !isEdited) openLatest()
 
-  const previewDoc = useMemo(() => {
-    // Interpolate sample variables for live preview — same catalog used by
-    // the server-side preview/test-send routes, so this preview never drifts.
-    const rawContent = body || detail.bodyHtml || ''
-    let interpolated = rawContent
-    for (const [k, v] of Object.entries(TEMPLATE_SAMPLE_VARIABLES)) {
-      interpolated = interpolated.replace(new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`, 'g'), String(v))
-    }
-    return interpolated
-  }, [body, detail.bodyHtml])
-
-  const handleCopyVariable = async (name: string) => {
-    const token = `{{${name}}}`
-    try {
-      await navigator.clipboard.writeText(token)
-      setCopiedVar(name)
-      toast(`Copied {{${name}}}`, 'success')
-      setTimeout(() => setCopiedVar(null), 2000)
-    } catch {
-      toast('Could not copy to clipboard.', 'error')
-    }
+  /** The question about the newer version goes away with its buttons, so the keyboard moves on. */
+  const settleVersion = (choose: () => void) => () => {
+    choose()
+    htmlRef.current?.focus()
   }
 
-  const handleInsertVariable = (name: string) => {
-    const token = `{{${name}}}`
-    if (lastFocusedField === 'subject') {
-      const el = subjectRef.current
-      const start = el?.selectionStart ?? subject.length
-      const end = el?.selectionEnd ?? subject.length
-      const next = subject.slice(0, start) + token + subject.slice(end)
-      setSubject(next)
-      requestAnimationFrame(() => {
-        el?.focus()
-        el?.setSelectionRange(start + token.length, start + token.length)
-      })
-    } else {
-      const el = bodyRef.current
-      const start = el?.selectionStart ?? body.length
-      const end = el?.selectionEnd ?? body.length
-      const next = body.slice(0, start) + token + body.slice(end)
-      setBody(next)
-      requestAnimationFrame(() => {
-        el?.focus()
-        el?.setSelectionRange(start + token.length, start + token.length)
-      })
-    }
-    toast(`Inserted {{${name}}}`, 'success')
+  const isComplete = () => {
+    const found = checkTemplateText(text)
+    setErrors(found)
+    if (Object.keys(found).length === 0) return true
+    showProblem()
+    return false
   }
 
-  const [isSaving, setIsSaving] = useState(false)
-  const [isPublishing, setIsPublishing] = useState(false)
-  const [isTogglingPause, setIsTogglingPause] = useState(false)
-  const [isPaused, setIsPaused] = useState(Boolean(detail.isPaused))
-
-  const handleReset = () => {
-    setSubject(detail.subjectLine)
-    setBody(detail.bodyHtml)
-    toast('Restored the original template source.', 'info')
+  const save = async (status: SaveStatus) => {
+    setSaving(status)
+    const result = await apiPatch<{
+      message: string
+      data: { subject_line: string; body_html: string; version: number }
+    }>(`/api/admin/notifications/templates/${encodeURIComponent(detail.key)}`, {
+      subjectLine: text.subject.trim(),
+      bodyHtml: text.html,
+      status,
+      expectedVersion: base.version,
+    })
+    setSaving(null)
+    if (result.ok) {
+      const { subject_line: subject, body_html: html, version } = result.data.data
+      setBase({ subject, html, version, isDraft: status === 'draft' })
+      // The server cleans the HTML, so what is stored can differ from what was typed. A field that
+      // changed while it was being saved keeps the newer text.
+      setText((current) => ({
+        subject: current.subject === text.subject ? subject : current.subject,
+        html: current.html === text.html ? html : current.html,
+      }))
+      toast(result.data.message, 'success')
+      router.refresh()
+    } else if (isRefusedAsOld(result)) {
+      // Brings the newer version, which the page then offers.
+      router.refresh()
+    }
+    return result
   }
 
-  const handleSaveDraft = async () => {
-    setIsSaving(true)
-    try {
-      const result = await apiPatch<{
-        success?: boolean
-        data?: { version: number }
-        message?: string
-        error?: string
-      }>(`/api/admin/notifications/templates/${encodeURIComponent(detail.key)}`, {
-        subjectLine: subject,
-        bodyHtml: body,
-        bodyText: body.replace(/<[^>]+>/g, ''),
-        status: 'draft',
-      })
-
-      if (!result.ok || result.data.error) {
-        const errorMsg = !result.ok ? result.error.message : result.data.error!
-        throw new Error(errorMsg)
-      }
-
-      if (result.data.data?.version) setCurrentVersion(result.data.data.version)
-      setVersionStatus('draft')
-      toast(result.data.message || 'Draft saved successfully.', 'success')
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Save draft failed', 'error')
-    } finally {
-      setIsSaving(false)
-    }
+  const saveDraft = async () => {
+    if (!isComplete()) return
+    const result = await save('draft')
+    if (!result.ok) toast(result.error.message, 'error')
   }
 
-  const handlePublish = async () => {
-    setIsPublishing(true)
-    try {
-      const result = await apiPatch<{
-        success?: boolean
-        data?: { version: number }
-        message?: string
-        error?: string
-      }>(`/api/admin/notifications/templates/${encodeURIComponent(detail.key)}`, {
-        subjectLine: subject,
-        bodyHtml: body,
-        bodyText: body.replace(/<[^>]+>/g, ''),
-        status: 'published',
-      })
-
-      if (!result.ok || result.data.error) {
-        const errorMsg = !result.ok ? result.error.message : result.data.error!
-        throw new Error(errorMsg)
-      }
-
-      if (result.data.data?.version) setCurrentVersion(result.data.data.version)
-      setVersionStatus('published')
-      toast(result.data.message || 'Template version published to production.', 'success')
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Publish failed', 'error')
-    } finally {
-      setIsPublishing(false)
-    }
-  }
-
-  const handleTogglePause = async () => {
-    if (detail.isCritical) {
-      toast('Critical authentication templates cannot be paused.', 'error')
-      return
-    }
-
-    setIsTogglingPause(true)
-    try {
-      const targetPause = !isPaused
-      const result = await apiPost<{
-        success?: boolean
-        message?: string
-        error?: string
-      }>(`/api/admin/notifications/templates/${encodeURIComponent(detail.key)}/toggle-pause`, {
-        paused: targetPause,
-      })
-
-      if (!result.ok || result.data.error) {
-        const errorMsg = !result.ok ? result.error.message : result.data.error!
-        throw new Error(errorMsg)
-      }
-
-      setIsPaused(targetPause)
-      toast(result.data.message || `Template ${targetPause ? 'paused' : 'resumed'}.`, 'success')
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Failed to update pause state', 'error')
-    } finally {
-      setIsTogglingPause(false)
-    }
+  const publish = async () => {
+    const result = await save('published')
+    if (result.ok || !isRefusedAsOld(result)) return result
+    // Closes the dialog: what to do about the newer version is asked on the page.
+    toast(result.error.message, 'error')
+    return null
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-admin-border pb-5">
-        <div className="space-y-1.5">
-          <Link
-            href="/admin/communications?tab=templates"
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-admin-fg-muted hover:text-admin-fg transition-colors"
-          >
-            <ArrowLeft className="w-3 h-3" /> Back to templates
-          </Link>
-          <h1 className="text-2xl font-bold text-admin-fg tracking-tight flex items-center gap-2.5">
-            <span className="p-1.5 rounded-lg bg-admin-accent-soft border border-admin-accent/25">
-              <FileCode className="w-5 h-5 text-admin-accent" />
-            </span>
-            <span>{detail.name}</span>
-          </h1>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-mono text-[11px] text-admin-accent font-semibold">{detail.key}</span>
-            <span className="px-2 py-0.5 rounded bg-admin-surface-raised text-admin-fg-muted font-mono text-[10px] border border-admin-border uppercase tracking-wider">
-              {detail.category}
-            </span>
-            <span className="px-2 py-0.5 rounded bg-admin-accent/10 text-admin-accent font-mono text-[10px] border border-admin-accent/20">
-              v{currentVersion} ({versionStatus})
-            </span>
-            {isPaused ? (
-              <AdminStatusBadge status="archived" label="Paused" />
-            ) : detail.isDeferred ? (
-              <AdminStatusBadge status="archived" label="Deferred" />
-            ) : detail.isCritical ? (
-              <AdminStatusBadge status="healthy" label="Always On" />
-            ) : (
-              <AdminStatusBadge status="published" label="Active" />
+    <div ref={formRef} className="space-y-6">
+      <AdminPageHeader
+        title={detail.name}
+        description={detail.trigger}
+        icon={FileText}
+        actions={
+          <>
+            <AdminButton
+              icon={Send}
+              onClick={() => setTesting({ templateKey: detail.key, name: detail.name, draft: isLocked ? undefined : text })}
+            >
+              Send test
+            </AdminButton>
+            {detail.sendable && !isLocked && (
+              <AdminButton
+                icon={detail.isPaused ? Play : Pause}
+                onClick={() =>
+                  setPausing({ key: detail.key, name: detail.name, isPaused: Boolean(detail.isPaused) })
+                }
+              >
+                {detail.isPaused ? 'Resume' : 'Pause'}
+              </AdminButton>
             )}
-          </div>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          {!detail.isCritical && (
-            <button
-              type="button"
-              disabled={isTogglingPause}
-              onClick={handleTogglePause}
-              className="px-3 py-2 rounded-lg border border-admin-border text-xs font-semibold text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {isPaused ? 'Resume Notification' : 'Pause Notification'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleReset}
-            className="px-3 py-2 rounded-lg border border-admin-border text-xs font-semibold text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" /> Reset
-          </button>
-          <button
-            type="button"
-            onClick={() => setTestOpen(true)}
-            className="px-3 py-2 rounded-lg border border-admin-border text-xs font-semibold text-admin-fg hover:bg-admin-surface-raised transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5 text-admin-accent" /> Send Test
-          </button>
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={handleSaveDraft}
-            className="px-3 py-2 rounded-lg border border-admin-accent/30 bg-admin-surface hover:bg-admin-surface-raised text-admin-fg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <Save className="w-3.5 h-3.5 text-admin-fg-muted" /> {isSaving ? 'Saving…' : 'Save Draft'}
-          </button>
-          <button
-            type="button"
-            disabled={isPublishing}
-            onClick={handlePublish}
-            className="px-3.5 py-2 rounded-lg bg-admin-accent hover:bg-admin-accent/90 text-admin-accent-fg text-xs font-bold transition-colors inline-flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-50"
-          >
-            <Save className="w-3.5 h-3.5" /> {isPublishing ? 'Publishing…' : 'Publish Version'}
-          </button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_280px] gap-6">
-        {/* Editor column */}
-        <div className="space-y-5 min-w-0">
-          {/* Subject */}
-          <div className="space-y-2">
-            <label htmlFor="template-subject" className="block text-xs font-bold text-admin-fg uppercase tracking-wider">
-              Subject
-            </label>
-            <input
-              id="template-subject"
-              ref={subjectRef}
-              type="text"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              onFocus={() => setLastFocusedField('subject')}
-              className="w-full px-3 py-2.5 text-sm rounded-xl border border-admin-border bg-admin-surface text-admin-fg placeholder:text-admin-fg-subtle focus:outline-none focus:ring-2 focus:ring-admin-accent"
-            />
-            {unknownInSubject.length > 0 && (
-              <p className="flex items-center gap-1.5 text-[11px] text-admin-warning">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                Unrecognized variable{unknownInSubject.length > 1 ? 's' : ''}:{' '}
-                {unknownInSubject.map((n) => `{{${n}}}`).join(', ')}
-              </p>
-            )}
-          </div>
-
-          {/* Mode toggle */}
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-admin-bg/60 border border-admin-border w-fit" role="tablist" aria-label="Editor mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'code'}
-              onClick={() => setMode('code')}
-              className={cn(
-                'px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
-                mode === 'code'
-                  ? 'bg-admin-accent text-admin-accent-contrast'
-                  : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
-              )}
-            >
-              <Code2 className="w-3.5 h-3.5" /> Code
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'preview'}
-              onClick={() => setMode('preview')}
-              className={cn(
-                'px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
-                mode === 'preview'
-                  ? 'bg-admin-accent text-admin-accent-contrast'
-                  : 'text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised'
-              )}
-            >
-              <Eye className="w-3.5 h-3.5" /> Preview
-            </button>
-          </div>
-
-          {/* Body editor / preview */}
-          {mode === 'code' ? (
-            <div className="space-y-2">
-              <label htmlFor="template-body" className="block text-xs font-bold text-admin-fg uppercase tracking-wider">
-                Email Body (HTML)
-              </label>
-              <textarea
-                id="template-body"
-                ref={bodyRef}
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                onFocus={() => setLastFocusedField('body')}
-                spellCheck={false}
-                rows={26}
-                className="w-full p-4 rounded-xl border border-admin-border bg-admin-bg text-admin-fg font-mono text-[11px] leading-relaxed focus:outline-none focus:ring-2 focus:ring-admin-accent resize-y"
-              />
-              {unknownInBody.length > 0 && (
-                <p className="flex items-center gap-1.5 text-[11px] text-admin-warning">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  Unrecognized variable{unknownInBody.length > 1 ? 's' : ''}:{' '}
-                  {unknownInBody.map((n) => `{{${n}}}`).join(', ')}: this won&apos;t be replaced when sent.
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-bold text-admin-fg uppercase tracking-wider">
-                  Live Preview
-                </label>
-                <span className="text-[11px] font-mono text-admin-fg-muted">{subject}</span>
-              </div>
-              <div className="rounded-xl border border-admin-border overflow-hidden bg-white">
-                <iframe
-                  title={`Preview of ${detail.key}`}
-                  srcDoc={previewDoc}
-                  sandbox=""
-                  className="w-full h-[560px] bg-white"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="p-3 rounded-xl bg-admin-info-soft border border-admin-info/25 flex items-start gap-2.5">
-            <Info className="w-4 h-4 text-admin-info shrink-0 mt-0.5" />
-            <p className="text-[11px] text-admin-fg leading-relaxed">
-              Templates support <strong>Save Draft</strong> and <strong>Publish Version</strong>. Published versions become active in production delivery with variable interpolation. Test Send dispatches the exact live editor content.
-            </p>
-          </div>
-        </div>
-
-        {/* Variables panel */}
-        <aside className="space-y-3">
-          <div className="p-4 rounded-xl bg-admin-surface border border-admin-border shadow-xl">
-            <h2 className="text-xs font-bold text-admin-fg uppercase tracking-wider mb-3">Available Variables</h2>
-            <p className="text-[11px] text-admin-fg-muted mb-3">
-              Use <code className="font-mono text-admin-accent">{'{{variableName}}'}</code> syntax. Click{' '}
-              <PlusSquare className="w-3 h-3 inline -mt-0.5 text-admin-accent" /> to insert at your cursor in the last
-              focused field ({lastFocusedField === 'subject' ? 'Subject' : 'Body'}), or{' '}
-              <Copy className="w-3 h-3 inline -mt-0.5" /> to copy.
-            </p>
-            <ul className="space-y-1.5 max-h-[480px] overflow-y-auto pr-1">
-              {detail.variables.map((v) => (
-                <li key={v.name}>
-                  <div className="w-full text-left p-2 rounded-lg bg-admin-bg/60 border border-admin-border hover:border-admin-accent/40 hover:bg-admin-surface-raised transition-colors group">
-                    <span className="flex items-center justify-between gap-2">
-                      <code className="font-mono text-[11px] text-admin-accent font-semibold truncate">{`{{${v.name}}}`}</code>
-                      <span className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleInsertVariable(v.name)}
-                          title={`Insert {{${v.name}}} at cursor`}
-                          aria-label={`Insert {{${v.name}}} at cursor`}
-                          className="p-1 rounded hover:bg-admin-surface text-admin-fg-subtle hover:text-admin-accent transition-colors cursor-pointer"
-                        >
-                          <PlusSquare className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyVariable(v.name)}
-                          title={`Copy {{${v.name}}}`}
-                          aria-label={`Copy {{${v.name}}}`}
-                          className="p-1 rounded hover:bg-admin-surface text-admin-fg-subtle hover:text-admin-fg transition-colors cursor-pointer"
-                        >
-                          {copiedVar === v.name ? (
-                            <Check className="w-3.5 h-3.5 text-admin-success" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </span>
-                    </span>
-                    <span className="block text-[10px] text-admin-fg-muted mt-0.5 truncate">{v.description}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </aside>
-      </div>
-
-      <AdminSendTestEmailModal
-        open={testOpen}
-        onClose={() => setTestOpen(false)}
-        templateKey={detail.key}
-        templateName={detail.name}
-        subjectLine={subject}
-        bodyHtml={body}
-        bodyText={body.replace(/<[^>]+>/g, '')}
+          </>
+        }
       />
+
+      {isLocked && (
+        <AdminAlert
+          variant="info"
+          title="Read only"
+          description="People need this email to get into their account, so it cannot be changed or paused here."
+        />
+      )}
+      {!detail.sendable && !isLocked && (
+        <AdminAlert
+          variant="warning"
+          title={detail.notSendableReason ?? 'This template cannot be sent yet.'}
+          description="You can still change the text and test it. Nobody gets it, and it cannot be picked for a broadcast."
+        />
+      )}
+      {detail.isPaused && detail.sendable && (
+        <AdminAlert variant="warning" title="This email is paused" description="Nobody gets it until you resume it." />
+      )}
+      {isOutdated && (
+        <AdminAlert
+          variant="warning"
+          announce
+          title="There is a newer version of this email"
+          description={`Someone saved version ${latest.version} after you opened this page, so your text is not saved. Loading that version replaces your text. If you keep yours, you can save it as the next version.`}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <AdminButton size="sm" onClick={settleVersion(openLatest)}>
+                Load the newer version
+              </AdminButton>
+              <AdminButton size="sm" variant="ghost" onClick={settleVersion(() => setBase(latest))}>
+                Keep my text
+              </AdminButton>
+            </div>
+          }
+        />
+      )}
+
+      <AdminSection
+        title="Text"
+        description={describeVersion(detail)}
+        meta={<TemplateStatus template={detail} />}
+        actions={
+          !isLocked && (
+            <>
+              <AdminButton
+                size="sm"
+                variant="ghost"
+                keepsFocus
+                disabled={!isEdited || saving !== null}
+                onClick={() => {
+                  setText({ subject: base.subject, html: base.html })
+                  setErrors({})
+                }}
+              >
+                Undo changes
+              </AdminButton>
+              <AdminButton
+                size="sm"
+                busy={saving === 'draft'}
+                keepsFocus
+                disabled={!isEdited || saving !== null}
+                onClick={() => void saveDraft()}
+              >
+                Save draft
+              </AdminButton>
+              <AdminButton
+                size="sm"
+                variant="primary"
+                keepsFocus
+                disabled={(!isEdited && !base.isDraft) || saving !== null}
+                onClick={() => isComplete() && setIsPublishing(true)}
+              >
+                Publish
+              </AdminButton>
+            </>
+          )
+        }
+      >
+        <TemplateFields text={text} onChange={setText} errors={errors} readOnly={isLocked} htmlRef={htmlRef} wide />
+      </AdminSection>
+
+      <AdminSendTestEmailModal target={testing} onClose={() => setTesting(null)} />
+      <TemplatePauseDialog
+        target={pausing}
+        onClose={() => setPausing(null)}
+        onDone={(message) => {
+          toast(message, 'success')
+          router.refresh()
+        }}
+      />
+      <AdminConfirmDialog
+        open={isPublishing}
+        onOpenChange={setIsPublishing}
+        title={`Publish “${detail.name}”?`}
+        description={
+          detail.sendable
+            ? 'Everyone who gets this email from now on gets this text. Emails that already went out stay as they are.'
+            : 'This becomes the current text. Nobody gets it until the learner site can send this template.'
+        }
+        confirmLabel="Publish"
+        onConfirm={publish}
+      >
+        {unknown.length > 0 && (
+          <AdminAlert
+            variant="warning"
+            title={`Nothing fills in ${unknown.map((name) => `{{${name}}}`).join(', ')}`}
+            description="Learners could see an empty space there, or the email could fail. Check the spelling first."
+          />
+        )}
+      </AdminConfirmDialog>
+      {question}
     </div>
   )
 }

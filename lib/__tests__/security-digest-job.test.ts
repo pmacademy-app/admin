@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+import { CappedDb } from './helpers/capped-db-fake'
 import { SupabaseFake } from './helpers/supabase-fake'
 import { collectDayData } from '@/lib/admin/security-digest/collect'
 import { asDigestDb } from '@/lib/admin/security-digest/db'
@@ -101,6 +102,63 @@ describe('collectDayData', () => {
     expect(data.events).toEqual([])
     expect(data.baseline).toHaveLength(7)
   })
+
+  describe('on a day with more rows than one read returns', () => {
+    const at = (i: number) => new Date(Date.parse('2026-11-18T00:00:00.000Z') + i).toISOString()
+    const audit = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `a${i}`,
+        action: `action-${i}`,
+        target_resource: 'x',
+        target_id: null,
+        admin_email: 'a@b.co',
+        created_at: at(Math.floor(i / 5)),
+      }))
+    const errors = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `e${i}`,
+        severity: 'error',
+        category: 'db',
+        fingerprint: `fp-${i % 20}`,
+        first_seen_at: '2026-11-01T00:00:00.000Z',
+        timestamp: at(i),
+        details: null,
+      }))
+    const db = (tables: Record<string, Record<string, unknown>[]>) =>
+      new CappedDb({ security_event_counts: [], admin_audit_logs: [], system_errors: [], users: [], ...tables })
+
+    it('reads every audit row and error once', async () => {
+      const data = await collectDayData(asDigestDb(db({ admin_audit_logs: audit(1500), system_errors: errors(2500) })), DAY, {
+        timezone: 'Asia/Kolkata',
+      })
+      expect(new Set(data.audit.map((entry) => entry.action)).size).toBe(1500)
+      expect(data.audit).toHaveLength(1500)
+      expect(data.errors.total).toBe(2500)
+      expect(data.dataGaps).toEqual([])
+    })
+
+    it('says which source was cut short when there is too much to read', async () => {
+      const data = await collectDayData(asDigestDb(db({ admin_audit_logs: audit(6000) })), DAY, { timezone: 'Asia/Kolkata', maxPages: 5 })
+      expect(data.audit).toHaveLength(5000)
+      expect(data.dataGaps).toEqual(['admin_audit_logs'])
+    })
+
+    it('does not call an old error new because another one filled the read', async () => {
+      const old = (fingerprint: string, count: number) =>
+        Array.from({ length: count }, (_, i) => ({ ...errors(1)[0], id: `${fingerprint}-${i}`, fingerprint, timestamp: '2026-11-02T00:00:00.000Z' }))
+      const quiet = Array.from({ length: 12 }, (_, i) => `fp-quiet-${i}`)
+      const today = ['fp-loud', ...quiet].map((fingerprint) => ({
+        ...errors(1)[0],
+        id: `today-${fingerprint}`,
+        fingerprint,
+        first_seen_at: '2026-11-18T01:00:00.000Z',
+        timestamp: '2026-11-18T01:00:00.000Z',
+      }))
+      const rows = [...old('fp-loud', 3000), ...quiet.flatMap((fingerprint) => old(fingerprint, 1)), ...today]
+      const data = await collectDayData(asDigestDb(db({ system_errors: rows })), DAY, { timezone: 'Asia/Kolkata' })
+      expect(data.errors.newFingerprints).toBe(0)
+    })
+  })
 })
 
 describe('runSecurityDigest', () => {
@@ -156,6 +214,45 @@ describe('runSecurityDigest', () => {
     const forced = await runSecurityDigest(deps(), { day: DAY, trigger: 'admin', force: true })
     expect(forced).toMatchObject({ webhook: 'sent', notified: 'sent' })
     expect(deliver).toHaveBeenCalledTimes(2)
+  })
+
+  describe('a run started by an admin before the nightly one', () => {
+    const today = '2026-11-20'
+    const nightly = () => runSecurityDigest(deps({ now: () => new Date('2026-11-20T19:30:00.000Z') }), { trigger: 'cron' })
+
+    it('saves the summary without sending, so the nightly run still alerts', async () => {
+      fake.seed('security_event_counts', [event(today, 'admin_login_rate_limited', 1)])
+      expect(await runSecurityDigest(deps(), { day: today, trigger: 'admin' })).toMatchObject({
+        severity: 'high',
+        webhook: 'skipped_manual_run',
+        notified: 'skipped_manual_run',
+      })
+      expect(deliver).not.toHaveBeenCalled()
+      expect(notifyAdmins).not.toHaveBeenCalled()
+      expect(fake.getTableRows('security_digests')).toHaveLength(1)
+
+      expect(await nightly()).toMatchObject({ day: today, webhook: 'sent', notified: 'sent' })
+    })
+
+    it('does not count an alert the admin chose to send as the nightly one', async () => {
+      fake.seed('security_event_counts', [event(today, 'admin_login_rate_limited', 1)])
+      await runSecurityDigest(deps(), { day: today, trigger: 'admin', force: true })
+      expect(await nightly()).toMatchObject({ webhook: 'sent', notified: 'sent' })
+
+      const [byHand, byNight] = notifyAdmins.mock.calls.map(([input]) => input.key)
+      expect(byHand).not.toBe(byNight)
+    })
+  })
+
+  it('does not report an all-clear for a day it could not read in full', async () => {
+    fake.forceError('system_errors', Object.assign(new Error('boom'), { code: '57014' }))
+    expect(await runSecurityDigest(deps(), { day: DAY, trigger: 'cron' })).toMatchObject({
+      severity: 'none',
+      headline: `No findings for ${DAY}, but some data could not be read.`,
+      webhook: 'sent',
+      dataGaps: ['system_errors'],
+    })
+    expect(deliver.mock.calls[0][0].text).toContain('Incomplete data from: system_errors')
   })
 
   it('retries delivery on the next run when the webhook failed', async () => {

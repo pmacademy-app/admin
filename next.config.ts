@@ -18,31 +18,25 @@ function supabaseOrigin(): URL | null {
 const supabase = supabaseOrigin()
 
 /**
- * Content-Security-Policy, the web repo's builder trimmed for the admin host: no Google
- * Analytics, Tag Manager or Turnstile (the admin login has no CAPTCHA). Vercel Web Analytics
- * posts to same-origin /_vercel, so 'self' covers it. 'unsafe-eval' is development only.
+ * Content-Security-Policy for the admin host. The browser talks to this site only: every
+ * database and provider call is made by the server, and fonts are self-hosted by next/font.
+ * Images stay open to https because avatars, uploads and email previews come from many hosts.
+ * 'unsafe-eval' and the extra connections are for hot reload, in development only.
  */
 function contentSecurityPolicy(): string {
-  const supabaseConnect = supabase
-    ? [supabase.origin, `${supabase.protocol === 'https:' ? 'wss' : 'ws'}://${supabase.host}`]
-    : ['https://*.supabase.co', 'wss://*.supabase.co', 'https://*.supabase.in', 'wss://*.supabase.in']
   const devConnect = isProduction ? [] : ['ws:', 'http://localhost:*', 'http://127.0.0.1:*']
 
   const directives: Record<string, string[]> = {
     'default-src': ["'self'"],
-    'script-src': [
-      "'self'",
-      "'unsafe-inline'",
-      ...(isProduction ? [] : ["'unsafe-eval'", 'https://va.vercel-scripts.com']),
-    ],
-    'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+    'script-src': ["'self'", "'unsafe-inline'", ...(isProduction ? [] : ["'unsafe-eval'"])],
+    'style-src': ["'self'", "'unsafe-inline'"],
     'img-src': ["'self'", 'data:', 'blob:', 'https:'],
-    'font-src': ["'self'", 'data:', 'https://fonts.gstatic.com'],
+    'font-src': ["'self'", 'data:'],
     // Email template previews render in a srcdoc iframe.
     'frame-src': ["'self'"],
-    'connect-src': ["'self'", ...supabaseConnect, ...devConnect],
+    'connect-src': ["'self'", ...devConnect],
     'object-src': ["'none'"],
-    'base-uri': ["'self'"],
+    'base-uri': ["'none'"],
     'form-action': ["'self'"],
     'frame-ancestors': ["'none'"],
   }
@@ -77,6 +71,8 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA:
       process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA || '',
+    // Lets client components build the same learner links as the server (lib/brand.ts).
+    NEXT_PUBLIC_LEARNER_SITE_URL: process.env.LEARNER_SITE_URL || '',
   },
 
   // React Compiler: automatic memoization of client components (babel-plugin-react-compiler).

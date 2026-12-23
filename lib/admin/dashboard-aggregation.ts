@@ -4,14 +4,15 @@ import type {
   AdminFunnelStage,
   AdminTimeSeriesPoint,
 } from './types'
+import { getAdminTimezone } from './security-digest/time'
 
 /**
  * Pure aggregation helpers for the Phase 2 Admin Dashboard.
  *
  * These functions contain NO database access — they transform raw row arrays
  * into dashboard-ready shapes so the math can be unit-tested in isolation.
- * The service layer (`AdminConsoleService`) is responsible for fetching the
- * raw rows; every date bucketing, funnel conversion, and trend delta lives here.
+ * The service layer is responsible for fetching the raw rows; every date bucketing,
+ * funnel conversion, and trend delta lives here.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -21,10 +22,11 @@ const DAY_MS = 24 * 60 * 60 * 1000
  *
  * Windows and buckets must agree on the same calendar days — mixing local-time
  * windows with UTC bucketing silently drops/duplicates data around midnight.
- * Defaults to the server's local timezone (overridable via ADMIN_TIMEZONE).
+ * ADMIN_TIMEZONE overrides it; the default is Asia/Kolkata, the same zone the security
+ * summary and every date shown in the console use. It used to be the server's own zone, which
+ * is UTC on Vercel, so "today" started at 5:30 AM for the people reading the dashboard.
  */
-export const DASHBOARD_TIME_ZONE: string =
-  process.env.ADMIN_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+export const DASHBOARD_TIME_ZONE: string = getAdminTimezone()
 
 interface TzParts {
   year: number
@@ -35,9 +37,13 @@ interface TzParts {
   second: number
 }
 
-/** Wall-clock fields of a Date instant in `timeZone`. */
-function tzPartsOf(date: Date, timeZone: string): TzParts {
-  const parts = new Intl.DateTimeFormat('en-US', {
+const wallClocks = new Map<string, Intl.DateTimeFormat>()
+
+/** One formatter per zone: making one costs far more than using it, and a chart formats every row's date. */
+function wallClockOf(timeZone: string): Intl.DateTimeFormat {
+  const known = wallClocks.get(timeZone)
+  if (known) return known
+  const wallClock = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
@@ -46,7 +52,14 @@ function tzPartsOf(date: Date, timeZone: string): TzParts {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
-  }).formatToParts(date)
+  })
+  wallClocks.set(timeZone, wallClock)
+  return wallClock
+}
+
+/** Wall-clock fields of a Date instant in `timeZone`. */
+function tzPartsOf(date: Date, timeZone: string): TzParts {
+  const parts = wallClockOf(timeZone).formatToParts(date)
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
   let hour = get('hour')
   if (hour === 24) hour = 0 // some engines emit '24' for midnight with hour12:false
@@ -77,6 +90,25 @@ export function toDateKey(date: Date, timeZone: string = DASHBOARD_TIME_ZONE): s
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
+const QUARTER_HOUR_MS = 15 * 60 * 1000
+
+/**
+ * `toDateKey` for the dates of many rows. A day starts on a quarter hour in every zone, so the
+ * rows of one quarter hour share a key and the slow time zone lookup runs once for all of them.
+ */
+export function dateKeyReader(timeZone: string = DASHBOARD_TIME_ZONE): (date: string | Date) => string {
+  const keys = new Map<number, string>()
+  return (value) => {
+    const date = new Date(value)
+    const quarterHour = Math.floor(date.getTime() / QUARTER_HOUR_MS)
+    const known = keys.get(quarterHour)
+    if (known) return known
+    const key = toDateKey(date, timeZone)
+    keys.set(quarterHour, key)
+    return key
+  }
+}
+
 /** Local start of the calendar day containing `date`, in `timeZone`. */
 export function startOfDay(date: Date, timeZone: string = DASHBOARD_TIME_ZONE): Date {
   const p = tzPartsOf(date, timeZone)
@@ -93,11 +125,22 @@ export function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * DAY_MS)
 }
 
+/**
+ * When "the last N days" began: whole calendar days, today included. Every list and number that
+ * says "last N days" starts here, so two pages never disagree about the same people.
+ */
+export function startOfLastDays(days: number, timeZone: string = DASHBOARD_TIME_ZONE): Date {
+  return addDays(startOfDay(new Date(), timeZone), -(days - 1))
+}
+
 /** Parses a YYYY-MM-DD key as local midnight in `timeZone`. */
 export function parseLocalDateKey(key: string, timeZone: string = DASHBOARD_TIME_ZONE): Date {
   const [year, month, day] = key.split('-').map(Number)
   return instantFromTzParts({ year, month, day, hour: 0, minute: 0, second: 0 }, timeZone)
 }
+
+/** No learner is older than this. It keeps a mistyped year from asking for thousands of years of days. */
+export const EARLIEST_DAY = '2020-01-01'
 
 /**
  * Resolves a range preset (plus optional custom bounds) into an inclusive window.
@@ -105,6 +148,10 @@ export function parseLocalDateKey(key: string, timeZone: string = DASHBOARD_TIME
  * Windows are computed in `timeZone` calendar days and are end-inclusive:
  * `custom` from=2026-08-01 to=2026-08-05 covers the entire local day of Aug 5,
  * and an inverted custom range (from > to) is normalized by swapping bounds.
+ *
+ * No window ends after now. A custom range that reaches into today or later stops at this
+ * moment, like the presets, so it is compared with the same hours of the earlier days. One that
+ * has not begun has nothing to show and is answered with the last 30 days.
  */
 export function resolveRange(
   key: AdminDateRangeKey,
@@ -127,7 +174,7 @@ export function resolveRange(
     case '90d': {
       const days = key === '7d' ? 7 : key === '30d' ? 30 : 90
       end = now
-      start = addDays(startOfDay(now, timeZone), -(days - 1))
+      start = startOfLastDays(days, timeZone)
       break
     }
     case 'custom':
@@ -141,13 +188,17 @@ export function resolveRange(
         const toDay = parseLocalDateKey(to, timeZone)
         const earlier = fromDay.getTime() <= toDay.getTime() ? fromDay : toDay
         const later = fromDay.getTime() <= toDay.getTime() ? toDay : fromDay
-        start = earlier
-        end = endOfDay(later, timeZone)
-      } else {
-        // Missing/invalid custom bounds → fall back to the last 30 calendar days.
-        end = now
-        start = addDays(startOfDay(now, timeZone), -29)
+        const firstDay = parseLocalDateKey(EARLIEST_DAY, timeZone)
+        if (earlier.getTime() <= now.getTime() && later.getTime() >= firstDay.getTime()) {
+          const lastDayEnd = endOfDay(later, timeZone)
+          start = earlier.getTime() > firstDay.getTime() ? earlier : firstDay
+          end = lastDayEnd.getTime() < now.getTime() ? lastDayEnd : now
+          break
+        }
       }
+      // No bounds, or a range before the first learner or after today: the last 30 calendar days.
+      end = now
+      start = startOfLastDays(30, timeZone)
       break
     }
   }
@@ -171,6 +222,21 @@ export function eachDay(range: AdminDateRange): Date[] {
   return days
 }
 
+/**
+ * The window a range is compared with: the same number of calendar days, moved back by that
+ * many whole days. When the last day is still running it is compared with the same hours of the
+ * earlier day, not with a full day.
+ */
+export function previousRange(range: AdminDateRange): { start: Date; end: Date } {
+  const days = eachDay(range).length
+  return { start: addDays(range.start, -days), end: addDays(range.end, -days) }
+}
+
+/** Marks the chart point of the day that is still running, so it is not read as a drop. */
+export function inProgressFlag(dayKey: string, range: AdminDateRange): { inProgress?: true } {
+  return dayKey === toDateKey(new Date(), range.timeZone) ? { inProgress: true } : {}
+}
+
 /** Counts rows per day key. `getDate` extracts the timestamp from a row. */
 export function countByDay<T>(
   rows: T[],
@@ -179,10 +245,11 @@ export function countByDay<T>(
 ): Map<string, number> {
   const counts = new Map<string, number>()
   for (const day of eachDay(range)) counts.set(toDateKey(day, range.timeZone), 0)
+  const keyOf = dateKeyReader(range.timeZone)
   for (const row of rows) {
     const raw = getDate(row)
     if (!raw) continue
-    const key = toDateKey(new Date(raw), range.timeZone)
+    const key = keyOf(raw)
     if (counts.has(key)) counts.set(key, (counts.get(key) || 0) + 1)
   }
   return counts
@@ -197,10 +264,11 @@ export function countDistinctByDay<T>(
 ): Map<string, Set<string>> {
   const sets = new Map<string, Set<string>>()
   for (const day of eachDay(range)) sets.set(toDateKey(day, range.timeZone), new Set())
+  const keyOf = dateKeyReader(range.timeZone)
   for (const row of rows) {
     const raw = getDate(row)
     if (!raw) continue
-    const key = toDateKey(new Date(raw), range.timeZone)
+    const key = keyOf(raw)
     const set = sets.get(key)
     if (set) set.add(getValue(row))
   }
@@ -233,22 +301,24 @@ export function buildLearnerSeries(params: {
       activeLearners: activeSet.size,
       returningLearners: returning,
       lessonsCompleted: 0,
-      quizAttempts: 0,
+      questionsAnswered: 0,
       capstonesSubmitted: 0,
+      ...inProgressFlag(key, range),
     }
   })
 }
 
-/** Builds the Learning Activity series (lessons / quizzes / capstones per day). */
+/** Builds the Learning Activity series (lessons / answered quiz questions / capstones per day). */
 export function buildLearningSeries(params: {
   range: AdminDateRange
   lessonsCompleted: Array<{ completed_at: string | Date }>
-  quizAttempts: Array<{ attempted_at: string | Date }>
+  /** `quiz_attempts` rows: one per answered question, not per quiz. */
+  answers: Array<{ attempted_at: string | Date }>
   capstonesSubmitted: Array<{ submitted_at: string | Date }>
 }): AdminTimeSeriesPoint[] {
   const { range } = params
   const lessonsByDay = countByDay(params.lessonsCompleted, (r) => r.completed_at, range)
-  const quizzesByDay = countByDay(params.quizAttempts, (r) => r.attempted_at, range)
+  const answersByDay = countByDay(params.answers, (r) => r.attempted_at, range)
   const capstonesByDay = countByDay(params.capstonesSubmitted, (r) => r.submitted_at, range)
 
   return eachDay(range).map((day) => {
@@ -260,48 +330,42 @@ export function buildLearningSeries(params: {
       activeLearners: 0,
       returningLearners: 0,
       lessonsCompleted: lessonsByDay.get(key) || 0,
-      quizAttempts: quizzesByDay.get(key) || 0,
+      questionsAnswered: answersByDay.get(key) || 0,
       capstonesSubmitted: capstonesByDay.get(key) || 0,
+      ...inProgressFlag(key, range),
     }
   })
 }
 
-/** Merges learner + learning series into a single per-day series. */
-export function mergeSeries(
-  learner: AdminTimeSeriesPoint[],
-  learning: AdminTimeSeriesPoint[]
-): AdminTimeSeriesPoint[] {
+const addPoints = (a: AdminTimeSeriesPoint, b: AdminTimeSeriesPoint): AdminTimeSeriesPoint => ({
+  ...a,
+  newUsers: a.newUsers + b.newUsers,
+  activeLearners: a.activeLearners + b.activeLearners,
+  returningLearners: a.returningLearners + b.returningLearners,
+  lessonsCompleted: a.lessonsCompleted + b.lessonsCompleted,
+  questionsAnswered: a.questionsAnswered + b.questionsAnswered,
+  capstonesSubmitted: a.capstonesSubmitted + b.capstonesSubmitted,
+})
+
+/** Puts series together that each count something else on the same days. */
+export function mergeSeries(...series: AdminTimeSeriesPoint[][]): AdminTimeSeriesPoint[] {
   const byDate = new Map<string, AdminTimeSeriesPoint>()
-  for (const point of learner) byDate.set(point.date, { ...point })
-  for (const point of learning) {
-    const existing = byDate.get(point.date)
-    if (existing) {
-      existing.lessonsCompleted = point.lessonsCompleted
-      existing.quizAttempts = point.quizAttempts
-      existing.capstonesSubmitted = point.capstonesSubmitted
-    } else {
-      byDate.set(point.date, { ...point })
-    }
+  for (const point of series.flat()) {
+    const known = byDate.get(point.date)
+    byDate.set(point.date, known ? addPoints(known, point) : point)
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
 }
 
-/** Builds the learning funnel with conversion percentages. */
+/** Builds funnel stages, each as a share of the first one. */
 export function buildFunnel(
   stages: Array<{ key: string; label: string; count: number }>
 ): AdminFunnelStage[] {
   const baseline = stages[0]?.count || 0
-  return stages.map((stage, idx) => {
-    const previous = idx > 0 ? stages[idx - 1].count : null
-    return {
-      key: stage.key,
-      label: stage.label,
-      count: stage.count,
-      pctOfPrevious:
-        previous === null || previous === 0 ? null : Math.round((stage.count / previous) * 1000) / 10,
-      pctOverall: baseline === 0 ? 0 : Math.round((stage.count / baseline) * 1000) / 10,
-    }
-  })
+  return stages.map((stage) => ({
+    ...stage,
+    pctOverall: baseline === 0 ? 0 : Math.round((stage.count / baseline) * 1000) / 10,
+  }))
 }
 
 /** Computes a percentage trend between current and previous period (null when not meaningful). */

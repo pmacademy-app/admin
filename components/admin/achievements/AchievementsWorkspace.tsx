@@ -1,46 +1,41 @@
-'use client'
-
 import React from 'react'
 import Link from 'next/link'
-import { Award, Medal, FileBadge, ShieldCheck, ArrowRight, AlertTriangle } from 'lucide-react'
-import { AdminPageShell } from '@/components/admin/ui/AdminPageShell'
+import { ArrowRight, Award, FileBadge, FolderCheck, Medal, UserCircle } from 'lucide-react'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
+import { AdminPageShell } from '@/components/admin/ui/AdminPageShell'
 import type { AdminAchievementsOverviewKpis } from '@/lib/admin/achievements-aggregation'
+import { formatNumber } from '@/lib/admin/format'
 
 interface AchievementsWorkspaceProps {
   kpis: AdminAchievementsOverviewKpis
   loadFailed: boolean
 }
 
-const NAV_TILES = [
+const AREAS = [
   {
     href: '/admin/achievements/badges',
     title: 'Badges',
-    description: 'Browse badge definitions, award counts and recent earners.',
+    description: 'What each badge is for, and who earned it.',
     icon: Medal,
-    iconColor: 'text-admin-accent',
   },
   {
     href: '/admin/achievements/certificates',
     title: 'Certificates',
-    description: 'Audit issued credentials, learner attribution and verification links.',
+    description: 'Every certificate, with its public verification page.',
     icon: FileBadge,
-    iconColor: 'text-admin-info',
   },
   {
     href: '/admin/moderation?tab=capstones',
     title: 'Capstones',
-    description: 'Review submitted capstone projects and publish to learner portfolios.',
-    icon: ShieldCheck,
-    iconColor: 'text-admin-success',
+    description: 'Read what learners sent, score it and publish it.',
+    icon: FolderCheck,
   },
   {
     href: '/admin/moderation?tab=portfolios',
     title: 'Portfolios',
-    description: 'Browse public learner portfolios and their visibility settings.',
-    icon: Award,
-    iconColor: 'text-admin-warning',
+    description: 'People with a public portfolio, and who has the Fellow title.',
+    icon: UserCircle,
   },
 ]
 
@@ -48,73 +43,53 @@ export function AchievementsWorkspace({ kpis, loadFailed }: AchievementsWorkspac
   return (
     <AdminPageShell
       title="Achievements"
-      description="Badge definitions, issued certificates and learner achievement context."
+      description="What learners have earned so far."
       icon={Award}
       kpis={
         <>
+          <AdminKpiCard title="Badges" value={kpis.badgesDefined} subtitle="Different badges to earn" icon={Medal} />
           <AdminKpiCard
-            title="Badges Defined"
-            value={kpis.badgesDefined.toLocaleString()}
-            subtitle="Configured badge definitions"
-            icon={Medal}
-            iconColor="text-admin-accent"
-          />
-          <AdminKpiCard
-            title="Badges Awarded"
-            value={kpis.badgesAwarded.toLocaleString()}
-            subtitle="Total badges earned by learners"
+            title="Badges earned"
+            value={loadFailed ? null : kpis.badgesAwarded}
+            subtitle="By all learners, since launch"
             icon={Award}
-            iconColor="text-admin-success"
           />
           <AdminKpiCard
-            title="Certificates Issued"
-            value={kpis.certificatesIssued.toLocaleString()}
-            subtitle={`${kpis.certificatesThisMonth.toLocaleString()} this month`}
+            title="Certificates issued"
+            value={loadFailed ? null : kpis.certificatesIssued}
+            subtitle={`Since launch, ${formatNumber(kpis.certificatesThisMonth)} this month`}
             icon={FileBadge}
-            iconColor="text-admin-info"
           />
           <AdminKpiCard
-            title="Pending Capstones"
-            value={kpis.pendingCapstones.toLocaleString()}
-            subtitle="Awaiting moderation review"
-            icon={ShieldCheck}
-            iconColor="text-admin-warning"
+            title="Capstones to review"
+            value={loadFailed ? null : kpis.pendingCapstones}
+            subtitle="Waiting for a decision"
+            icon={FolderCheck}
           />
         </>
       }
     >
-      {loadFailed && (
-        <AdminLoadWarning message="Live achievement counts could not be loaded. Showing cached or empty values." />
-      )}
+      {loadFailed && <AdminLoadWarning message="Some of these numbers could not be loaded" />}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {NAV_TILES.map((tile) => {
-          const Icon = tile.icon
-          return (
-            <Link
-              key={tile.href}
-              href={tile.href}
-              className="group flex items-start gap-4 rounded-xl bg-admin-surface border border-admin-border p-5 shadow-xl transition-[border-color,box-shadow] hover:border-admin-border-strong hover:shadow-2xl"
-            >
-              <div className="p-2.5 rounded-lg bg-admin-surface-raised border border-admin-border group-hover:scale-105 transition-transform">
-                <Icon className={`w-5 h-5 ${tile.iconColor}`} />
-              </div>
-              <div className="min-w-0 flex-1 space-y-1">
-                <h3 className="text-sm font-bold text-admin-fg">{tile.title}</h3>
-                <p className="text-xs text-admin-fg-muted leading-relaxed">{tile.description}</p>
-              </div>
-              <ArrowRight className="w-4 h-4 text-admin-fg-subtle shrink-0 mt-1 group-hover:text-admin-accent group-hover:translate-x-0.5 transition-[color,translate]" />
-            </Link>
-          )
-        })}
-      </div>
-
-      {kpis.badgesAwarded === 0 && kpis.certificatesIssued === 0 && !loadFailed && (
-        <div className="flex items-center gap-2 rounded-xl border border-admin-border bg-admin-surface/50 px-4 py-3 text-xs text-admin-fg-muted">
-          <AlertTriangle className="w-4 h-4 text-admin-warning shrink-0" />
-          No achievements have been earned yet. Badges and certificates will appear here as learners progress.
-        </div>
-      )}
+      <nav aria-label="Achievements" className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+        {AREAS.map(({ href, title, description, icon: Icon }) => (
+          <Link
+            key={href}
+            href={href}
+            className="group flex items-center gap-4 rounded-xl border border-admin-border bg-admin-surface p-5 shadow-card transition-colors hover:border-admin-border-strong hover:bg-admin-surface-raised"
+          >
+            <Icon aria-hidden="true" className="size-5 shrink-0 text-admin-accent" />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <h2 className="text-sm font-semibold text-admin-fg">{title}</h2>
+              <p className="text-xs leading-relaxed text-admin-fg-muted">{description}</p>
+            </div>
+            <ArrowRight
+              aria-hidden="true"
+              className="size-4 shrink-0 text-admin-fg-subtle transition-colors group-hover:text-admin-accent"
+            />
+          </Link>
+        ))}
+      </nav>
     </AdminPageShell>
   )
 }

@@ -1,30 +1,32 @@
 import React from 'react'
 import { Filter } from 'lucide-react'
-import { FunnelService } from '@/lib/admin/funnel-service'
-import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { ActivationFunnelView } from '@/components/admin/analytics/ActivationFunnelView'
+import { AdminDashboardRefreshButton } from '@/components/admin/ui/AdminDashboardRefreshButton'
+import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
+import { formatDateTime } from '@/lib/admin/format'
+import { FunnelService } from '@/lib/admin/funnel-service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/analytics/funnel')
 
-/**
- * Phase 2 — Activation Funnel.
- *
- * Admin-only by construction: every page in the `(console)` route group renders behind
- * `AdminConsoleLayout`, which redirects non-admins before this component runs. The funnel
- * itself is aggregated server-side from tables the app already writes (see
- * `FunnelService`), so it is measurable even when analytics consent is declined.
- */
+/** Counted on the server from what learners did, so it also covers people who declined cookies. */
 export default async function AdminActivationFunnelPage() {
   const data = await FunnelService.getActivationFunnel()
 
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="Activation Funnel"
-        description="Authoritative, server-side signup → capstone funnel. Independent of GA4/GTM and cookie consent (IMPLEMENTATION_PLAN §5.2)."
+        title="Activation funnel"
+        description="From signing up to a first finished lesson, and what people do after it."
         icon={Filter}
+        actions={
+          <>
+            {!data.failed && <p className="text-xs text-admin-fg-muted">Counted {formatDateTime(data.generatedAt)}</p>}
+            <AdminDashboardRefreshButton tag="admin-activation-funnel" maxAge="5 minutes" />
+          </>
+        }
       />
-
       <ActivationFunnelView data={data} />
     </div>
   )

@@ -104,7 +104,7 @@ const NEXT_ACTION_BY_KIND: Record<FailureKind, string> = {
   provider_outage:
     'Provider is unavailable. Failover handles single-provider outages; act only if both providers are failing or this persists.',
   provider_timeout:
-    'Provider is slow or unreachable. Watch for a sustained rate before acting — single timeouts are retried automatically.',
+    'Provider is slow or unreachable. Watch for a sustained rate before acting: single timeouts are retried automatically.',
   provider_rejected:
     'The provider rejected this message. Check the recipient address and the rendered payload; retrying unchanged will fail again.',
   config_missing:

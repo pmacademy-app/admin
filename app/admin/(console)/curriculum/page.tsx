@@ -1,27 +1,12 @@
 import React from 'react'
-import { CurriculumService } from '@/lib/admin/curriculum-service'
 import { AdminCurriculumWorkspace } from '@/components/admin/curriculum/AdminCurriculumWorkspace'
+import { CurriculumService } from '@/lib/admin/curriculum-service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/curriculum')
 
-interface PageProps {
-  searchParams: Promise<Record<string, string | string[] | undefined>>
-}
-
-export default async function AdminCurriculumPage({ searchParams }: PageProps) {
-  const params = await searchParams
-  const search = typeof params.search === 'string' ? params.search : ''
-
+export default async function AdminCurriculumPage() {
   const { overview, failed } = await CurriculumService.getCurriculumOverview()
-
-  return (
-    <AdminCurriculumWorkspace
-      initialModules={overview.modules}
-      initialKpis={overview.kpis}
-      initialSearch={search}
-      initialLoadFailed={failed}
-      totalLearners={overview.totalLearners}
-      totalLessonsCompleted={overview.totalLessonsCompleted}
-    />
-  )
+  return <AdminCurriculumWorkspace overview={overview} loadFailed={failed} />
 }

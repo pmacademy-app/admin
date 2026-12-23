@@ -1,7 +1,7 @@
+import type { Metadata } from 'next'
 import {
   LayoutDashboard,
   Users,
-  UserCheck,
   MessagesSquare,
   ShieldAlert,
   ShieldCheck,
@@ -18,30 +18,18 @@ import {
 } from 'lucide-react'
 
 /**
- * Admin navigation data model — final IA (Phase 1 shell).
+ * The pages of the console, in the order the sidebar shows them.
  *
- * `built` marks routes that exist today. Unbuilt sections stay hidden in the
- * sidebar until their phase lands (no dead links / redirect stubs in nav).
- *
- * Phase 5 navigation decision (spec §5.1 vs §5.7): the UI/UX spec lists
- * Capstones and Portfolios under the Achievements section, while the
- * implementation plan §5.7 places them as Moderation workspace tabs. The
- * implementation follows §5.7 — Capstones and Portfolios are reviewed inside
- * `/admin/moderation` (where the review workflows live), and the Achievements
- * overview tiles link out to them. They are intentionally NOT duplicated as
- * sidebar entries to avoid two routes to the same review surface.
- *
- * Prodily Builders (2026-11-30): "Builders" sits under Operations, after Moderation. It is the
- * queue for contributions from the public /builders form (its own workspace, not a Moderation
- * tab, because it has its own statuses, history and contributor data). Its sidebar badge is
- * the count of contributions still at status `new` (layout attention map).
+ * Capstones and portfolios have no entry of their own: they are reviewed under Moderation, and
+ * Achievements links there. Builders is not a Moderation tab because contributions have their own
+ * statuses, history and contributor data. Its badge counts the ones still at status `new`.
  */
 export interface AdminNavItem {
   name: string
   href: string
   icon: LucideIcon
-  badge?: string
-  built: boolean
+  /** Pages below this one, for the header and the browser title. `*` stands for one variable path segment. */
+  pages?: ReadonlyArray<{ path: string; title: string }>
 }
 
 export interface AdminNavGroup {
@@ -52,87 +40,138 @@ export interface AdminNavGroup {
 export const ADMIN_NAV: AdminNavGroup[] = [
   {
     label: 'Overview',
-    items: [{ name: 'Dashboard', href: '/admin', icon: LayoutDashboard, built: true }],
+    items: [{ name: 'Dashboard', href: '/admin', icon: LayoutDashboard }],
   },
   {
     label: 'Operations',
     items: [
-      { name: 'Users', href: '/admin/users', icon: Users, built: true },
-      { name: 'Communications', href: '/admin/communications', icon: MessagesSquare, built: true },
-      { name: 'Moderation', href: '/admin/moderation', icon: ShieldAlert, built: true },
-      { name: 'Builders', href: '/admin/builders', icon: Hammer, built: true },
+      { name: 'Users', href: '/admin/users', icon: Users },
+      {
+        name: 'Communications',
+        href: '/admin/communications',
+        icon: MessagesSquare,
+        pages: [{ path: 'templates/*', title: 'Email template' }],
+      },
+      { name: 'Moderation', href: '/admin/moderation', icon: ShieldAlert },
+      { name: 'Builders', href: '/admin/builders', icon: Hammer },
     ],
   },
   {
     label: 'Learning',
     items: [
-      { name: 'Curriculum', href: '/admin/curriculum', icon: BookOpen, built: true },
-      { name: 'Achievements', href: '/admin/achievements', icon: Award, built: true },
-      { name: 'Leaderboard', href: '/admin/leaderboard', icon: Trophy, built: true },
+      {
+        name: 'Curriculum',
+        href: '/admin/curriculum',
+        icon: BookOpen,
+        pages: [
+          { path: '*', title: 'Module' },
+          { path: '*/*', title: 'Lesson' },
+        ],
+      },
+      {
+        name: 'Achievements',
+        href: '/admin/achievements',
+        icon: Award,
+        pages: [
+          { path: 'badges', title: 'Badges' },
+          { path: 'certificates', title: 'Certificates' },
+        ],
+      },
+      { name: 'Leaderboard', href: '/admin/leaderboard', icon: Trophy },
     ],
   },
   {
     label: 'Insights',
     items: [
-      { name: 'Analytics', href: '/admin/analytics', icon: Gauge, built: true },
-      { name: 'Activation Funnel', href: '/admin/analytics/funnel', icon: Filter, built: true },
-      { name: 'Experiment Readout', href: '/admin/analytics/experiments', icon: FlaskConical, built: true },
+      { name: 'Analytics', href: '/admin/analytics', icon: Gauge },
+      { name: 'Activation funnel', href: '/admin/analytics/funnel', icon: Filter },
+      { name: 'Experiments', href: '/admin/analytics/experiments', icon: FlaskConical },
     ],
   },
   {
     label: 'System',
     items: [
-      { name: 'System', href: '/admin/system', icon: Activity, built: true },
-      { name: 'Security', href: '/admin/security', icon: ShieldCheck, built: true },
+      { name: 'System', href: '/admin/system', icon: Activity },
+      { name: 'Security', href: '/admin/security', icon: ShieldCheck },
     ],
   },
   {
     label: 'Settings',
-    items: [
-      { name: 'Settings', href: '/admin/settings', icon: Settings, built: true },
-      { name: 'Onboarding', href: '/admin/settings?section=onboarding', icon: UserCheck, built: true }
-    ],
+    items: [{ name: 'Settings', href: '/admin/settings', icon: Settings }],
   },
 ]
 
+/** The navigation without the hrefs in `hidden` (features this database is not set up for). */
+export function visibleNav(hidden: readonly string[] = []): AdminNavGroup[] {
+  if (hidden.length === 0) return ADMIN_NAV
+  return ADMIN_NAV.map((group) => ({
+    label: group.label,
+    items: group.items.filter((item) => !hidden.includes(item.href)),
+  })).filter((group) => group.items.length > 0)
+}
 
-/** Only navigation entries backed by a real page today. */
-export const ADMIN_NAV_BUILT = ADMIN_NAV.map((group) => ({
-  label: group.label,
-  items: group.items.filter((item) => item.built),
-})).filter((group) => group.items.length > 0)
+interface NavMatch {
+  group: AdminNavGroup
+  item: AdminNavItem
+}
 
-/** All nav hrefs, longest first — used to resolve the most specific active match. */
-const ALL_NAV_HREFS = ADMIN_NAV.flatMap((group) => group.items.map((item) => item.href)).sort(
-  (a, b) => b.length - a.length
-)
+/** Whether `item` is this page or a page above it. */
+function covers({ href }: AdminNavItem, pathname: string): boolean {
+  return pathname === href || (href !== '/admin' && pathname.startsWith(`${href}/`))
+}
 
 /**
- * Lookup helper: is `pathname` the active route for a nav item?
- *
- * Exact matches always win. For prefix matches, the most specific nav href wins, so a
- * nested route like `/admin/analytics/funnel` highlights only "Activation Funnel" and not
- * its parent "Analytics" — while `/admin/users/[id]` still keeps "Users" highlighted
- * because no deeper nav item claims that path.
+ * The one nav item an address belongs to. The closest match wins, so `/admin/analytics/funnel`
+ * belongs to "Activation funnel" and not to "Analytics", while `/admin/curriculum/strategy`,
+ * which has no item of its own, belongs to "Curriculum".
  */
-export function isAdminNavItemActive(item: AdminNavItem, pathname: string) {
-  if (item.href === '/admin') return pathname === '/admin'
-  if (pathname === item.href) return true
-  if (!pathname.startsWith(`${item.href}/`)) return false
-  // A longer nav href that also prefixes this path is the more specific owner.
-  const moreSpecific = ALL_NAV_HREFS.find(
-    (href) =>
-      href.length > item.href.length &&
-      (pathname === href || pathname.startsWith(`${href}/`))
-  )
-  return !moreSpecific
+function findNavMatch(pathname: string): NavMatch | undefined {
+  let best: NavMatch | undefined
+  for (const group of ADMIN_NAV) {
+    for (const item of group.items) {
+      if (covers(item, pathname) && item.href.length > (best?.item.href.length ?? 0)) best = { group, item }
+    }
+  }
+  return best
 }
 
-/** Current top-level section label for breadcrumbs ("Operations / Users"). */
-export function getAdminSectionLabel(pathname: string): string | undefined {
-  for (const group of ADMIN_NAV) {
-    const match = group.items.find((item) => isAdminNavItemActive(item, pathname))
-    if (match) return group.label
-  }
-  return undefined
+/** Whether `item` is the page being shown. */
+export function isAdminNavItemActive(item: Pick<AdminNavItem, 'href'>, pathname: string): boolean {
+  return findNavMatch(pathname)?.item.href === item.href
 }
+
+function matchesPattern(path: string, pattern: string): boolean {
+  const segments = path.split('/')
+  const wanted = pattern.split('/')
+  return (
+    segments.length === wanted.length &&
+    wanted.every((part, index) => part === '*' || part === segments[index])
+  )
+}
+
+export interface AdminBreadcrumb {
+  title: string
+  /** What the page sits under. Has an `href` when that is a page itself. */
+  parent?: { name: string; href?: string }
+}
+
+/**
+ * Title and parent for the header, read from the navigation so the two cannot drift apart. A
+ * group that would only repeat the page ("System / System") or that holds nothing else
+ * ("Overview / Dashboard") is left out.
+ */
+export function getAdminBreadcrumb(pathname: string): AdminBreadcrumb {
+  const match = findNavMatch(pathname)
+  if (!match) return { title: 'Admin' }
+  const { group, item } = match
+
+  const below = pathname.slice(item.href.length + 1)
+  const page = below && item.pages?.find(({ path }) => matchesPattern(below, path))
+  if (page) return { title: page.title, parent: { name: item.name, href: item.href } }
+
+  const groupSaysMore = group.items.length > 1 && group.label !== item.name
+  return { title: item.name, parent: groupSaysMore ? { name: group.label } : undefined }
+}
+
+/** Names the browser tab like the navigation does. The root layout adds "Prodily Admin". */
+export const pageMetadata = (pathname: string): Metadata => ({ title: getAdminBreadcrumb(pathname).title })

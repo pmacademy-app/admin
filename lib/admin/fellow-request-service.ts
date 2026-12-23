@@ -1,9 +1,11 @@
 import { createServiceRoleClient } from '../supabase'
-import { logAdminAction } from './guard'
+import { logAdminAction, logAdminActionStrict } from './guard'
+import { logAdminRouteFailure } from './route-failure'
 import { AdminConsoleService } from './service'
 import { createInAppNotification } from '../notifications/in-app/service'
 import { calculatePortfolioReadiness } from '../portfolio-readiness'
 import { isFellowEligible, type FellowRequestRowStatus } from '../fellow'
+import { PublicError } from '../errors/public-error'
 import {
   normalizeModerationPaging,
   normalizeModerationStatus,
@@ -41,11 +43,14 @@ export interface AdminFellowRequestItem {
   reviewedBy: string | null
   reviewedAt: string | null
   rejectionReason: string | null
-  isEligible: boolean
-  isPortfolioPublic: boolean
-  readinessCompletedCount: number
+  /** The next five are about the learner now. `null` means it could not be read, never "no" or 0. */
+  isEligible: boolean | null
+  isPortfolioPublic: boolean | null
+  readinessCompletedCount: number | null
   readinessTotalCount: number
-  isFellow: boolean
+  isFellow: boolean | null
+  /** The learner or their public capstones could not be read, so some of the above is `null`. */
+  lookupFailed?: boolean
   /**
    * The learner's Fellow history, oldest first (admin R6 C4). Empty when the history read
    * failed — a history problem never fails the queue.
@@ -111,42 +116,19 @@ interface CelebrationRow {
   created_at: string
 }
 
+export type FellowReviewOutcome =
+  | { status: 'ok' }
+  | { status: 'not_found' }
+  /** Already decided, by this admin or another. Nothing was changed. */
+  | { status: 'conflict'; currentStatus: string }
+  /** Fellow status needs a public portfolio. */
+  | { status: 'portfolio_private' }
+  /** The audit log could not be written, so nothing was done and the request is still pending. */
+  | { status: 'not_recorded' }
+  /** Nothing was granted and the request is still pending. */
+  | { status: 'failed' }
+
 export class FellowRequestAdminService {
-  /**
-   * Fetches the Fellow request queue with eligibility/readiness context for admin review.
-   * Batches user + capstone lookups (no N+1 per-request queries).
-   *
-   * B13-B: `window` replaces a hard-coded `.limit(500)`. That bound was not a page — it
-   * was a ceiling with nothing above it, so the 501st request was unreachable through
-   * the API rather than merely on a later page. The count is returned alongside so the
-   * route can report a real `total`; the per-page user and capstone lookups stay batched.
-   */
-  public static async getQueue(
-    statusFilter?: string,
-    window?: { from: number; to: number }
-  ): Promise<{ items: AdminFellowRequestItem[]; total: number | null }> {
-    const supabase = createServiceRoleClient()
-    const range = window ?? { from: 0, to: 499 }
-
-    let query = supabase
-      .from('fellow_requests')
-      .select('*', { count: 'exact' })
-      .order('requested_at', { ascending: false })
-      .range(range.from, range.to)
-    if (statusFilter && statusFilter !== 'all') {
-      query = query.eq('status', statusFilter)
-    }
-
-    const { data, error, count } = await query
-    if (error || !data) return { items: [], total: 0 }
-
-    const rows = data as unknown as FellowRequestRow[]
-    if (rows.length === 0) return { items: [], total: count ?? 0 }
-
-    const items = await this.toQueueItems(supabase, rows)
-    return { items, total: count ?? null }
-  }
-
   /**
    * One page of the Fellow request queue (admin R6 B7).
    *
@@ -208,12 +190,18 @@ export class FellowRequestAdminService {
           is_portfolio_public: boolean
           is_fellow: boolean
         }> | null
+        error: unknown
       }>,
       (supabase.from('capstone_submissions') as unknown as DBChain)
         .select('user_id, is_public')
         .in('user_id', userIds)
-        .eq('is_public', true) as unknown as Promise<{ data: Array<{ user_id: string }> | null }>,
+        .eq('is_public', true) as unknown as Promise<{ data: Array<{ user_id: string }> | null; error: unknown }>,
     ])
+    if (usersRes.error || capstonesRes.error) {
+      console.warn('[FellowRequestAdminService] Request details could not be read:', usersRes.error ?? capstonesRes.error)
+    }
+    const isUserKnown = !usersRes.error
+    const isReadinessKnown = isUserKnown && !capstonesRes.error
 
     const historyByUser = await historyPromise
 
@@ -248,11 +236,12 @@ export class FellowRequestAdminService {
         reviewedBy: row.reviewed_by,
         reviewedAt: row.reviewed_at,
         rejectionReason: row.rejection_reason,
-        isEligible: isFellowEligible(readiness),
-        isPortfolioPublic: Boolean(user?.is_portfolio_public),
-        readinessCompletedCount: readiness.completedCount,
+        isEligible: isReadinessKnown ? isFellowEligible(readiness) : null,
+        isPortfolioPublic: isUserKnown ? Boolean(user?.is_portfolio_public) : null,
+        readinessCompletedCount: isReadinessKnown ? readiness.completedCount : null,
         readinessTotalCount: readiness.totalCount,
-        isFellow: Boolean(user?.is_fellow),
+        isFellow: isUserKnown ? Boolean(user?.is_fellow) : null,
+        lookupFailed: !isReadinessKnown,
         history: historyByUser.get(row.user_id) ?? [],
       }
     })
@@ -337,9 +326,18 @@ export class FellowRequestAdminService {
   }
 
   /**
-   * Approves or rejects a pending Fellow request. Approval reuses the existing
-   * `AdminConsoleService.toggleUserFellowStatus` grant path (including its public-
-   * portfolio invariant and cache revalidation) rather than duplicating that logic.
+   * Approves or rejects a pending Fellow request.
+   *
+   * The request is claimed first, by an update that only matches while it is still pending, so
+   * of two admins deciding at once exactly one grants or notifies; the other gets the decision
+   * that was made. The audit row comes next, and only then the grant or the notice. If either
+   * of those two steps fails, the request goes back to pending.
+   *
+   * Approval reuses `AdminConsoleService.toggleUserFellowStatus`, which also announces it
+   * (`fellow.granted`, in-app and email), so only a rejection sends its own message here.
+   *
+   * Throws a 409 `PublicError` for a rejection of someone who is a Fellow already: they would be
+   * told they were not approved while the title stays on their portfolio.
    */
   public static async reviewRequest(
     adminUserId: string,
@@ -347,74 +345,129 @@ export class FellowRequestAdminService {
     requestId: string,
     decision: 'approved' | 'rejected',
     rejectionReason?: string
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<FellowReviewOutcome> {
     const supabase = createServiceRoleClient()
+    const requests = () => supabase.from('fellow_requests') as unknown as DBChain
 
-    const { data: requestRow, error: fetchError } = (await (supabase.from('fellow_requests') as unknown as DBChain)
-      .select('*')
-      .eq('id', requestId)
-      .maybeSingle()) as unknown as { data: FellowRequestRow | null; error: unknown }
-
-    if (fetchError || !requestRow) {
-      return { success: false, error: 'Fellow request not found.' }
-    }
-
-    if (requestRow.status !== 'pending') {
-      return { success: false, error: `This request has already been ${requestRow.status}.` }
-    }
+    const { data, error: readError } = await requests().select('id, user_id, status').eq('id', requestId).maybeSingle()
+    if (readError) return { status: 'failed' }
+    const request = data as Pick<FellowRequestRow, 'id' | 'user_id' | 'status'> | null
+    if (!request) return { status: 'not_found' }
+    if (request.status !== 'pending') return { status: 'conflict', currentStatus: request.status }
 
     if (decision === 'approved') {
-      // The grant announces itself: `toggleUserFellowStatus` dispatches `fellow.granted` on a real
-      // false → true flip, with a per-grant event id, so a re-approval after a revoke is announced
-      // like a first approval (Growth R5 P1).
-      try {
-        const ok = await AdminConsoleService.toggleUserFellowStatus(requestRow.user_id, true)
-        if (!ok) {
-          return { success: false, error: 'Failed to grant Fellow status.' }
-        }
-      } catch (err) {
-        return { success: false, error: err instanceof Error ? err.message : 'Failed to grant Fellow status.' }
+      const { data: learner, error } = await (supabase.from('users') as unknown as DBChain)
+        .select('is_portfolio_public, is_fellow')
+        .eq('id', request.user_id)
+        .maybeSingle()
+      if (error) return { status: 'failed' }
+      const { is_portfolio_public: isPublic, is_fellow: isFellow } = (learner ?? {}) as {
+        is_portfolio_public?: boolean
+        is_fellow?: boolean
       }
+      // A current Fellow gains nothing here. Approving only takes the request out of the queue.
+      if (!isPublic && !isFellow) return { status: 'portfolio_private' }
     }
 
-    const cleanReason = decision === 'rejected' ? rejectionReason?.trim() || null : null
-    const { error: updateError } = await (supabase.from('fellow_requests') as unknown as DBChain)
-      .update({
-        status: decision,
-        reviewed_by: adminUserId,
-        reviewed_at: new Date().toISOString(),
-        rejection_reason: cleanReason,
-      })
-      .eq('id', requestId)
-
-    if (updateError) {
-      return { success: false, error: 'Failed to update request status.' }
-    }
-
-    await logAdminAction(adminUserId, adminEmail, `fellow_request_${decision}`, 'fellow_request', requestId, {
-      userId: requestRow.user_id,
-      decision,
-    })
-
-    // Every approval, including a re-approval after a revoke, is announced by the `fellow.granted`
-    // event that `toggleUserFellowStatus` dispatches (in-app + email), so only a rejection needs its
-    // own message here — writing one on approval too would give the learner two notifications.
-    // Best-effort notification — never block the admin decision on notification delivery.
     if (decision === 'rejected') {
-      try {
-        await createInAppNotification({
-          userId: requestRow.user_id,
-          category: 'achievements',
-          title: 'Fellow request update',
-          body: `Your PM Fellow request was not approved${cleanReason ? `: ${cleanReason}` : '.'}`,
-          actionUrl: '/settings',
-          priority: 'medium',
-        })
-      } catch {
-        // Non-fatal
+      const { data: learner, error } = await (supabase.from('users') as unknown as DBChain)
+        .select('is_fellow')
+        .eq('id', request.user_id)
+        .maybeSingle()
+      if (error) return { status: 'failed' }
+      if ((learner as { is_fellow?: boolean } | null)?.is_fellow) {
+        throw new PublicError(
+          'This person is already a PM Fellow, so the request cannot be declined. Approve it to close it, or remove the Fellow title first.',
+          { status: 409, code: 'ALREADY_FELLOW' }
+        )
       }
     }
 
-    return { success: true }
+    const reason = decision === 'rejected' ? rejectionReason?.trim() || null : null
+    const reviewedAt = new Date().toISOString()
+    const { data: claimed, error: claimError } = await requests()
+      .update({ status: decision, reviewed_by: adminUserId, reviewed_at: reviewedAt, rejection_reason: reason })
+      .eq('id', requestId)
+      .eq('status', 'pending')
+      .select('id')
+    if (claimError) return { status: 'failed' }
+    if (!Array.isArray(claimed) || claimed.length === 0) {
+      const { data: latest } = await requests().select('status').eq('id', requestId).maybeSingle()
+      const currentStatus = (latest as { status: string } | null)?.status
+      return currentStatus ? { status: 'conflict', currentStatus } : { status: 'not_found' }
+    }
+
+    const audit = { userId: request.user_id, decision }
+    if (!(await logAdminActionStrict(adminUserId, adminEmail, `fellow_request_${decision}`, 'fellow_request', requestId, audit))) {
+      await this.releaseClaim(requests, requestId, reviewedAt)
+      return { status: 'not_recorded' }
+    }
+    if (decision === 'approved' && !(await this.grantFellowStatus(request.user_id))) {
+      await this.releaseClaim(requests, requestId, reviewedAt)
+      await logAdminAction(adminUserId, adminEmail, 'fellow_request_undone', 'fellow_request', requestId, audit)
+      return { status: 'failed' }
+    }
+    if (decision === 'rejected') await this.notifyRejected(request.user_id, requestId, reason)
+    return { status: 'ok' }
+  }
+
+  /**
+   * Gives the title by approving the request this person has waiting, so it does not stay in the
+   * queue after they became a Fellow. Null when nothing is waiting (at most one can be, a unique
+   * index sees to that): then nothing was done and the caller grants the title itself.
+   */
+  public static async approveWaitingRequest(
+    adminUserId: string,
+    adminEmail: string,
+    userId: string
+  ): Promise<FellowReviewOutcome | null> {
+    const { data, error } = await (createServiceRoleClient().from('fellow_requests') as unknown as DBChain)
+      .select('id')
+      .eq('user_id', userId)
+      .eq('status', 'pending')
+      .maybeSingle()
+    if (error) return { status: 'failed' }
+    const waiting = data as { id: string } | null
+    return waiting ? this.reviewRequest(adminUserId, adminEmail, waiting.id, 'approved') : null
+  }
+
+  private static async grantFellowStatus(userId: string): Promise<boolean> {
+    try {
+      return await AdminConsoleService.toggleUserFellowStatus(userId, true)
+    } catch (err) {
+      console.error('[FellowRequestAdminService] Fellow status could not be granted:', err)
+      return false
+    }
+  }
+
+  /** Puts a claimed request back in the queue, unless someone changed it since. */
+  private static async releaseClaim(requests: () => DBChain, requestId: string, claimedAt: string): Promise<void> {
+    const { error } = await requests()
+      .update({ status: 'pending', reviewed_by: null, reviewed_at: null, rejection_reason: null })
+      .eq('id', requestId)
+      .eq('reviewed_at', claimedAt)
+    if (!error) return
+    await logAdminRouteFailure({
+      operation: 'admin.fellow_requests.release',
+      summary: 'A Fellow request is marked approved but the learner has no Fellow status',
+      error,
+    })
+  }
+
+  /** Best effort: a notification that fails never fails the decision. */
+  private static async notifyRejected(userId: string, requestId: string, reason: string | null): Promise<void> {
+    try {
+      await createInAppNotification({
+        userId,
+        category: 'achievements',
+        title: 'Fellow request update',
+        body: `Your PM Fellow request was not approved${reason ? `: ${reason}` : '.'}`,
+        actionUrl: '/settings',
+        priority: 'medium',
+        idempotencyKey: `fellow-request-rejected-${requestId}`,
+      })
+    } catch (err) {
+      console.warn('[FellowRequestAdminService] Rejection notice failed:', err)
+    }
   }
 }

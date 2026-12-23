@@ -2,147 +2,120 @@
 
 import React from 'react'
 import Link from 'next/link'
-import { FileBadge, ExternalLink, User, Zap, Layers, CalendarDays, ArrowRight } from 'lucide-react'
+import { ExternalLink, FileBadge } from 'lucide-react'
+import { certificateTypeLabel } from '@/components/admin/achievements/certificate-type'
+import { AdminAlert } from '@/components/admin/ui/AdminAlert'
+import { adminButtonClass } from '@/components/admin/ui/AdminButton'
 import { AdminDrawer } from '@/components/admin/ui/AdminDrawer'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
+import { AdminSectionSkeleton } from '@/components/admin/ui/AdminSkeleton'
+import { Fact, FactList } from '@/components/admin/users/detail-rows'
 import { CertificateCard } from '@/components/certificates/CertificateCard'
-import { calculateLevel } from '@/lib/xp/xp'
-import type { VerifiedCertificatePayload } from '@/lib/certificates-db'
 import type { AdminCertificateDetail } from '@/lib/admin/achievements-service'
+import { formatDateTime, formatNumber } from '@/lib/admin/format'
+import type { VerifiedCertificatePayload } from '@/lib/certificates-db'
+import { calculateLevel } from '@/lib/xp/xp'
+
+/** The certificate the server has read. It lags behind the address while another one loads. */
+export interface OpenCertificate {
+  id: string | null
+  certificate: AdminCertificateDetail | null
+  /** It could not be read, which is not the same as not existing. */
+  failed: boolean
+}
 
 interface CertificateDetailDrawerProps {
   certificateId: string | null
-  certificate: AdminCertificateDetail | null
-  isOpen: boolean
+  opened: OpenCertificate
   onClose: () => void
+  refresh: () => void
 }
 
 /**
- * Maps the admin certificate row onto the public verification payload for
- * preview. Uses the level/career title stored on the certificate at issuance
- * time (not recomputed from current XP), so the preview matches the real
- * credential even if the learner has earned more XP since.
+ * The certificate as its public page shows it. Level and title come from the day it was issued,
+ * so the preview stays right when the learner has earned more XP since.
  */
-function toVerifiedPayload(cert: AdminCertificateDetail): VerifiedCertificatePayload {
-  const computed = calculateLevel(cert.totalXp)
+function toPreview(certificate: AdminCertificateDetail): VerifiedCertificatePayload {
   return {
-    id: cert.id,
-    certificateCode: cert.code,
-    type: cert.type,
+    id: certificate.id,
+    certificateCode: certificate.code,
+    type: certificate.type,
     moduleSlug: null,
-    learnerName: cert.learnerName,
+    learnerName: certificate.learnerName,
     username: '',
-    levelInfo: {
-      level: cert.level,
-      title: cert.careerTitle,
-      progress: computed.progress,
-      progressRatio: computed.progressRatio,
-      xpRemaining: computed.xpRemaining,
-      currentLevelMinXp: computed.currentLevelMinXp,
-      nextLevelMinXp: computed.nextLevelMinXp,
-    },
-    totalXp: cert.totalXp,
-    lessonsCompleted: cert.lessonsCompleted,
-    modulesCompleted: cert.modulesCompleted,
-    issuedAt: cert.issuedAt,
+    levelInfo: { ...calculateLevel(certificate.totalXp), level: certificate.level, title: certificate.careerTitle },
+    totalXp: certificate.totalXp,
+    lessonsCompleted: certificate.lessonsCompleted,
+    modulesCompleted: certificate.modulesCompleted,
+    issuedAt: certificate.issuedAt,
     isValid: true,
-    verificationUrl: cert.verificationUrl,
+    verificationUrl: certificate.verificationUrl,
     avatarUrl: null,
     portfolioUrl: '',
   }
 }
 
-export function CertificateDetailDrawer({
-  certificateId,
-  certificate,
-  isOpen,
-  onClose,
-}: CertificateDetailDrawerProps) {
+export function CertificateDetailDrawer({ certificateId, opened, onClose, refresh }: CertificateDetailDrawerProps) {
+  const isLoaded = opened.id === certificateId
+  const certificate = isLoaded ? opened.certificate : null
+
   return (
     <AdminDrawer
-      open={isOpen}
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-      title={certificate ? `Certificate ${certificate.code}` : 'Certificate'}
-      description={certificate ? `${certificate.type.replace('_', ' ')} credential` : undefined}
+      open={certificateId !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={certificate ? `${certificate.learnerName}’s certificate` : 'Certificate'}
+      description={certificate?.code}
       size="lg"
+      footer={
+        certificate ? (
+          <a
+            href={certificate.verificationUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={adminButtonClass({ variant: 'secondary' })}
+          >
+            <ExternalLink aria-hidden="true" className="size-4" />
+            Open the verification page
+          </a>
+        ) : undefined
+      }
     >
-      {certificate ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Certificate Preview */}
-          <div className="space-y-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-admin-fg-muted flex items-center gap-1.5">
-              <FileBadge className="w-3.5 h-3.5" /> Certificate Preview
-            </h3>
-            <CertificateCard certificate={toVerifiedPayload(certificate)} />
-          </div>
-
-          {/* Certificate Information */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-admin-fg-muted flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5" /> Certificate Information
-            </h3>
-            <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-              <span className="text-[11px] font-semibold text-admin-fg-muted uppercase tracking-wider flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-admin-accent" /> Learner
-              </span>
-              <p className="text-sm font-bold text-admin-fg truncate">{certificate.learnerName}</p>
-              <Link
-                href={`/admin/users?userId=${encodeURIComponent(certificate.userId)}`}
-                className="inline-flex items-center gap-1 text-[11px] text-admin-info hover:text-admin-info/80 font-semibold"
-              >
-                View learner <ArrowRight className="w-3 h-3" />
-              </Link>
-            </div>
-            <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-              <span className="text-[11px] font-semibold text-admin-fg-muted uppercase tracking-wider flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-admin-info" /> Credential Type
-              </span>
-              <p className="text-sm font-bold text-admin-fg capitalize">{certificate.type.replace('_', ' ')}</p>
-              <p className="text-[11px] text-admin-fg-muted">{certificate.careerTitle || '—'}</p>
-            </div>
-            <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-              <span className="text-[11px] font-semibold text-admin-fg-muted uppercase tracking-wider flex items-center gap-1.5">
-                <CalendarDays className="w-3.5 h-3.5 text-admin-success" /> Issue Date
-              </span>
-              <p className="text-sm font-bold text-admin-fg">
-                {new Date(certificate.issuedAt).toLocaleDateString()}
-              </p>
-              <p className="text-[11px] font-mono text-admin-fg-muted">{certificate.code}</p>
-            </div>
-            <div className="rounded-xl bg-admin-surface-raised border border-admin-border p-4 space-y-1">
-              <span className="text-[11px] font-semibold text-admin-fg-muted uppercase tracking-wider flex items-center gap-1.5">
-                <Zap className="w-3.5 h-3.5 text-admin-warning" /> Milestones
-              </span>
-              <p className="text-sm font-bold text-admin-fg">
-                {certificate.lessonsCompleted} lessons · {certificate.modulesCompleted} modules
-              </p>
-              <p className="text-[11px] text-admin-fg-muted">{certificate.totalXp.toLocaleString()} XP</p>
-            </div>
-
-            {/* Public verification link */}
-            <a
-              href={certificate.verificationUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-admin-info-soft text-admin-info text-xs font-bold border border-admin-info/25 transition-colors hover:bg-admin-info/20"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Open public verification page
-            </a>
-          </div>
+      {!isLoaded ? (
+        <div role="status" aria-label="Loading the certificate">
+          <AdminSectionSkeleton />
         </div>
-      ) : (
+      ) : opened.failed ? (
+        <AdminErrorState title="This certificate could not be loaded" onRetry={refresh} />
+      ) : !certificate ? (
         <AdminEmptyState
           icon={FileBadge}
-          title="Certificate not found"
-          description={
-            certificateId
-              ? `No certificate matches id "${certificateId}".`
-              : 'Select a certificate to view its details.'
-          }
+          title="This certificate no longer exists"
+          description="It may have been deleted together with the account."
         />
+      ) : (
+        <>
+          {certificate.isTest && (
+            <AdminAlert variant="warning" title="This is a test certificate" description="It is left out of every total." />
+          )}
+          <CertificateCard certificate={toPreview(certificate)} />
+          <FactList>
+            <Fact label="Learner">
+              <Link
+                href={`/admin/users?userId=${encodeURIComponent(certificate.userId)}`}
+                className="font-semibold text-admin-accent underline-offset-2 hover:underline"
+              >
+                Open their account
+              </Link>
+            </Fact>
+            <Fact label="Type">{certificateTypeLabel(certificate.type)}</Fact>
+            <Fact label="Issued">{formatDateTime(certificate.issuedAt)}</Fact>
+            <Fact label="Finished by then">
+              {formatNumber(certificate.lessonsCompleted)} lessons, {formatNumber(certificate.modulesCompleted)} modules
+            </Fact>
+            <Fact label="XP by then">{formatNumber(certificate.totalXp)}</Fact>
+          </FactList>
+        </>
       )}
     </AdminDrawer>
   )

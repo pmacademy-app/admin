@@ -1,111 +1,144 @@
 'use client'
 
-import { useState } from 'react'
+import React, { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { CalendarSearch, RefreshCw } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { RefreshCw } from 'lucide-react'
+import { FIELD_ROW } from '@/components/admin/system/SystemFilterBar'
+import { AdminAlert } from '@/components/admin/ui/AdminAlert'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
+import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
+import { AdminDatePicker } from '@/components/admin/ui/AdminDatePicker'
+import { AdminField } from '@/components/admin/ui/AdminField'
+import { formatDateKey, pluralize } from '@/lib/admin/format'
+import type { RunDigestResult } from '@/lib/admin/security-digest/job'
 import { apiPost } from '@/lib/api/client'
+import { cn } from '@/lib/utils'
 
-export const SECURITY_DIGEST_GENERATE_PATH = '/api/admin/security/digest'
+type Generated = Extract<RunDigestResult, { status: 'ok' }>
 
-interface GenerateResponse {
-  success: boolean
-  result?:
-    | { status: 'not_set_up'; day: string; migration: string }
-    | { status: 'ok'; day: string; severity: string; findings: number; webhook: string }
-  error?: string
+const ALERT_WORDS: Record<Generated['webhook'], string> = {
+  sent: 'The alert was sent.',
+  not_configured: 'No alert was sent, because no alert webhook is set up.',
+  failed: 'The alert could not be delivered.',
+  skipped_no_findings: 'There was nothing to alert about.',
+  skipped_already_sent: 'The alert for this day had already gone out, so it was not sent again.',
+  skipped_manual_run: 'No alert was sent. The nightly run still sends its own.',
 }
 
-const WEBHOOK_COPY: Record<string, string> = {
-  sent: 'alert sent',
-  not_configured: 'no alert webhook configured',
-  failed: 'alert delivery failed',
-  skipped_no_findings: 'no alert needed',
-  skipped_already_sent: 'alert was already sent for this day',
+const NOTIFY_WORDS: Partial<Record<Generated['notified'], string>> = {
+  sent: 'Every admin got a notification.',
+  no_admins: 'No admin could be notified.',
+  failed: 'The admins could not be notified.',
 }
 
-/**
- * Day picker and "Generate now" for the security summary page. Viewing a day only
- * changes the URL; generating calls the admin-only route, then refreshes the page.
- */
-export function SecurityDigestControls({ defaultDay, maxDay }: { defaultDay: string; maxDay: string }) {
+function whatHappened({ findings, webhook, notified }: Generated): string {
+  return [pluralize(findings, 'finding') + '.', ALERT_WORDS[webhook], NOTIFY_WORDS[notified]].filter(Boolean).join(' ')
+}
+
+/** Choosing a day to look at, and generating its summary again without waiting for the night. */
+export function SecurityDigestControls({
+  defaultDay,
+  maxDay,
+  savedDays,
+}: {
+  defaultDay: string
+  maxDay: string
+  /** Days that already have a summary, which a new run replaces. */
+  savedDays: string[]
+}) {
   const router = useRouter()
   const [day, setDay] = useState(defaultDay)
-  const [force, setForce] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+  const [shownDay, setShownDay] = useState(defaultDay)
+  const [isAsking, setIsAsking] = useState(false)
+  const [sendsAlert, setSendsAlert] = useState(false)
+  const [generated, setGenerated] = useState<Generated | null>(null)
+  const isValid = day !== '' && day <= maxDay
+
+  // Another day opened. The result of a run stays while its own day is on screen.
+  if (defaultDay !== shownDay) {
+    setShownDay(defaultDay)
+    setDay(defaultDay)
+    if (generated && generated.day !== defaultDay) setGenerated(null)
+  }
 
   const generate = async () => {
-    setLoading(true)
-    setMessage(null)
-    try {
-      const res = await apiPost<GenerateResponse>(SECURITY_DIGEST_GENERATE_PATH, { day, force })
-      if (!res.ok || !res.data.success || !res.data.result) {
-        setMessage({ tone: 'error', text: !res.ok ? res.error.message : res.data.error || 'Could not generate the summary.' })
-        return
-      }
-      const result = res.data.result
-      if (result.status === 'not_set_up') {
-        setMessage({ tone: 'error', text: `Not set up yet: apply ${result.migration} first.` })
-        return
-      }
-      setMessage({
-        tone: 'ok',
-        text: `Summary for ${result.day} saved: ${result.findings} findings, ${WEBHOOK_COPY[result.webhook] ?? result.webhook}.`,
-      })
-      router.push(`/admin/security?day=${result.day}`)
-      router.refresh()
-    } catch {
-      setMessage({ tone: 'error', text: 'Network error while generating the summary.' })
-    } finally {
-      setLoading(false)
+    setGenerated(null)
+    const response = await apiPost<{ result: RunDigestResult }>('/api/admin/security/digest', { day, force: sendsAlert })
+    if (!response.ok) return response
+    const { result } = response.data
+    if (result.status === 'not_set_up') {
+      return { error: `The security check is not set up in this database. Apply the migration ${result.migration} first.` }
     }
+    setGenerated(result)
+    router.push(`/admin/security?day=${result.day}`)
+    router.refresh()
   }
 
   return (
-    <div className="flex flex-col items-start gap-2 md:items-end">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="sr-only" htmlFor="security-digest-day">
-          Day
-        </label>
-        <input
-          id="security-digest-day"
-          type="date"
-          value={day}
-          max={maxDay}
-          onChange={(e) => setDay(e.target.value)}
-          className="h-8 rounded-lg border border-admin-border bg-admin-surface px-2 text-xs text-admin-fg"
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!day}
-          onClick={() => router.push(`/admin/security?day=${day}`)}
-          className="border-admin-border bg-admin-surface text-admin-fg hover:bg-admin-surface-raised"
+    <div className="space-y-4">
+      <form
+        className={cn('flex flex-wrap gap-2', FIELD_ROW)}
+        onSubmit={(event) => {
+          event.preventDefault()
+          setGenerated(null)
+          router.push(`/admin/security?day=${day}`)
+        }}
+      >
+        <AdminField label="Day" className="w-44">
+          <AdminDatePicker value={day} max={maxDay} onValueChange={setDay} />
+        </AdminField>
+        <AdminButton type="submit" disabled={!isValid}>
+          Show
+        </AdminButton>
+        <AdminButton
+          icon={RefreshCw}
+          disabled={!isValid}
+          onClick={() => {
+            setSendsAlert(false)
+            setIsAsking(true)
+          }}
         >
-          <CalendarSearch aria-hidden="true" />
-          View
-        </Button>
-        <Button type="button" variant="admin" size="sm" loading={loading} disabled={!day} onClick={generate}>
-          {!loading && <RefreshCw aria-hidden="true" />}
           Generate now
-        </Button>
-      </div>
-      <label className="flex items-center gap-1.5 text-[11px] text-admin-fg-muted">
-        <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-        Resend the alert even if it already went out for this day
-      </label>
-      <div aria-live="polite">
-        {message && (
-          <p
-            data-testid="security-digest-message"
-            className={`text-[11px] ${message.tone === 'ok' ? 'text-admin-success' : 'text-admin-danger'}`}
-          >
-            {message.text}
-          </p>
-        )}
-      </div>
+        </AdminButton>
+      </form>
+
+      {generated && (
+        <AdminAlert
+          announce
+          variant={generated.webhook === 'failed' || generated.notified === 'failed' ? 'warning' : 'success'}
+          title={`Summary for ${formatDateKey(generated.day)} saved`}
+          description={whatHappened(generated)}
+        />
+      )}
+
+      <AdminConfirmDialog
+        open={isAsking}
+        onOpenChange={setIsAsking}
+        title={`Generate the summary for ${isValid ? formatDateKey(day) : 'this day'}?`}
+        description={
+          savedDays.includes(day)
+            ? 'It replaces the summary saved for this day.'
+            : 'It is saved here, next to the others.'
+        }
+        confirmLabel="Generate"
+        onConfirm={generate}
+      >
+        <label className="flex cursor-pointer items-start gap-2.5 text-sm text-admin-fg">
+          <input
+            type="checkbox"
+            checked={sendsAlert}
+            onChange={(event) => setSendsAlert(event.target.checked)}
+            className="mt-0.5 size-4 shrink-0 cursor-pointer accent-admin-accent"
+          />
+          <span>
+            Also send the alert
+            <span className="block text-xs leading-relaxed text-admin-fg-muted">
+              Even if the alert for this day already went out. Admins also get a notification when the summary
+              has a high finding.
+            </span>
+          </span>
+        </label>
+      </AdminConfirmDialog>
     </div>
   )
 }

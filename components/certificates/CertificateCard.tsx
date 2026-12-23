@@ -45,6 +45,8 @@ export function CertificateCard({ certificate }: CertificateCardProps) {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
+    // Same day as the public verification page, wherever the admin is.
+    timeZone: 'UTC',
   })
 
   // QR Code encodes the direct verification URL for online scanning

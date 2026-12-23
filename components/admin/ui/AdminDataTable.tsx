@@ -1,5 +1,11 @@
 import React from 'react'
-import { Inbox, ArrowUp, ArrowDown, ChevronsUpDown, ChevronRight } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, ChevronsUpDown } from 'lucide-react'
+import { AdminSelect } from '@/components/admin/ui/AdminControls'
+import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
+import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
+import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
+import { AdminTableRowsSkeleton } from '@/components/admin/ui/AdminSkeleton'
+import { AdminTableScroller } from '@/components/admin/ui/AdminTableScroller'
 import { cn } from '@/lib/utils'
 
 export interface Column<T> {
@@ -29,18 +35,41 @@ export interface AdminDataTableProps<T> {
   columns: Column<T>[]
   data: T[]
   keyExtractor: (item: T) => string
+  /** Names the table for screen readers, e.g. "Learners". */
+  label?: string
   emptyTitle?: string
   emptyDescription?: string
+  /** A button for the empty state, e.g. "Clear filters". */
+  emptyAction?: React.ReactNode
+  /** Rows are being fetched. Shows placeholders, or dims the rows already on screen. */
+  loading?: boolean
+  /** The fetch failed. Replaces an empty table; rows already on screen stay under a warning. */
+  error?: string | null
+  /** Retry for `error`. Defaults to reloading the current page's data. */
+  onRetry?: () => void
   className?: string
   /** Active sort state (renders indicators on matching sortable headers). */
   sort?: TableSort | null
   onSortChange?: (sort: TableSort) => void
-  /** Row click handler — rows become keyboard-focusable and clickable. */
+  /** Opens a row: click anywhere on it, or Enter or Space while the row has focus. */
   onRowClick?: (row: T) => void
   /** Accessible label for each clickable row (defaults to "Open details"). */
   rowAriaLabel?: (row: T) => string
   /** Optional per-row action cell rendered after the last column. */
   rowActions?: (row: T) => React.ReactNode
+}
+
+const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="switch"]'
+
+/**
+ * Whether a click on a row was meant for something inside it. Also true for a click in a dialog
+ * that a cell opened: React passes those up to the row although they happened outside it.
+ */
+function isForControlInside(event: React.MouseEvent<HTMLElement>): boolean {
+  const target = event.target as Element
+  if (!event.currentTarget.contains(target)) return true
+  const control = target.closest(INTERACTIVE)
+  return control !== null && event.currentTarget.contains(control)
 }
 
 function cellValue<T>(col: Column<T>, item: T): React.ReactNode {
@@ -53,22 +82,88 @@ function cellValue<T>(col: Column<T>, item: T): React.ReactNode {
 
 const isEmpty = (node: React.ReactNode) => node === null || node === undefined || node === false || node === ''
 
+const sortKeyOf = <T,>(col: Column<T>) => col.sortKey || String(col.accessorKey || col.header)
+
+interface SortProps {
+  sort?: TableSort | null
+  onSortChange: (sort: TableSort) => void
+}
+
+function SortableHeader<T>({ col, sort, onSortChange }: SortProps & { col: Column<T> }) {
+  const key = sortKeyOf(col)
+  const dir = sort?.key === key ? sort.dir : null
+  const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ChevronsUpDown
+
+  return (
+    <th
+      scope="col"
+      className={cn('px-3 py-2 first:pl-5 last:pr-5', col.headerClassName)}
+      aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}
+    >
+      <button
+        type="button"
+        onClick={() => onSortChange({ key, dir: dir === 'asc' ? 'desc' : 'asc' })}
+        className="-mx-1.5 inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left font-medium transition-colors hover:text-admin-fg"
+      >
+        {col.header}
+        <Icon aria-hidden="true" className={cn('size-3 shrink-0', dir ? 'text-admin-accent' : 'opacity-60')} />
+      </button>
+    </th>
+  )
+}
+
+/** Phones have no header row to press, so sorting moves into a select above the cards. */
+function PhoneSort<T>({ columns, sort, onSortChange }: SortProps & { columns: Column<T>[] }) {
+  const id = React.useId()
+  return (
+    <div className="flex items-center gap-2 text-xs text-admin-fg-muted">
+      <label htmlFor={id} className="shrink-0">
+        Sort by
+      </label>
+      <AdminSelect
+        id={id}
+        value={sort ? `${sort.key}:${sort.dir}` : ''}
+        onChange={(event) => {
+          const [key, dir] = event.target.value.split(':')
+          if (key) onSortChange({ key, dir: dir === 'desc' ? 'desc' : 'asc' })
+        }}
+        className="flex-1"
+      >
+        {!sort && <option value="">Default</option>}
+        {columns.map((col) => {
+          const key = sortKeyOf(col)
+          const name = typeof col.header === 'string' ? col.header : key
+          return (
+            <React.Fragment key={key}>
+              <option value={`${key}:asc`}>{name}, ascending</option>
+              <option value={`${key}:desc`}>{name}, descending</option>
+            </React.Fragment>
+          )
+        })}
+      </AdminSelect>
+    </div>
+  )
+}
+
 /**
- * Presentational data table with optional sorting, row clicks and per-row
- * actions. Column `cell` render callbacks and `keyExtractor` are defined by
- * the caller (server page or client wrapper). Interactive features (search,
- * pagination, sorting, row clicks) are wired through props — the table itself
- * stays presentational.
+ * The console's table: sortable headers, rows that open, per-row actions, and its own loading,
+ * empty and error states. Column `cell` callbacks and `keyExtractor` come from the caller, and
+ * so do search and paging.
  *
- * Below md the same rows render as tappable cards: the first column is the card
- * title and the rest become label/value pairs, so nothing needs sideways scrolling.
+ * Below md the same rows render as tappable cards: the first column is the card title and the
+ * rest become label and value pairs, so nothing needs sideways scrolling.
  */
 export function AdminDataTable<T>({
   columns,
   data,
   keyExtractor,
-  emptyTitle = 'No records found',
-  emptyDescription = 'There are no items matching your criteria at this time.',
+  label,
+  emptyTitle = 'Nothing here yet',
+  emptyDescription = 'Nothing matches the current filters.',
+  emptyAction,
+  loading = false,
+  error = null,
+  onRetry,
   className,
   sort,
   onSortChange,
@@ -76,226 +171,152 @@ export function AdminDataTable<T>({
   rowAriaLabel,
   rowActions,
 }: AdminDataTableProps<T>) {
-  const handleSort = (col: Column<T>) => {
-    if (!onSortChange) return
-    const key = col.sortKey || String(col.accessorKey || col.header)
-    const nextDir = sort?.key === key && sort.dir === 'asc' ? 'desc' : 'asc'
-    onSortChange({ key, dir: nextDir })
-  }
-
-  const renderHeader = (col: Column<T>, idx: number) => {
-    if (col.sortable && onSortChange) {
-      const key = col.sortKey || String(col.accessorKey || col.header)
-      const active = sort?.key === key
-      const dir = active ? sort!.dir : null
-      return (
-        <th
-          key={idx}
-          className={cn('px-5 py-3.5', col.headerClassName)}
-          aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-        >
-          <button
-            type="button"
-            onClick={() => handleSort(col)}
-            className="inline-flex items-center gap-1.5 uppercase tracking-wider text-[10px] font-bold text-admin-fg-subtle transition-colors hover:text-admin-fg cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50"
-          >
-            {col.header}
-            {active ? (
-              dir === 'asc' ? (
-                <ArrowUp className="w-3 h-3 text-admin-accent" />
-              ) : (
-                <ArrowDown className="w-3 h-3 text-admin-accent" />
-              )
-            ) : (
-              <ChevronsUpDown className="w-3 h-3 opacity-50" />
-            )}
-          </button>
-        </th>
-      )
-    }
+  if (data.length === 0) {
+    if (error) return <AdminErrorState title={error} onRetry={onRetry} className={className} />
+    if (loading) return <AdminTableRowsSkeleton columns={columns.length} className={className} />
     return (
-      <th key={idx} className={cn('px-5 py-3.5', col.headerClassName)}>
-        {col.header}
-      </th>
+      <AdminEmptyState
+        title={emptyTitle}
+        description={emptyDescription}
+        action={emptyAction}
+        className={className}
+      />
     )
   }
 
-  const sortableCols = onSortChange ? columns.filter((c) => c.sortable) : []
-  const keyOf = (col: Column<T>) => col.sortKey || String(col.accessorKey || col.header)
+  const sortableCols = columns.filter((c) => c.sortable)
   const [titleCol, ...restCols] = columns
   const mobileCols = restCols.filter((c) => !c.hideOnMobile && !c.isActions)
   const actionCols = restCols.filter((c) => !c.hideOnMobile && c.isActions)
 
+  const openLabel = (item: T) => rowAriaLabel?.(item) ?? 'Open details'
+  const openOnClick = (item: T) =>
+    onRowClick &&
+    ((event: React.MouseEvent<HTMLElement>) => {
+      if (!isForControlInside(event)) onRowClick(item)
+    })
+  const openOnKey = (item: T) =>
+    onRowClick &&
+    ((event: React.KeyboardEvent<HTMLElement>) => {
+      // Keys pressed in a button, link or field inside the row belong to it.
+      if (event.target !== event.currentTarget) return
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      onRowClick(item)
+    })
+
   return (
-    <div className={cn('space-y-4', className)}>
+    <div
+      className={cn('space-y-3 transition-opacity', loading && 'opacity-60', className)}
+      aria-busy={loading || undefined}
+    >
+      {error && <AdminLoadWarning message={error} onRetry={onRetry} />}
+
       {/* Phone: card list */}
-      <div className="md:hidden space-y-3">
-        {sortableCols.length > 0 && data.length > 1 && (
-          <div className="flex items-center justify-end gap-2 text-xs text-admin-fg-muted">
-            <label htmlFor={`sort-${sortableCols.map(keyOf).join('-')}`}>Sort by</label>
-            <select
-              id={`sort-${sortableCols.map(keyOf).join('-')}`}
-              value={sort ? `${sort.key}:${sort.dir}` : ''}
-              onChange={(e) => {
-                const [key, dir] = e.target.value.split(':')
-                if (key) onSortChange?.({ key, dir: dir === 'desc' ? 'desc' : 'asc' })
-              }}
-              className="h-10 rounded-lg border border-admin-border bg-admin-surface px-2 font-semibold text-admin-fg"
-            >
-              {!sort && <option value="">Default</option>}
-              {sortableCols.map((col) => {
-                const label = typeof col.header === 'string' ? col.header : keyOf(col)
-                return (
-                  <React.Fragment key={keyOf(col)}>
-                    <option value={`${keyOf(col)}:asc`}>{label} (A to Z, low to high)</option>
-                    <option value={`${keyOf(col)}:desc`}>{label} (Z to A, high to low)</option>
-                  </React.Fragment>
-                )
-              })}
-            </select>
-          </div>
+      <div className="space-y-3 md:hidden">
+        {onSortChange && sortableCols.length > 0 && data.length > 1 && (
+          <PhoneSort columns={sortableCols} sort={sort} onSortChange={onSortChange} />
         )}
 
-        {data.length === 0 ? (
-          <div className="rounded-2xl border border-admin-border bg-admin-surface px-5 py-10 text-center">
-            <Inbox className="w-8 h-8 text-admin-fg-subtle mx-auto stroke-[1.5]" />
-            <p className="mt-2 text-sm font-bold text-admin-fg">{emptyTitle}</p>
-            <p className="mt-1 text-xs text-admin-fg-muted">{emptyDescription}</p>
-          </div>
-        ) : (
-          <ul className="space-y-3">
-            {data.map((item) => {
-              const clickable = Boolean(onRowClick)
-              return (
-                <li
-                  key={keyExtractor(item)}
-                  onClick={clickable ? () => onRowClick!(item) : undefined}
-                  onKeyDown={
-                    clickable
-                      ? (e) => {
-                          if (e.target !== e.currentTarget) return
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            onRowClick!(item)
-                          }
-                        }
-                      : undefined
-                  }
-                  tabIndex={clickable ? 0 : undefined}
-                  role={clickable ? 'button' : undefined}
-                  aria-label={clickable ? (rowAriaLabel ? rowAriaLabel(item) : 'Open details') : undefined}
-                  className={cn(
-                    'rounded-2xl border border-admin-border bg-admin-surface p-4 text-xs text-admin-fg-muted shadow-xs',
-                    clickable &&
-                      'cursor-pointer transition-colors active:bg-admin-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent/50'
-                  )}
-                >
-                  {titleCol && (
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1 text-sm text-admin-fg">{cellValue(titleCol, item)}</div>
-                      {clickable && <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-admin-fg-subtle" aria-hidden="true" />}
-                    </div>
-                  )}
-                  {mobileCols.length > 0 && (
-                    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-admin-border pt-3">
-                      {mobileCols.map((col, idx) => {
-                        const value = cellValue(col, item)
-                        if (isEmpty(value)) return null
-                        return (
-                          <div key={idx} className="min-w-0">
-                            {typeof col.header === 'string' && col.header && (
-                              <dt className="text-[10px] font-bold uppercase tracking-wider text-admin-fg-subtle">
-                                {col.header}
-                              </dt>
-                            )}
-                            <dd className="mt-0.5 min-w-0 break-words font-medium text-admin-fg">{value}</dd>
-                          </div>
-                        )
-                      })}
-                    </dl>
-                  )}
-                  {(rowActions || actionCols.length > 0) && (
-                    <div
-                      className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-admin-border pt-3 [&_button]:min-h-10 [&_button]:px-3 [&_button]:text-xs [&_a]:min-h-10"
-                      onClick={(e) => e.stopPropagation()}
-                      onKeyDown={(e) => e.stopPropagation()}
+        <ul aria-label={label} className="space-y-3">
+          {data.map((item) => (
+            <li
+              key={keyExtractor(item)}
+              onClick={openOnClick(item)}
+              className={cn(
+                'rounded-xl border border-admin-border bg-admin-surface p-4 text-xs text-admin-fg-muted shadow-card',
+                onRowClick && 'cursor-pointer transition-colors active:bg-admin-surface-raised'
+              )}
+            >
+              {titleCol && (
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 text-sm text-admin-fg">{cellValue(titleCol, item)}</div>
+                  {onRowClick && (
+                    <button
+                      type="button"
+                      aria-label={openLabel(item)}
+                      onClick={() => onRowClick(item)}
+                      className="-mr-3 -mt-2.5 inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-admin-fg-subtle"
                     >
-                      {actionCols.map((col, idx) => (
-                        <React.Fragment key={idx}>{cellValue(col, item)}</React.Fragment>
-                      ))}
-                      {rowActions?.(item)}
-                    </div>
+                      <ChevronRight className="size-4" aria-hidden="true" />
+                    </button>
                   )}
-                </li>
-              )
-            })}
-          </ul>
-        )}
+                </div>
+              )}
+              {mobileCols.length > 0 && (
+                <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-admin-border pt-3">
+                  {mobileCols.map((col, idx) => {
+                    const value = cellValue(col, item)
+                    if (isEmpty(value)) return null
+                    return (
+                      <div key={idx} className="min-w-0">
+                        <dt className="font-medium text-admin-fg-subtle">{col.header}</dt>
+                        <dd className="mt-0.5 min-w-0 break-words font-medium text-admin-fg">{value}</dd>
+                      </div>
+                    )
+                  })}
+                </dl>
+              )}
+              {(rowActions || actionCols.length > 0) && (
+                <div className="empty:hidden mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-admin-border pt-3 [&_a]:min-h-10 [&_button]:min-h-10 [&_button]:px-3 [&_button]:text-xs">
+                  {actionCols.map((col, idx) => (
+                    <React.Fragment key={idx}>{cellValue(col, item)}</React.Fragment>
+                  ))}
+                  {rowActions?.(item)}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
       </div>
 
-      {/* Tablet and desktop: table */}
-      <div className="hidden md:block bg-admin-surface border border-admin-border rounded-xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto scrollbar-thin">
-          <table className="w-full text-left text-xs text-admin-fg-muted min-w-[640px]">
-            <thead className="bg-admin-surface-raised text-admin-fg-subtle uppercase tracking-wider text-[10px] font-bold border-b border-admin-border sticky top-0 z-10">
+      {/* Tablet and desktop: table. `overflow-clip` rounds the corners without trapping the
+          sticky header the way `overflow-hidden` would. */}
+      <div className="hidden overflow-clip rounded-xl border border-admin-border bg-admin-surface shadow-card md:block">
+        <AdminTableScroller label={label ?? 'Table'}>
+          <table aria-label={label} className="w-full min-w-[640px] text-left text-xs text-admin-fg-muted">
+            <thead className="sticky top-(--admin-header-height) z-10 bg-admin-surface-raised shadow-[inset_0_-1px_0_var(--admin-border)]">
               <tr>
-                {columns.map((col, idx) => renderHeader(col, idx))}
-                {rowActions && <th className="px-5 py-3.5 text-right">Actions</th>}
+                {columns.map((col, idx) =>
+                  col.sortable && onSortChange ? (
+                    <SortableHeader key={idx} col={col} sort={sort} onSortChange={onSortChange} />
+                  ) : (
+                    <th key={idx} scope="col" className={cn('px-3 py-3 font-medium first:pl-5 last:pr-5', col.headerClassName)}>
+                      {col.header}
+                    </th>
+                  )
+                )}
+                {rowActions && (
+                  <th scope="col" className="px-3 py-3 text-right font-medium last:pr-5">
+                    Actions
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-admin-border font-medium">
-              {data.length === 0 ? (
-                <tr>
-                  <td colSpan={columns.length + (rowActions ? 1 : 0)} className="px-5 py-12 text-center text-admin-fg-muted">
-                    <div className="max-w-sm mx-auto space-y-2">
-                      <Inbox className="w-8 h-8 text-admin-fg-subtle mx-auto stroke-[1.5]" />
-                      <p className="text-sm font-bold text-admin-fg">{emptyTitle}</p>
-                      <p className="text-xs text-admin-fg-muted">{emptyDescription}</p>
-                    </div>
-                  </td>
+              {data.map((item) => (
+                <tr
+                  key={keyExtractor(item)}
+                  onClick={openOnClick(item)}
+                  onKeyDown={openOnKey(item)}
+                  tabIndex={onRowClick ? 0 : undefined}
+                  aria-label={onRowClick ? openLabel(item) : undefined}
+                  className={cn(
+                    'transition-colors',
+                    onRowClick && 'focus-inset cursor-pointer hover:bg-admin-bg'
+                  )}
+                >
+                  {columns.map((col, idx) => (
+                    <td key={idx} className={cn('px-3 py-3.5 first:pl-5 last:pr-5', col.className)}>
+                      {cellValue(col, item)}
+                    </td>
+                  ))}
+                  {rowActions && <td className="px-3 py-3.5 text-right last:pr-5">{rowActions(item)}</td>}
                 </tr>
-              ) : (
-                data.map((item) => (
-                  <tr
-                    key={keyExtractor(item)}
-                    onClick={onRowClick ? () => onRowClick(item) : undefined}
-                    onKeyDown={
-                      onRowClick
-                        ? (e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault()
-                              onRowClick(item)
-                            }
-                          }
-                        : undefined
-                    }
-                    tabIndex={onRowClick ? 0 : undefined}
-                    aria-label={onRowClick ? (rowAriaLabel ? rowAriaLabel(item) : 'Open details') : undefined}
-                    className={cn(
-                      'transition-colors group',
-                      onRowClick && 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-admin-accent/50'
-                    )}
-                  >
-                    {columns.map((col, idx) => (
-                      <td key={idx} className={cn('px-5 py-4', col.className)}>
-                        {cellValue(col, item)}
-                      </td>
-                    ))}
-                    {rowActions && (
-                      <td
-                        className="px-5 py-4 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                        onKeyDown={(e) => e.stopPropagation()}
-                      >
-                        {rowActions(item)}
-                      </td>
-                    )}
-                  </tr>
-                ))
-              )}
+              ))}
             </tbody>
           </table>
-        </div>
+        </AdminTableScroller>
       </div>
     </div>
   )

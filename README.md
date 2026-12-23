@@ -23,6 +23,9 @@ loaders, UI primitives) are copies of the web repo files at the same paths, refr
   from `process.cwd()/content`, and `next.config.ts` traces it into every server function.
 - `lib/learner-revalidate.ts`: purges learner caches on the learner site (see below).
 - `lib/admin/cron-trigger.ts` and `POST /api/admin/system/cron/[name]`: runs a learner cron job.
+- `components/admin/ui` and `components/admin/shell`: the shared console components. Pages use
+  these and the `--admin-*` colors in `app/globals.css`, light mode only.
+- `lib/admin/format.ts`: every date and number shown in the console goes through it.
 - `scripts/sync-from-web.mjs`: refreshes the shared copies and the content snapshot.
 
 ## How it relates to the web repo
@@ -44,7 +47,15 @@ unsubscribe. Those stay on the learner site. Two server-to-server calls connect 
 2. Scheduled jobs. Run-now calls `POST ${LEARNER_SITE_URL}/api/cron/<name>` with
    `Authorization: Bearer ${CRON_SECRET}` from the server. Allowed names: `process-email-queue`,
    `retry-failed`, `daily-reminder`, `weekly-recap`, `cleanup`, `lifecycle`,
-   `process-broadcasts`.
+   `process-broadcasts`. `cleanup` started from here is always a dry run.
+
+Email to learners is sent by the learner site, never by this app. A direct message, a broadcast
+or a retry only adds or changes rows in the shared email queue here, then asks the learner site
+to run `process-email-queue`. When the learner site cannot be reached the email stays queued for
+its next scheduled run, and the console says so. The one exception is a test email to an admin,
+which this app sends itself.
+
+The console loads no analytics or tracking script.
 
 Session cookies are host-only (no `Domain` attribute), so an admin session is never sent to the
 learner site and a learner session is never sent here. Admins sign in again on the admin host.
@@ -72,6 +83,12 @@ be merged by hand. Protected files:
 - `app/api/auth/{login,session,refresh,logout}/route.ts`, `vitest.setup.ts`
 - `lib/api/actor.ts`, `lib/auth.ts` and the other modules that diverged when the web repo
   removed the admin console (see the list in `scripts/sync-from-web.mjs`)
+- `lib/notifications/queue/processor.ts` (only adds to the queue, the learner site sends)
+- `lib/notifications/automations/service.ts` (refuses to save when the current settings could not
+  be read)
+- `lib/auth/revoke-session.ts` (a network failure is not reported as a revoked session)
+- `lib/settings/settings-service.ts`, `lib/feedback/lesson-feedback-service.ts` (protected until
+  the learner site has the same fixes, branch `fix/admin-overhaul-counterparts`)
 - the monitoring files: `lib/monitoring/{logger,redaction,client-error-beacon,client-error-listeners,release}.ts`,
   `lib/api/with-route.ts`, `lib/errors/api-response.ts`, `instrumentation.ts`,
   `app/api/client-errors/route.ts`
@@ -106,10 +123,21 @@ Repeats of one fingerprint within 15 minutes of its last occurrence (`updated_at
 `occurrence_count` instead of adding a row. A fingerprint whose latest row is resolved gets a new
 row marked `details.regression = true`.
 
-Where to look: System > Errors groups incidents by fingerprint (occurrences are the sum of
-`occurrence_count`, last seen is the latest `updated_at`), with filters for app and release; the
-drawer shows the stack and full details of the latest occurrence. System > Alerts lists
-individual rows; "Show details" expands the same view.
+Both System lists show error groups (`lib/admin/error-groups.ts`): every row with the same
+fingerprint is one problem. Occurrences are the sum of `occurrence_count`, last seen is the latest
+`updated_at`, and the group is as open as its most open row. A status change applies to the whole
+group.
+
+- System > Alerts is the list to act on. It opens on the groups that need attention: new, critical
+  or error, and seen in the last 7 days. The sidebar, the bell and the dashboard count the same
+  groups. Several can be acknowledged or resolved at once, and "Resolve old alerts" resolves every
+  open group that has not been seen for 7 to 90 days.
+- System > Errors is the full log, resolved errors and warnings included, with filters for app and
+  release. The drawer shows the stack and the details of the latest occurrence.
+
+A resolved error that happens again opens again right away. In this app an acknowledged one stays
+quiet for 7 days after the acknowledgement, or 24 hours when it is critical. The learner site has
+no such quiet period yet: there, a repeat more than 15 minutes after the last one opens it again.
 
 Ignore list: "Ignore" in the error drawer adds the fingerprint to the `system_settings` key
 `monitoring_ignored_fingerprints` (a JSON array, at most 500 entries, audited). Ignored groups
@@ -176,8 +204,9 @@ The proxy lets that path through without a session for that reason.
 
 **Delivery.** When the severity is low or higher, the plain-text summary (at most 3500
 characters) goes to `ALERT_WEBHOOK_URL` through the same out-of-band helper as critical
-incidents. When it is high, every admin also gets an in-app notification. Each goes out at most
-once per day: a re-run overwrites the stored digest but does not resend unless forced. With
+incidents. When it is high, every admin also gets an in-app notification. The nightly run sends
+each of them at most once per day. "Generate now" replaces the stored summary and sends nothing,
+unless "Also send the alert" is ticked; that never counts as the nightly delivery. With
 `SECURITY_DIGEST_SEND_EMPTY=true`, a day without findings sends one short "no findings" line.
 
 **Where to see it.** Console > System > Security (`/admin/security`): the selected day's
@@ -198,16 +227,16 @@ chosen day on demand; the run is written to the audit log as `security_digest_ge
 
 ## Builders
 
-The Prodily Builders review workspace is at `/admin/builders` (APIs under
-`app/api/admin/builders/`). It lists contributions from the public `/builders` form on the
-learner site, with filters, a detail drawer, guarded status changes and append-only notes.
+`/admin/builders` reviews contributions from a public Builders form on the learner site: filters,
+a detail drawer, guarded status changes and notes that can only be added to. The APIs are under
+`app/api/admin/builders/`.
 
-- `lib/builders/contribution-schema.ts` is a copy of the web repo file at the same path (types,
-  statuses, transitions, request schemas). Do not edit it here: change it in the web repo and
-  run `npm run sync:web`.
-- **Migration first.** It needs the held web migration
-  `20261130000001_builder_contributions.sql` applied before this code is deployed. Deploy order:
-  migration, then web, then admin. Full feature doc: `web/docs/BUILDERS.md`.
+**Not usable yet.** As of December 2026 the web repo has neither the migration
+`20261130000001_builder_contributions.sql` nor the public form. Until the tables exist the page
+says Builders is not set up and shows no numbers.
+
+The types, statuses and request checks are in `lib/builders/contribution-schema.ts`. A form built
+in the web repo has to use the same ones.
 
 ## Environment variables
 
@@ -221,24 +250,27 @@ Required at run time:
 - `INTERNAL_REVALIDATE_SECRET`: the same value as in the web project
 - `CRON_SECRET`: the same value as in the web project. Also authenticates the security summary
   cron (see Security summary)
-- `RESEND_API_KEY` and/or `BREVO_API_KEY` (the console sends direct messages, broadcasts and test
-  emails), plus optional `RESEND_FROM_EMAIL`, `RESEND_FROM_NAME`, `BREVO_FROM_EMAIL`,
-  `BREVO_FROM_NAME`, `PRIMARY_EMAIL_PROVIDER`
 
 Optional:
 
-- `ADMIN_TIMEZONE` (day boundaries on the dashboard, defaulting to the server timezone, and in
-  the security summary, defaulting to Asia/Kolkata)
+- `RESEND_API_KEY` and/or `BREVO_API_KEY`: only for test emails, today's Resend usage and the
+  "configured" lines on the System page. With them, `RESEND_FROM_EMAIL`, `RESEND_FROM_NAME`,
+  `BREVO_FROM_EMAIL`, `BREVO_FROM_NAME` and `PRIMARY_EMAIL_PROVIDER`
+- `ADMIN_TIMEZONE` (day boundaries on the dashboard and in the security summary, defaulting to
+  Asia/Kolkata)
 - `SECURITY_DIGEST_SEND_EMPTY` (`true` sends a daily "no findings" line for the security summary)
-- `VERCEL_API_TOKEN`, `SUPABASE_MANAGEMENT_API_KEY` (system page integrations)
 - `ALERT_WEBHOOK_URL` (out-of-band alerts and the daily security summary)
+
+Nothing reads `VERCEL_API_TOKEN` or `SUPABASE_MANAGEMENT_API_KEY` any more. If they are still set in
+the project, remove them: they give wide access.
 
 Build time: `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are inlined into the
 client bundle and shape the CSP, so set them before building. `NEXT_PUBLIC_SITE_URL` sets the
 metadata base and the trusted origin.
 
-Client bundles do not see `LEARNER_SITE_URL`, so links to learner pages in the browser (for
-example public portfolio, certificate and lesson links) fall back to `https://prodily.app`.
+`LEARNER_SITE_URL` is also inlined into the client bundle, as `NEXT_PUBLIC_LEARNER_SITE_URL`, so
+links to learner pages are the same on the server and in the browser. Do not set that name
+yourself. Without `LEARNER_SITE_URL` those links go to `https://prodily.app`.
 
 ## Vercel
 

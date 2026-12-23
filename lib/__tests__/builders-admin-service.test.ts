@@ -30,7 +30,6 @@ import {
   getBuilderDetail,
   getBuildersKpis,
   getBuildersPage,
-  getNewBuildersCount,
   normalizeBuildersFilters,
   setBuilderStatus,
 } from '@/lib/admin/builders-service'
@@ -118,14 +117,14 @@ describe('getBuildersPage', () => {
     expect(q.order[0]).toEqual({ column: 'created_at', ascending: false })
   })
 
-  it('applies page, type, date range and status=all', async () => {
+  it('applies page, type, status=all, and whole India days like the dates in the list', async () => {
     await getBuildersPage({ status: 'all', type: 'research_insights', from: '2026-11-01', to: '2026-11-30', page: '3' })
     const q = calls[0]
     expect(q.range).toEqual([50, 74])
     expect(eqValue(q, 'status')).toBeUndefined()
     expect(eqValue(q, 'contribution_type')).toBe('research_insights')
-    expect(q.filters).toContainEqual({ column: 'created_at', op: 'gte', value: '2026-11-01T00:00:00.000Z' })
-    expect(q.filters).toContainEqual({ column: 'created_at', op: 'lte', value: '2026-11-30T23:59:59.999Z' })
+    expect(q.filters).toContainEqual({ column: 'created_at', op: 'gte', value: '2026-10-31T18:30:00.000Z' })
+    expect(q.filters).toContainEqual({ column: 'created_at', op: 'lt', value: '2026-11-30T18:30:00.000Z' })
   })
 
   it('escapes the search term and matches reference, title, name and email', async () => {
@@ -152,9 +151,16 @@ describe('getBuildersPage', () => {
   })
 
   it('reports a failed read instead of throwing', async () => {
-    responder = () => ({ error: { message: 'relation does not exist', code: '42P01' } })
+    responder = () => ({ error: { message: 'connection reset' } })
     const page = await getBuildersPage({})
-    expect(page).toMatchObject({ items: [], total: 0, failed: true })
+    expect(page).toMatchObject({ items: [], total: 0, available: true, failed: true })
+  })
+
+  it.each(['42P01', 'PGRST205'])('says Builders is not available when the table is missing (%s)', async (code) => {
+    // As the real client does it: a head request for a missing table gives no error and no count.
+    responder = (q) => (q.head ? { count: null } : { error: { message: 'no such table', code } })
+    expect(await getBuildersPage({})).toMatchObject({ items: [], available: false, failed: false })
+    expect(await getBuildersKpis()).toMatchObject({ available: false, failed: false })
   })
 })
 
@@ -166,20 +172,12 @@ describe('counts', () => {
       return { count: status ? counts[status] : 21 }
     }
     const kpis = await getBuildersKpis()
-    expect(kpis).toEqual({ total: 21, byStatus: counts, failed: false })
+    expect(kpis).toEqual({ total: 21, byStatus: counts, available: true, failed: false })
   })
 
   it('marks KPIs failed when a count errors', async () => {
     responder = () => ({ error: { message: 'boom' } })
-    expect((await getBuildersKpis()).failed).toBe(true)
-  })
-
-  it('counts new contributions for the sidebar badge, 0 on error', async () => {
-    responder = () => ({ count: 7 })
-    expect(await getNewBuildersCount()).toBe(7)
-    expect(eqValue(calls[0], 'status')).toBe('new')
-    responder = () => ({ error: { message: 'missing table' } })
-    expect(await getNewBuildersCount()).toBe(0)
+    expect(await getBuildersKpis()).toMatchObject({ available: true, failed: true })
   })
 })
 

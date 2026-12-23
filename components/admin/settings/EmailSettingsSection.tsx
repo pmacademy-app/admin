@@ -1,123 +1,60 @@
 'use client'
 
 import React from 'react'
-import { Shield, RotateCcw, Key, Save } from 'lucide-react'
+import Link from 'next/link'
+import { Mail, Send } from 'lucide-react'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
-import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
-import { SettingRow } from '@/components/admin/settings/SettingRow'
 import { NumberInput } from '@/components/admin/ui/NumberInput'
+import { SettingRow } from '@/components/admin/settings/SettingRow'
+import { SettingsActions } from '@/components/admin/settings/SettingsActions'
+import { SETTING_LABELS } from '@/components/admin/settings/setting-labels'
+import type { SectionForm } from '@/components/admin/settings/use-settings-forms'
+import { SETTING_RANGES } from '@/lib/admin/settings-schema'
 import type { EmailSettings } from '@/lib/admin/types'
-import type { SettingsSectionKey } from '@/lib/admin/types'
 
-interface EmailSettingsSectionProps {
-  sectionKey: SettingsSectionKey
-  data: EmailSettings
-  onChange: (partial: Partial<EmailSettings>) => void
-  onSave: () => void
-  onReset: () => void
-  isDirty: boolean
-  isSaving: boolean
-  initialData: EmailSettings
-}
-
-export function EmailSettingsSection({
-  data,
-  onChange,
-  onSave,
-  onReset,
-  isDirty,
-  isSaving,
-}: EmailSettingsSectionProps) {
-  const handleInputChange = (field: keyof EmailSettings, value: string | number | boolean) => {
-    // Don't allow changing read-only field
-    if (field === 'resendApiKeyConfigured') return
-    onChange({ [field]: value })
-  }
-
+export function EmailSettingsSection({ form }: { form: SectionForm<EmailSettings> }) {
   return (
-    <div className="space-y-6">
-      {/* Limits — the only send limit the pipeline enforces. */}
-      <AdminSection title="Send Limits" icon={Shield} meta="Enforced by the email queue">
+    <div className="space-y-4">
+      <AdminSection title="Queued email" icon={Mail} bodyClassName="space-y-0">
         <SettingRow
-          label="Daily Send Limit"
-          description="Maximum non-critical emails the queue will dispatch per day. Verification and password-reset emails bypass this limit. Shared with the daily limit on the Communications workspace."
+          label={SETTING_LABELS.dailySendLimit}
+          description="The most queued emails that can go out in a day. Password resets and verification emails do not count. The email providers stop at their own limits first, 400 a day together unless changed, so a lower number here holds nothing back. New accounts per hour are capped at 1/24 of this number, and never below 15."
+          error={form.errors.dailySendLimit}
         >
           <NumberInput
-            value={data.dailySendLimit}
-            onChange={(e) => handleInputChange('dailySendLimit', parseInt(e.target.value) || 0)}
-            min={10}
-            max={1000}
-            step={10}
-            disabled={isSaving}
+            {...SETTING_RANGES.dailySendLimit}
+            inputMode="numeric"
+            value={form.values.dailySendLimit}
+            onChange={(event) => form.set({ dailySendLimit: event.target.value })}
+            disabled={form.isSaving}
+          />
+        </SettingRow>
+        <SettingRow
+          label={`${SETTING_LABELS.retryDelayMinutes} (minutes)`}
+          description="A failed email is tried again after about twice this long. Each further wait doubles, up to 2 hours."
+          error={form.errors.retryDelayMinutes}
+        >
+          <NumberInput
+            {...SETTING_RANGES.retryDelayMinutes}
+            inputMode="numeric"
+            value={form.values.retryDelayMinutes}
+            onChange={(event) => form.set({ retryDelayMinutes: event.target.value })}
+            disabled={form.isSaving}
           />
         </SettingRow>
       </AdminSection>
 
-      {/* Sender identity is environment configuration, not a setting. */}
-      <AdminSection title="Sender & Providers" icon={Key} meta="Environment configuration (read-only)">
-        <SettingRow
-          label="Sender Identity"
-          description="From name, sender address and reply-to come from BREVO_FROM_EMAIL / RESEND_FROM_EMAIL and the brand configuration. They are not editable here."
-        >
-          <span className="text-xs text-admin-fg-muted">Set in the deployment environment</span>
-        </SettingRow>
-
-        <SettingRow
-          label="Resend API Key"
-          description="Configured via RESEND_API_KEY environment variable. Cannot be changed here."
-        >
-          <div className="flex items-center gap-3">
-            <AdminStatusBadge
-              status={data.resendApiKeyConfigured ? 'healthy' : 'unhealthy'}
-              label={data.resendApiKeyConfigured ? 'Configured' : 'Not Configured'}
-            />
-            <span className="text-xs text-admin-fg-muted">
-              {data.resendApiKeyConfigured
-                ? 'RESEND_API_KEY is set in environment'
-                : 'Add RESEND_API_KEY to your deployment environment'}
-            </span>
-          </div>
-        </SettingRow>
+      <AdminSection title="Sender and email providers" icon={Send}>
+        <p className="max-w-[65ch] text-sm leading-relaxed text-admin-fg-muted">
+          The sender name, the address and the provider keys come from the deployment environment and
+          cannot be changed here.{' '}
+          <Link href="/admin/system" className="font-semibold text-admin-accent underline underline-offset-2">
+            System health
+          </Link>{' '}
+          shows what is configured.
+        </p>
       </AdminSection>
-
-      {/* Retry — only the backoff base is read by the queue. */}
-      <AdminSection title="Retry Behavior" icon={RotateCcw} meta="Applied by the email queue processor">
-        <SettingRow
-          label="Retry Delay (minutes)"
-          description="Base delay before a failed email is retried. The queue backs off exponentially from this value. The number of attempts is set per message priority, not globally."
-        >
-          <NumberInput
-            value={data.retryDelayMinutes}
-            onChange={(e) => handleInputChange('retryDelayMinutes', parseInt(e.target.value) || 0)}
-            min={1}
-            max={1440}
-            step={5}
-            disabled={isSaving}
-          />
-        </SettingRow>
-      </AdminSection>
-
-      {/* Actions */}
-      <div className="flex items-center justify-end gap-3 border-t border-admin-border pt-4">
-        <button
-          type="button"
-          onClick={onReset}
-          disabled={!isDirty || isSaving}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-admin-border bg-admin-surface text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          Reset
-        </button>
-        <button
-          type="button"
-          onClick={onSave}
-          disabled={!isDirty || isSaving}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-admin-accent text-admin-bg hover:bg-admin-accent/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
-        >
-          <Save className="w-3.5 h-3.5" />
-          {isSaving ? 'Saving…' : 'Save Changes'}
-        </button>
-      </div>
+      <SettingsActions form={form} />
     </div>
   )
 }

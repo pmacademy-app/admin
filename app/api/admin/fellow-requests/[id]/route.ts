@@ -1,11 +1,19 @@
-import { revalidatePath } from 'next/cache'
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 
+import { revalidateAdminShell } from '@/lib/admin/cache-tags'
 import { FellowRequestAdminService } from '@/lib/admin/fellow-request-service'
+import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
 import { RouteError, withRoute } from '@/lib/api/with-route'
-import { adminErrorMessage } from '@/lib/errors/api-response'
-import { revalidateAdminShell } from '@/lib/admin/cache-tags'
+
+const decisionSchema = z
+  .object({
+    decision: z.enum(['approved', 'rejected'], { error: 'Decision must be approved or rejected.' }),
+    /** Shown to the learner in the notification, so it is kept short. */
+    rejectionReason: z.string().trim().max(500, 'Keep the reason under 500 characters.').nullish(),
+  })
+  .strict()
 
 export const PATCH = withRoute(
   {
@@ -13,42 +21,46 @@ export const PATCH = withRoute(
     operation: 'admin.fellow_requests.id.patch',
     domain: 'admin',
     summary: 'Unexpected failure in PATCH /api/admin/fellow-requests/[id]',
+    body: decisionSchema,
   },
-  async ({ request, actor, params }) => {
+  async ({ actor, body, params }) => {
     const admin = requireAdmin(actor)
-    try {
-      const { id } = params
-      const body = await request.json().catch(() => ({}))
-      const { decision, rejectionReason } = body ?? {}
+    const outcome = await FellowRequestAdminService.reviewRequest(
+      admin.userId,
+      admin.email,
+      requireUuidParam(params.id),
+      body.decision,
+      body.rejectionReason ?? undefined
+    )
 
-      if (decision !== 'approved' && decision !== 'rejected') {
-        throw new RouteError(400, 'BAD_REQUEST', 'decision must be "approved" or "rejected".')
-      }
-
-      const result = await FellowRequestAdminService.reviewRequest(
-        admin.userId,
-        admin.email,
-        id,
-        decision,
-        typeof rejectionReason === 'string' ? rejectionReason : undefined
-      )
-
-      if (!result.success) {
-        throw new RouteError(400, 'BAD_REQUEST', result.error || 'Failed to review Fellow request.')
-      }
-
-      // The Fellow Requests queue lives inside the Moderation workspace (a tab,
-      // not its own route) and approval also flips is_fellow on the user's
-      // public portfolio/OG cache (handled inside toggleUserFellowStatus).
-      revalidatePath('/admin/moderation')
-      revalidatePath('/admin/users')
-      revalidateAdminShell()
-
-      return NextResponse.json({ success: true })
-    } catch (error: unknown) {
-      if (error instanceof RouteError) throw error
-      const message = adminErrorMessage(error, 'Failed to review Fellow request.')
-      throw new RouteError(500, 'ADMIN_FELLOW_REQUEST_FAILED', message)
+    switch (outcome.status) {
+      case 'not_found':
+        throw new RouteError(404, 'NOT_FOUND', 'That request no longer exists. Refresh the list.')
+      case 'conflict':
+        throw new RouteError(409, 'CONFLICT', `This request was already ${outcome.currentStatus}. Refresh the list.`, {
+          current: { status: outcome.currentStatus },
+        })
+      case 'portfolio_private':
+        throw new RouteError(
+          409,
+          'PORTFOLIO_PRIVATE',
+          'Fellow status needs a public portfolio, and this one is private. Ask the learner to make it public, or reject the request.'
+        )
+      case 'not_recorded':
+        throw new RouteError(
+          503,
+          'AUDIT_FAILED',
+          'This was not done, because it could not be recorded in the audit log. Try again in a minute.'
+        )
+      case 'failed':
+        throw new RouteError(
+          500,
+          'ADMIN_FELLOW_REQUEST_FAILED',
+          'The decision could not be saved. Refresh the list, then try again.'
+        )
+      case 'ok':
+        revalidateAdminShell()
+        return NextResponse.json({ success: true, status: body.decision })
     }
   }
 )

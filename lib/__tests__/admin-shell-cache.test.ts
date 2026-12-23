@@ -28,12 +28,26 @@ const fromCalls: string[] = []
 let countErrors: Record<string, unknown> = {}
 let clientThrows = false
 const COUNTS: Record<string, number> = {
+  users: 1,
+  fellow_requests: 1,
+  builder_contributions: 1,
+  notification_events: 9,
   contact_messages: 2,
   testimonials: 3,
-  system_errors: 4,
   email_queue: 5,
   capstone_submissions: 6,
   user_feedback: 7,
+}
+
+/** Four distinct fingerprints over five rows: alerts are groups, not rows. */
+const ROWS: Record<string, unknown[]> = {
+  system_errors: ['a', 'a', 'b', 'c', 'd'].map((fingerprint, i) => ({
+    id: String(i),
+    fingerprint,
+    status: 'new',
+    severity: 'error',
+    updated_at: new Date().toISOString(),
+  })),
 }
 
 vi.mock('@/lib/supabase', () => ({
@@ -43,11 +57,11 @@ vi.mock('@/lib/supabase', () => ({
       from: (table: string) => {
         fromCalls.push(table)
         const chain: any = {
-          select: () => chain,
-          eq: () => chain,
-          limit: () => chain,
           then: (resolve: (v: unknown) => void) =>
-            resolve({ data: null, error: countErrors[table] ?? null, count: COUNTS[table] ?? 0 }),
+            resolve({ data: ROWS[table] ?? null, error: countErrors[table] ?? null, count: COUNTS[table] ?? 0 }),
+        }
+        for (const method of ['select', 'eq', 'in', 'gte', 'lte', 'like', 'order', 'range', 'limit', 'maybeSingle']) {
+          chain[method] = () => chain
         }
         return chain
       },
@@ -77,81 +91,74 @@ beforeEach(() => {
 
 // ─── getConsoleShellContext ──────────────────────────────────────────────────
 
-describe('B4 — console shell context', () => {
-  it('runs only the six head counts, with no separate users probe', async () => {
-    await AdminConsoleService.getConsoleShellContext()
-
-    expect(fromCalls).not.toContain('users')
-    expect([...fromCalls].sort()).toEqual(Object.keys(COUNTS).sort())
-  })
-
-  it('caches the counts for 30s under the admin-shell tag with a stable key', async () => {
+describe('console shell context', () => {
+  it('caches the signals for 30s under the admin-shell tag with a stable key', async () => {
     await AdminConsoleService.getConsoleShellContext()
 
     expect(unstableCacheCalls).toHaveLength(1)
-    // 'v1' is the payload version cacheWithMaxAge puts in front of every key.
-    expect(unstableCacheCalls[0].keyParts).toEqual(['v1', 'admin-console-shell-context'])
+    // 'v3' is the payload version cacheWithMaxAge puts in front of every key.
+    expect(unstableCacheCalls[0].keyParts).toEqual(['v3', 'admin-ops-signals'])
     expect(unstableCacheCalls[0].options).toEqual({ revalidate: 30, tags: ['admin-shell'] })
   })
 
-  it('keeps the return shape and derives status from the count batch', async () => {
+  it('adds each source to its sidebar badge and counts error groups, not rows', async () => {
     const ctx = await AdminConsoleService.getConsoleShellContext()
 
-    expect(ctx.attention).toEqual({
-      contactMessages: 2,
-      pendingTestimonials: 3,
-      systemErrors: 4,
-      failedEmails: 5,
-      pendingCapstones: 6,
-      newFeedback: 7,
+    expect(ctx.badges).toEqual({
+      '/admin/system': 4,
+      '/admin/communications': 2 + 5,
+      '/admin/moderation': 3 + 6 + 7 + 1,
+      '/admin/builders': 1,
     })
-    expect(ctx.attentionTotal).toBe(27)
-    expect(ctx.systemOnline).toBe(true)
-    expect(typeof ctx.databaseLatencyMs).toBe('number')
-    expect(ctx.databaseLatencyMs).toBeGreaterThanOrEqual(0)
+    expect(ctx.attentionTotal).toBe(29)
+    expect(ctx.attentionItems.map((item) => item.id)).toEqual([
+      'system-alerts',
+      'failed-emails',
+      'contact-messages',
+      'pending-capstones',
+      'pending-testimonials',
+      'new-feedback',
+      'fellow-requests',
+      'new-builders',
+    ])
   })
 
-  it('reports offline but keeps the counts that came back when one count fails', async () => {
+  it('keeps the counts that came back when one read fails, and stops claiming all is well', async () => {
     countErrors = { system_errors: { message: 'boom' } }
 
     const ctx = await AdminConsoleService.getConsoleShellContext()
 
-    expect(ctx.systemOnline).toBe(false)
-    expect(ctx.databaseLatencyMs).toBeNull()
-    expect(ctx.attention.contactMessages).toBe(2)
-    expect(ctx.attentionTotal).toBe(27)
+    expect(ctx.systemStatus).not.toBe('healthy')
+    expect(ctx.badges['/admin/communications']).toBe(7)
+    expect(ctx.attentionItems.map((item) => item.id)).not.toContain('system-alerts')
   })
 
-  it('falls back to zeros and offline when the client cannot be created', async () => {
+  it('hides Builders when its table does not exist, without calling that a failure', async () => {
+    countErrors = { builder_contributions: { code: 'PGRST205', message: "Could not find the table 'public.builder_contributions' in the schema cache" } }
+
+    const ctx = await AdminConsoleService.getConsoleShellContext()
+
+    expect(ctx.buildersAvailable).toBe(false)
+    expect(ctx.attentionItems.map((item) => item.id)).not.toContain('new-builders')
+    expect(ctx.attentionTotal).toBe(28)
+  })
+
+  it('reports the platform down when the client cannot be created', async () => {
     clientThrows = true
 
     const ctx = await AdminConsoleService.getConsoleShellContext()
 
-    expect(ctx).toEqual({
-      attention: {
-        contactMessages: 0,
-        pendingTestimonials: 0,
-        systemErrors: 0,
-        failedEmails: 0,
-        pendingCapstones: 0,
-        newFeedback: 0,
-      },
-      attentionTotal: 0,
-      systemOnline: false,
-      databaseLatencyMs: null,
-    })
+    expect(ctx.systemStatus).toBe('down')
+    expect(ctx.attentionItems).toEqual([])
+    expect(ctx.attentionTotal).toBe(0)
   })
 
-  it('never calls request-scoped APIs inside the cached shell loader', () => {
-    const source = readFileSync(path.resolve(import.meta.dirname, '../admin/service.ts'), 'utf8')
-    const start = source.indexOf('public static async getConsoleShellContext')
-    const end = source.indexOf('public static async', start + 1)
-    const body = source.slice(start, end)
+  it('never calls request-scoped APIs inside the cached loader', () => {
+    const source = readFileSync(path.resolve(import.meta.dirname, '../admin/ops-signals.ts'), 'utf8')
 
-    expect(body).toContain('createServiceRoleClient()')
-    expect(body).not.toMatch(/\bcookies\s*\(/)
-    expect(body).not.toMatch(/\bheaders\s*\(/)
-    expect(body).not.toMatch(/createServerSupabaseClient|createClient\s*\(/)
+    expect(source).toContain('createServiceRoleClient()')
+    expect(source).not.toMatch(/\bcookies\s*\(/)
+    expect(source).not.toMatch(/\bheaders\s*\(/)
   })
 })
 
@@ -217,7 +224,8 @@ describe('B4 — POST /api/admin/cache/revalidate', () => {
     const res = await revalidatePost(revalidateReq({ tag: 'system_settings' }), noParams())
 
     expect(JSON.stringify(await res.json())).toContain(
-      'tag must be one of: admin-dashboard, admin-analytics, admin-shell, admin-automations.'
+      'tag must be one of: admin-dashboard, admin-analytics, admin-shell, admin-automations, ' +
+        'admin-curriculum, admin-activation-funnel, admin-experiment-readout, leaderboard.'
     )
   })
 

@@ -10,17 +10,17 @@ export const ADMIN_CACHE_TAGS = {
   analytics: 'admin-analytics',
   shell: 'admin-shell',
   automations: 'admin-automations',
+  curriculum: 'admin-curriculum',
+  funnel: 'admin-activation-funnel',
+  experiments: 'admin-experiment-readout',
+  /** `LEADERBOARD_CACHE_TAG` of lib/leaderboard-db.ts, which deleting an account already clears. */
+  leaderboard: 'leaderboard',
 } as const
 
 export type AdminCacheTag = (typeof ADMIN_CACHE_TAGS)[keyof typeof ADMIN_CACHE_TAGS]
 
 /** The tags an admin may revalidate on demand through POST /api/admin/cache/revalidate. */
-export const REVALIDATABLE_ADMIN_TAGS: readonly AdminCacheTag[] = Object.freeze([
-  ADMIN_CACHE_TAGS.dashboard,
-  ADMIN_CACHE_TAGS.analytics,
-  ADMIN_CACHE_TAGS.shell,
-  ADMIN_CACHE_TAGS.automations,
-])
+export const REVALIDATABLE_ADMIN_TAGS: readonly AdminCacheTag[] = Object.freeze(Object.values(ADMIN_CACHE_TAGS))
 
 /**
  * Expires every cache entry carrying `tag`. `{ expire: 0 }` rather than the `'max'`

@@ -8,12 +8,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const signInWithPassword = vi.fn()
 const signOut = vi.fn()
-const isAdminUser = vi.fn()
+const lookupAdminStatus = vi.fn()
 
 vi.mock('@/lib/supabase', () => ({
   createServiceRoleClient: () => ({ auth: { signInWithPassword, signOut } }),
 }))
-vi.mock('@/lib/admin/authorization', () => ({ isAdminUser: (...args: unknown[]) => isAdminUser(...args) }))
+vi.mock('@/lib/admin/authorization', () => ({ lookupAdminStatus: (...args: unknown[]) => lookupAdminStatus(...args) }))
 vi.mock('@/lib/rate-limit', () => ({
   evaluatePersistentRateLimit: vi.fn(async () => ({ success: true, resetInMs: 0 })),
 }))
@@ -42,13 +42,13 @@ describe('admin login route', () => {
   beforeEach(() => {
     signInWithPassword.mockReset()
     signOut.mockReset()
-    isAdminUser.mockReset()
+    lookupAdminStatus.mockReset()
     signOut.mockResolvedValue({ error: null })
   })
 
   it('refuses a non-admin after the password check, signs them out and sets no cookie', async () => {
     signInWithPassword.mockResolvedValue({ data: { session, user }, error: null })
-    isAdminUser.mockResolvedValue(false)
+    lookupAdminStatus.mockResolvedValue('not_admin')
 
     const res = await callLogin({ email: 'person@example.com', password: 'correct-password' })
     const body = await res.json()
@@ -63,18 +63,25 @@ describe('admin login route', () => {
     expect(JSON.stringify(body)).not.toContain('access-abc')
   })
 
-  it('fails closed when the admin lookup throws', async () => {
+  // SEC-7: a database error used to be reported as "no administrator access".
+  it('refuses with a retryable 503 and no cookie when the admin flag cannot be read', async () => {
     signInWithPassword.mockResolvedValue({ data: { session, user }, error: null })
-    isAdminUser.mockRejectedValue(new Error('db down'))
+    lookupAdminStatus.mockResolvedValue('unknown')
 
-    const res = await callLogin({ email: 'person@example.com', password: 'correct-password' })
-    expect(res.status).toBe(403)
-    expect(signOut).toHaveBeenCalled()
+    const res = await callLogin({ email: 'admin@example.com', password: 'correct-password' })
+    const body = await res.json()
+
+    expect(res.status).toBe(503)
+    expect(body.code).toBe('AUTH_PROVIDER_UNAVAILABLE')
+    expect(body.redirect).toBeUndefined()
+    expect(signOut).toHaveBeenCalledWith({ scope: 'local' })
+    const cookies = (res as unknown as { cookies: { getAll: () => Array<{ name: string }> } }).cookies.getAll()
+    expect(cookies.map((c) => c.name)).not.toContain('sb-access-token')
   })
 
   it('signs an admin in with cookies only and sends them to the console', async () => {
     signInWithPassword.mockResolvedValue({ data: { session, user }, error: null })
-    isAdminUser.mockResolvedValue(true)
+    lookupAdminStatus.mockResolvedValue('admin')
 
     const res = await callLogin({ email: 'admin@example.com', password: 'correct-password' })
     const body = await res.json()
@@ -93,7 +100,7 @@ describe('admin login route', () => {
 
     const res = await callLogin({ email: 'person@example.com', password: 'wrong' })
     expect(res.status).toBe(401)
-    expect(isAdminUser).not.toHaveBeenCalled()
+    expect(lookupAdminStatus).not.toHaveBeenCalled()
   })
 
   it('has no Google OAuth or signup route in this repo', async () => {

@@ -1,11 +1,11 @@
 import React from 'react'
-import { Activity } from 'lucide-react'
 import { AnalyticsService } from '@/lib/admin/analytics-service'
-import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { AnalyticsWorkspace } from '@/components/admin/analytics/AnalyticsWorkspace'
 import type { AdminAnalyticsTab, AdminDateRangeKey } from '@/lib/admin/types'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/analytics')
 
 /** Known tabs. `?tab=` is validated against this so cache keys stay bounded. */
 const ANALYTICS_TABS = ['overview', 'learners', 'learning', 'engagement', 'outcomes', 'growth'] as const satisfies readonly AdminAnalyticsTab[]
@@ -44,15 +44,5 @@ export default async function AdminAnalyticsPage({ searchParams }: AdminAnalytic
     tab,
   })
 
-  return (
-    <div className="space-y-6">
-      <AdminPageHeader
-        title="Analytics & Insights"
-        description="Real-time growth, curriculum progression, learner engagement, and platform performance metrics."
-        icon={Activity}
-      />
-
-      <AnalyticsWorkspace data={data} />
-    </div>
-  )
+  return <AnalyticsWorkspace data={data} />
 }

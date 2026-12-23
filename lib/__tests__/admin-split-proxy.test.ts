@@ -27,6 +27,7 @@ async function run(path: string, init: { cookie?: string; method?: string; heade
 }
 
 const location = (res: Response) => res.headers.get('Location')
+const cookiesOf = (res: Response) => (res as unknown as { cookies: { get: (n: string) => { value: string } | undefined } }).cookies
 
 describe('admin proxy', () => {
   beforeEach(() => {
@@ -65,11 +66,30 @@ describe('admin proxy', () => {
     expect(location(res)).toBe('https://admin.example.com/admin/access-denied')
   })
 
-  it('fails closed when the admin lookup errors', async () => {
-    getClaims.mockResolvedValue({ data: { claims: { sub: 'usr-1', app_metadata: {} } }, error: null })
+  // SEC-7: a failed read used to send the owner to "access denied".
+  it('shows the retry page, not access denied, when the admin lookup errors', async () => {
+    getClaims.mockResolvedValue({ data: { claims: { sub: 'usr-1' } }, error: null })
     maybeSingle.mockResolvedValue({ data: null, error: { code: '500', message: 'boom' } })
-    const res = await run('/admin', { cookie: 'sb-access-token=tok' })
-    expect(location(res)).toBe('https://admin.example.com/admin/access-denied')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const path of ['/admin', '/admin/login']) {
+      const res = await run(path, { cookie: 'sb-access-token=tok' })
+      expect(res.status, path).toBe(503)
+      expect(location(res), path).toBeNull()
+      expect(cookiesOf(res).get('sb-access-token'), path).toBeUndefined()
+    }
+  })
+
+  it('keeps a session it just refreshed when the admin lookup then errors', async () => {
+    getClaims.mockResolvedValue({ data: null, error: new Error('expired') })
+    refreshSession.mockResolvedValue({
+      data: { session: { access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600 }, user: { id: 'usr-2' } },
+      error: null,
+    })
+    maybeSingle.mockRejectedValue(new Error('socket hang up'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await run('/admin', { cookie: 'sb-access-token=old; sb-refresh-token=old-refresh' })
+    expect(res.status).toBe(503)
+    expect(cookiesOf(res).get('sb-refresh-token')?.value).toBe('new-refresh')
   })
 
   it('lets an admin through (users.is_admin)', async () => {
@@ -80,15 +100,17 @@ describe('admin proxy', () => {
     expect(location(res)).toBeNull()
   })
 
-  it('lets an admin through on the signed claim without a DB read', async () => {
+  // SEC-7: the claim stays in a token after the role is removed, so it must never be enough.
+  it('ignores an is_admin claim when the database says the user is not an admin', async () => {
     getClaims.mockResolvedValue({ data: { claims: { sub: 'usr-2', app_metadata: { is_admin: true } } }, error: null })
+    maybeSingle.mockResolvedValue({ data: { is_admin: false }, error: null })
     const res = await run('/admin', { cookie: 'sb-access-token=tok' })
-    expect(res.status).toBe(200)
-    expect(maybeSingle).not.toHaveBeenCalled()
+    expect(location(res)).toBe('https://admin.example.com/admin/access-denied')
   })
 
   it('sends an admin away from the login page to the console', async () => {
-    getClaims.mockResolvedValue({ data: { claims: { sub: 'usr-2', app_metadata: { is_admin: true } } }, error: null })
+    getClaims.mockResolvedValue({ data: { claims: { sub: 'usr-2' } }, error: null })
+    maybeSingle.mockResolvedValue({ data: { is_admin: true }, error: null })
     const res = await run('/admin/login', { cookie: 'sb-access-token=tok' })
     expect(location(res)).toBe('https://admin.example.com/admin')
   })
@@ -98,14 +120,14 @@ describe('admin proxy', () => {
     refreshSession.mockResolvedValue({
       data: {
         session: { access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600 },
-        user: { id: 'usr-2', app_metadata: { is_admin: true } },
+        user: { id: 'usr-2' },
       },
       error: null,
     })
+    maybeSingle.mockResolvedValue({ data: { is_admin: true }, error: null })
     const res = await run('/admin', { cookie: 'sb-access-token=old; sb-refresh-token=old-refresh' })
     expect(res.status).toBe(200)
-    const cookies = (res as unknown as { cookies: { get: (n: string) => { value: string } | undefined } }).cookies
-    expect(cookies.get('sb-access-token')?.value).toBe('new-access')
+    expect(cookiesOf(res).get('sb-access-token')?.value).toBe('new-access')
   })
 
   it('passes admin API calls through without redirecting (routes answer their own 401)', async () => {

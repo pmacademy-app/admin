@@ -1,100 +1,46 @@
 'use client'
 
 import React from 'react'
-import { Shield, RotateCcw, Save } from 'lucide-react'
+import { DoorOpen } from 'lucide-react'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminToggle } from '@/components/admin/ui/AdminToggle'
 import { SettingRow } from '@/components/admin/settings/SettingRow'
+import { SettingsActions } from '@/components/admin/settings/SettingsActions'
+import { SETTING_LABELS } from '@/components/admin/settings/setting-labels'
+import type { SectionForm } from '@/components/admin/settings/use-settings-forms'
 import type { ProductSettings } from '@/lib/admin/types'
-import type { SettingsSectionKey } from '@/lib/admin/types'
 
-interface ProductSettingsSectionProps {
-  sectionKey: SettingsSectionKey
-  data: ProductSettings
-  onChange: (partial: Partial<ProductSettings>) => void
-  onSave: () => void
-  onReset: () => void
-  isDirty: boolean
-  isSaving: boolean
-  initialData: ProductSettings
-}
-
-export function ProductSettingsSection({
-  data,
-  onChange,
-  onSave,
-  onReset,
-  isDirty,
-  isSaving,
-}: ProductSettingsSectionProps) {
-  const handleInputChange = (field: keyof ProductSettings, value: string | number | boolean) => {
-    onChange({ [field]: value })
-  }
-
+export function ProductSettingsSection({ form }: { form: SectionForm<ProductSettings> }) {
   return (
-    <div className="space-y-6">
-
-      {/* Platform Behavior Group */}
-      <AdminSection title="Platform Behavior" icon={Shield} meta="Operational controls">
+    <div className="space-y-4">
+      <AdminSection
+        title="Access to the learner site"
+        description="Both switches change what learners see."
+        icon={DoorOpen}
+        bodyClassName="space-y-0"
+      >
         <SettingRow
-          label="Maintenance Mode"
-          description="Disable all learner access. Admins can still access the admin panel."
+          label={SETTING_LABELS.maintenanceMode}
+          description="When on, signed-in learners get a maintenance page instead of the site. Admins can still use everything."
         >
           <AdminToggle
-            pressed={data.maintenanceMode}
-            onPressedChange={(v) => handleInputChange('maintenanceMode', v)}
-            disabled={isSaving}
-            aria-label="Toggle maintenance mode"
+            pressed={form.values.maintenanceMode}
+            onPressedChange={(maintenanceMode) => form.set({ maintenanceMode })}
+            disabled={form.isSaving}
           />
         </SettingRow>
-
         <SettingRow
-          label="Allow Signups"
-          description="Enable new learner registration on the platform."
+          label={SETTING_LABELS.allowSignups}
+          description="When off, nobody can create an account, by email or with Google. Existing learners can still sign in."
         >
           <AdminToggle
-            pressed={data.allowSignups}
-            onPressedChange={(v) => handleInputChange('allowSignups', v)}
-            disabled={isSaving}
-            aria-label="Toggle allow signups"
+            pressed={form.values.allowSignups}
+            onPressedChange={(allowSignups) => form.set({ allowSignups })}
+            disabled={form.isSaving}
           />
         </SettingRow>
-
-        <SettingRow
-          label="Require Email Verification"
-          description="Users must verify their email address before accessing course content."
-        >
-          <AdminToggle
-            pressed={data.requireEmailVerification}
-            onPressedChange={(v) => handleInputChange('requireEmailVerification', v)}
-            disabled={isSaving}
-            aria-label="Toggle require email verification"
-          />
-        </SettingRow>
-
       </AdminSection>
-
-      {/* Actions */}
-      <div className="flex items-center justify-end gap-3 border-t border-admin-border pt-4">
-        <button
-          type="button"
-          onClick={onReset}
-          disabled={!isDirty || isSaving}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-admin-border bg-admin-surface text-admin-fg-muted hover:text-admin-fg hover:bg-admin-surface-raised transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          Reset
-        </button>
-        <button
-          type="button"
-          onClick={onSave}
-          disabled={!isDirty || isSaving}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-admin-accent text-admin-bg hover:bg-admin-accent/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
-        >
-          <Save className="w-3.5 h-3.5" />
-          {isSaving ? 'Saving…' : 'Save Changes'}
-        </button>
-      </div>
+      <SettingsActions form={form} />
     </div>
   )
 }

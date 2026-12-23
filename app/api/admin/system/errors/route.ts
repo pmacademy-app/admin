@@ -1,19 +1,38 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 
+import { revalidateAdminShell } from '@/lib/admin/cache-tags'
+import {
+  ERROR_SEVERITIES,
+  ERROR_STATUSES,
+  FINGERPRINT_PATTERN,
+  setErrorGroupStatus,
+} from '@/lib/admin/error-groups'
 import { logAdminAction } from '@/lib/admin/guard'
 import { logAdminRouteFailure } from '@/lib/admin/route-failure'
+import { listFilter, pageQuery } from '@/lib/admin/route-params'
 import { SystemService } from '@/lib/admin/system-service'
 import { requireAdmin } from '@/lib/api/actor'
-import { withRoute } from '@/lib/api/with-route'
-import { adminErrorMessage } from '@/lib/errors/api-response'
-import { revalidateAdminShell } from '@/lib/admin/cache-tags'
+import { RouteError, withRoute } from '@/lib/api/with-route'
+import type { AdminErrorStatusChangeResponse } from '@/lib/api/contracts/admin'
 
 export const runtime = 'nodejs'
+
+const listSchema = z.object({
+  severity: listFilter(z.enum(ERROR_SEVERITIES)),
+  category: listFilter(z.string().max(60)),
+  status: listFilter(z.enum([...ERROR_STATUSES, 'open'])),
+  app: listFilter(z.enum(['web', 'admin'])),
+  release: listFilter(z.string().trim().max(40)),
+  q: listFilter(z.string().trim().max(100)),
+  showIgnored: z.enum(['true', 'false']).default('false'),
+  ...pageQuery,
+})
 
 /**
  * Grouped operational errors from `system_errors` (spec §46 / §7.5).
  *
- * Filters: severity, category, status, app (web | admin), release, showIgnored
+ * Filters: severity, category, status, app (web | admin), release, q, showIgnored
  * (`true` to include groups on the monitoring ignore list), page, pageSize.
  * Occurrences are SUM(occurrence_count) and last seen is MAX(updated_at).
  */
@@ -23,34 +42,31 @@ export const GET = withRoute(
     operation: 'admin.system.errors.get',
     domain: 'admin',
     summary: 'Unexpected failure in GET /api/admin/system/errors',
+    query: listSchema,
   },
-  async ({ request, actor, requestId }) => {
+  async ({ query, actor, requestId }) => {
     try {
-      const { searchParams } = new URL(request.url)
-      const result = await SystemService.getErrorGroups({
-        severity: searchParams.get('severity') || undefined,
-        category: searchParams.get('category') || undefined,
-        status: searchParams.get('status') || undefined,
-        app: searchParams.get('app') || undefined,
-        release: searchParams.get('release') || undefined,
-        showIgnored: searchParams.get('showIgnored') === 'true',
-        page: Number(searchParams.get('page')) || 1,
-        pageSize: Number(searchParams.get('pageSize')) || 25,
-      })
+      const result = await SystemService.getErrorGroups({ ...query, showIgnored: query.showIgnored === 'true' })
       return NextResponse.json({ success: true, ...result })
-    } catch (err) {
+    } catch (error) {
       await logAdminRouteFailure({
         operation: 'admin.system.errors.get',
         summary: 'System errors could not be listed',
-        error: err,
+        error,
         requestId,
         userId: requireAdmin(actor).userId,
       })
-      const message = adminErrorMessage(err, 'Failed to fetch system errors')
-      return NextResponse.json({ success: false, error: message }, { status: 500 })
+      throw new RouteError(500, 'ERRORS_QUERY_FAILED', 'Errors could not be loaded. Try again in a minute.')
     }
   }
 )
+
+const changeSchema = z
+  .object({
+    fingerprint: z.string().regex(FINGERPRINT_PATTERN, 'That error id is not valid.'),
+    newStatus: z.enum(ERROR_STATUSES, { error: 'Status must be new, acknowledged or resolved.' }),
+  })
+  .strict()
 
 export const PATCH = withRoute(
   {
@@ -58,42 +74,33 @@ export const PATCH = withRoute(
     operation: 'admin.system.errors.patch',
     domain: 'admin',
     summary: 'Unexpected failure in PATCH /api/admin/system/errors',
+    body: changeSchema,
   },
-  async ({ request, actor, requestId }) => {
+  async ({ body, actor, requestId }) => {
     const admin = requireAdmin(actor)
-    try {
-      const body = await request.json()
-      const { fingerprint, newStatus } = body
+    const { fingerprint, newStatus } = body
 
-      if (!fingerprint || !['new', 'acknowledged', 'resolved'].includes(newStatus)) {
-        return NextResponse.json(
-          { error: 'Valid fingerprint and newStatus are required.' },
-          { status: 400 }
-        )
-      }
-
-      const result = await SystemService.updateErrorGroupStatus(fingerprint, newStatus)
-      await logAdminAction(
-        admin.userId,
-        admin.email,
-        `system_error_${newStatus}`,
-        'system_error',
-        fingerprint,
-        { newStatus, updatedCount: result.updatedCount }
-      )
-
-      revalidateAdminShell()
-      return NextResponse.json({ ...result })
-    } catch (err) {
+    const result = await setErrorGroupStatus({ fingerprints: [fingerprint] }, newStatus).catch(async (error: unknown) => {
       await logAdminRouteFailure({
         operation: 'admin.system.errors.patch',
         summary: 'System error status could not be updated',
-        error: err,
+        error,
         requestId,
         userId: admin.userId,
       })
-      const message = adminErrorMessage(err, 'Failed to update system error')
-      return NextResponse.json({ success: false, error: message }, { status: 500 })
+      throw new RouteError(500, 'ERROR_UPDATE_FAILED', 'The error could not be updated. Try again in a minute.')
+    })
+
+    if (result.matchedGroups === 0) {
+      throw new RouteError(404, 'NOT_FOUND', 'That error no longer exists. Refresh the list.')
     }
+    if (result.changedRows > 0) {
+      await logAdminAction(admin.userId, admin.email, `system_error_${newStatus}`, 'system_error', fingerprint, {
+        newStatus,
+        changedRows: result.changedRows,
+      })
+      revalidateAdminShell()
+    }
+    return NextResponse.json({ success: true, status: newStatus, ...result } satisfies AdminErrorStatusChangeResponse)
   }
 )

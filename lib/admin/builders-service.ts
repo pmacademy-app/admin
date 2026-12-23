@@ -1,9 +1,11 @@
 /**
- * Prodily Builders: the admin data layer for contributions from the public /builders form.
+ * Prodily Builders: the admin data layer for contributions from a public form.
  *
- * Reads and writes public.builder_contributions and public.builder_contribution_events
- * (migration 20261130000001_builder_contributions.sql in the web repo). Both tables have RLS
- * on with no policy, so everything here goes through the service-role client.
+ * Neither the form nor the tables exist yet (see "Builders" in README.md). Until the tables do,
+ * the page says Builders is not set up.
+ *
+ * Reads and writes public.builder_contributions and public.builder_contribution_events through
+ * the service-role client: the tables must have RLS on with no policy.
  *
  * - Lists page on the server (25 per page) with status, type, date and search filters and a
  *   whitelisted sort. The search term goes through `buildIlikeOrFilter`, so it can never add
@@ -22,8 +24,12 @@
 
 import { createServiceRoleClient } from '../supabase'
 import { logAdminAction, logAdminActionStrict } from './guard'
+import { readCount } from './count-rows'
+import { isMissingTableError } from './ops-signals'
 import { normalizeModerationPaging, runCountedPage, type RangeableCountQuery } from './moderation-service'
 import { buildIlikeOrFilter } from './search-filter'
+import { ADMIN_TIME_ZONE } from './format'
+import { dayBounds, isValidDay } from './security-digest/time'
 import { BUILDERS_SORTS, type BuildersFilters, type BuildersSort, type BuildersStatusFilter } from './builders-display'
 import {
   CONTRIBUTION_STATUSES,
@@ -36,7 +42,7 @@ import {
 
 // ─── Narrow client typing ──────────────────────────────────────────────────────
 
-type QueryResult = { data: unknown; error: { code?: string; message?: string } | null; count?: number | null }
+type QueryResult = { data: unknown; error: { code?: string; message: string } | null; count: number | null }
 
 interface DBChain extends PromiseLike<QueryResult> {
   select(columns?: string, options?: { count?: 'exact'; head?: boolean }): DBChain
@@ -44,7 +50,7 @@ interface DBChain extends PromiseLike<QueryResult> {
   update(values: Record<string, unknown>): DBChain
   eq(column: string, value: unknown): DBChain
   gte(column: string, value: unknown): DBChain
-  lte(column: string, value: unknown): DBChain
+  lt(column: string, value: unknown): DBChain
   or(filter: string): DBChain
   order(column: string, options?: { ascending?: boolean }): DBChain
   range(from: number, to: number): DBChain
@@ -79,17 +85,9 @@ export const BUILDERS_PAGE_SIZE = 25
 export const BUILDERS_AUDIT_TARGET = 'builder_contribution'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value)
-}
-
-/** A real calendar date in YYYY-MM-DD form, else null. */
-function normalizeDate(value: string | null | undefined): string | null {
-  if (!value || !DATE_RE.test(value)) return null
-  const parsed = new Date(`${value}T00:00:00.000Z`)
-  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value ? null : value
 }
 
 export interface BuildersPageParams {
@@ -111,8 +109,8 @@ export function normalizeBuildersFilters(params: BuildersPageParams = {}): Build
   return {
     status,
     type: isContributionType(params.type) ? params.type : null,
-    from: normalizeDate(params.from),
-    to: normalizeDate(params.to),
+    from: isValidDay(params.from) ? params.from : null,
+    to: isValidDay(params.to) ? params.to : null,
     q: typeof params.q === 'string' ? params.q.trim().slice(0, 100) : '',
     sort,
     page: normalizeModerationPaging(params.page, BUILDERS_PAGE_SIZE).page,
@@ -146,7 +144,9 @@ export interface BuildersPage {
   page: number
   pageSize: number
   filters: BuildersFilters
-  /** True when the read failed (for example before the migration is applied). */
+  /** False when the Builders tables do not exist in this database. */
+  available: boolean
+  /** True when the read failed. */
   failed: boolean
 }
 
@@ -160,8 +160,8 @@ export async function getBuildersPage(params: BuildersPageParams = {}): Promise<
     let query = db.from('builder_contributions').select(LIST_COLUMNS, { count: 'exact' })
     if (filters.status !== 'all') query = query.eq('status', filters.status)
     if (filters.type) query = query.eq('contribution_type', filters.type)
-    if (filters.from) query = query.gte('created_at', `${filters.from}T00:00:00.000Z`)
-    if (filters.to) query = query.lte('created_at', `${filters.to}T23:59:59.999Z`)
+    if (filters.from) query = query.gte('created_at', dayBounds(filters.from, ADMIN_TIME_ZONE).startIso)
+    if (filters.to) query = query.lt('created_at', dayBounds(filters.to, ADMIN_TIME_ZONE).endIso)
     if (filters.q) query = query.or(buildIlikeOrFilter(BUILDERS_SEARCH_COLUMNS, filters.q))
     return query.order(order.column, { ascending: order.ascending }).order('id', { ascending: order.ascending })
   }
@@ -172,52 +172,43 @@ export async function getBuildersPage(params: BuildersPageParams = {}): Promise<
       from,
       to
     )
-    return { items: rows, total, page, pageSize, filters, failed: false }
+    return { items: rows, total, page, pageSize, filters, available: true, failed: false }
   } catch (err) {
-    console.warn('[builders-service] getBuildersPage failed:', err)
-    return { items: [], total: 0, page, pageSize, filters, failed: true }
+    const available = !isMissingTableError(err as QueryResult['error'])
+    if (available) console.warn('[builders-service] getBuildersPage failed:', err)
+    return { items: [], total: 0, page, pageSize, filters, available, failed: available }
   }
 }
 
 export interface BuildersKpis {
   total: number
   byStatus: Record<ContributionStatus, number>
+  /** False when the Builders tables do not exist in this database. */
+  available: boolean
   failed: boolean
 }
 
-/** Exact counts per status, plus the total, one head count each. */
+/** Exact counts per status, plus the total. */
 export async function getBuildersKpis(): Promise<BuildersKpis> {
   const db = buildersDb()
   const head = { count: 'exact', head: true } as const
   const empty = Object.fromEntries(CONTRIBUTION_STATUSES.map((s) => [s, 0])) as Record<ContributionStatus, number>
   try {
     const [totalRes, ...statusRes] = await Promise.all([
-      db.from('builder_contributions').select('id', head),
+      // Not a head request: that one would not say that the table is missing.
+      db.from('builder_contributions').select('id', { count: 'exact' }).limit(1),
       ...CONTRIBUTION_STATUSES.map((status) => db.from('builder_contributions').select('id', head).eq('status', status)),
     ])
-    if ([totalRes, ...statusRes].some((r) => r.error)) throw new Error('builders count failed')
+    if (totalRes.error) throw totalRes.error
     const byStatus = { ...empty }
     CONTRIBUTION_STATUSES.forEach((status, i) => {
-      byStatus[status] = statusRes[i].count ?? 0
+      byStatus[status] = readCount(statusRes[i], status)
     })
-    return { total: totalRes.count ?? 0, byStatus, failed: false }
+    return { total: readCount(totalRes, 'builder_contributions'), byStatus, available: true, failed: false }
   } catch (err) {
-    console.warn('[builders-service] getBuildersKpis failed:', err)
-    return { total: 0, byStatus: empty, failed: true }
-  }
-}
-
-/** Contributions waiting at `new`, for the sidebar badge. 0 when the count cannot be read. */
-export async function getNewBuildersCount(): Promise<number> {
-  try {
-    const res = await buildersDb()
-      .from('builder_contributions')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'new')
-    if (res.error) return 0
-    return res.count ?? 0
-  } catch {
-    return 0
+    const available = !isMissingTableError(err as QueryResult['error'])
+    if (available) console.warn('[builders-service] getBuildersKpis failed:', err)
+    return { total: 0, byStatus: empty, available, failed: available }
   }
 }
 

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRoute } from '@/lib/api/with-route'
 import { createServiceRoleClient } from '@/lib/supabase'
-import { isAdminUser } from '@/lib/admin/authorization'
+import { lookupAdminStatus } from '@/lib/admin/authorization'
 import { AUTH_SERVICE_UNAVAILABLE_MESSAGE } from '@/lib/errors/api-response'
 import { evaluatePersistentRateLimit } from '@/lib/rate-limit'
 import { getClientIpBucket } from '@/lib/security/client-ip'
@@ -110,21 +110,22 @@ export const POST = withRoute(
     }
 
     // Authorization: users.is_admin is the only source of admin status (fail closed).
-    let authorized = false
-    try {
-      authorized = await isAdminUser(supabase, authData.user.id)
-    } catch (err) {
-      log.warnException('auth.admin_login.admin_check_failed', err)
-      authorized = false
-    }
+    const adminStatus = await lookupAdminStatus(supabase, authData.user.id)
 
-    if (!authorized) {
+    if (adminStatus !== 'admin') {
       // End the session that the password check just created, so a refused login leaves nothing
       // valid behind. Best effort: no cookie is written either way.
       try {
         await authClient.auth.signOut({ scope: 'local' })
       } catch (err) {
         log.warnException('auth.admin_login.sign_out_failed', err)
+      }
+      if (adminStatus === 'unknown') {
+        log.warn('auth.admin_login.admin_check_failed', { userId: authData.user.id })
+        return NextResponse.json(
+          { success: false, error: AUTH_SERVICE_UNAVAILABLE_MESSAGE, code: 'AUTH_PROVIDER_UNAVAILABLE' },
+          { status: 503 }
+        )
       }
       log.warn('auth.admin_login.not_admin', { userId: authData.user.id })
       recordSecurityEvent('admin_login_non_admin', { app: 'admin', ipBucket: clientIp, subject: canonicalEmail, path: LOGIN_PATH })

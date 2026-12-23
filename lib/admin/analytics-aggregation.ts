@@ -1,5 +1,7 @@
+import { LEVEL_THRESHOLDS } from '@/lib/xp/xp'
+
 import { clampPct } from './users-aggregation'
-import { eachDay, toDateKey } from './dashboard-aggregation'
+import { dateKeyReader, eachDay, inProgressFlag, toDateKey } from './dashboard-aggregation'
 import type {
   AdminStreakBucket,
   AdminLevelDistribution,
@@ -11,47 +13,13 @@ import type {
   AdminDateRange,
 } from './types'
 
-
 /**
- * Pure aggregation helpers for the Phase 4 Learning Analytics workspace.
+ * Pure aggregation helpers for the analytics pages.
  *
  * These functions contain NO database access — they transform raw row arrays
  * (xp events, user profiles, module progress) into analytics-ready shapes so
- * the math can be unit-tested in isolation. The service layer
- * (`CurriculumService`) is responsible for fetching the raw rows.
+ * the math can be unit-tested in isolation. `AnalyticsService` fetches the rows.
  */
-
-const DAY_MS = 24 * 60 * 60 * 1000
-
-/**
- * DAU / WAU / MAU — distinct learners with XP activity in the trailing
- * 24h / 7d / 30d windows ending at `now`.
- *
- * These are trailing-window snapshots (the standard definition) rather than
- * range-scoped counts, so they stay meaningful regardless of the selected
- * range preset. `xpEvents` should cover at least the last 30 days.
- */
-export function computeActiveUserMetrics(
-  xpEvents: Array<{ user_id: string; created_at: string | Date }>,
-  now: Date = new Date()
-): { dau: number; wau: number; mau: number } {
-  const dauCutoff = now.getTime() - DAY_MS
-  const wauCutoff = now.getTime() - 7 * DAY_MS
-  const mauCutoff = now.getTime() - 30 * DAY_MS
-
-  const dau = new Set<string>()
-  const wau = new Set<string>()
-  const mau = new Set<string>()
-
-  for (const event of xpEvents) {
-    const t = new Date(event.created_at).getTime()
-    if (t >= dauCutoff) dau.add(event.user_id)
-    if (t >= wauCutoff) wau.add(event.user_id)
-    if (t >= mauCutoff) mau.add(event.user_id)
-  }
-
-  return { dau: dau.size, wau: wau.size, mau: mau.size }
-}
 
 /**
  * New vs returning learners among the active set.
@@ -79,7 +47,7 @@ export const STREAK_BUCKETS: Array<{ bucket: string; min: number; max: number }>
   { bucket: '4–7 days', min: 4, max: 7 },
   { bucket: '8–14 days', min: 8, max: 14 },
   { bucket: '15–30 days', min: 15, max: 30 },
-  { bucket: '30+ days', min: 31, max: Number.POSITIVE_INFINITY },
+  { bucket: '31+ days', min: 31, max: Number.POSITIVE_INFINITY },
 ]
 
 /**
@@ -112,161 +80,110 @@ export function computeModuleCompletionPct(modules: Array<{ completedPct: number
   return clampPct(avg)
 }
 
-/** Level display labels for Level Distribution breakdown. */
-export const LEVEL_TIERS: Array<{ level: number; label: string }> = [
-  { level: 1, label: 'Level 1 (Initiate)' },
-  { level: 2, label: 'Level 2 (Explorer)' },
-  { level: 3, label: 'Level 3 (Practitioner)' },
-  { level: 4, label: 'Level 4 (Strategist)' },
-  { level: 5, label: 'Level 5 (Leader)' },
-]
+/** The level a learner sees, with its number because the top three share a title. */
+export const LEVEL_LABELS: ReadonlyArray<{ level: number; label: string }> = LEVEL_THRESHOLDS.map(({ level, title }) => ({
+  level,
+  label: `Level ${level} (${title})`,
+}))
 
-/**
- * Builds user distribution by level.
- */
-export function computeLevelDistribution(
-  users: Array<{ level?: number | null }>
-): AdminLevelDistribution[] {
-  const total = users.length
-  const counts = new Map<number, number>()
-  for (let i = 1; i <= 5; i++) counts.set(i, 0)
-
-  for (const user of users) {
-    const lvl = Math.min(5, Math.max(1, user.level || 1))
-    counts.set(lvl, (counts.get(lvl) || 0) + 1)
-  }
-
-  return LEVEL_TIERS.map((tier) => {
-    const count = counts.get(tier.level) || 0
-    const percentage = total > 0 ? Math.round((count / total) * 1000) / 10 : 0
-    return {
-      level: tier.level,
-      label: tier.label,
-      count,
-      percentage,
-    }
-  })
+/** People per level. `counts[0]` is level 1. */
+export function buildLevelDistribution(counts: number[]): AdminLevelDistribution[] {
+  const total = counts.reduce((sum, count) => sum + count, 0)
+  return LEVEL_LABELS.map(({ level, label }, i) => ({
+    level,
+    label,
+    count: counts[i] ?? 0,
+    percentage: total > 0 ? Math.round(((counts[i] ?? 0) / total) * 1000) / 10 : 0,
+  }))
 }
 
-/** Known human-readable labels for XP sources. */
+/** Every `xp_events.source_type` the learner site writes with a positive amount. */
 const XP_SOURCE_LABELS: Record<string, string> = {
-  lesson: 'Lesson Completions',
-  quiz: 'Quizzes Passed',
-  streak: 'Streak Bonuses',
-  flashcard: 'Flashcard Reviews',
+  theory_read: 'Lessons read',
+  quiz_correct: 'Quiz answers',
+  quiz_bonus: 'Perfect quiz bonus',
+  flashcard: 'Flashcards reviewed',
   reflection: 'Reflections',
-  capstone: 'Capstone Submissions',
-  bonus: 'Bonus XP',
-  other: 'Other Activities',
+  capstone: 'Capstones',
+  streak: 'Daily streak',
+  referral: 'Friends invited',
 }
+const OTHER_XP_SOURCE = 'other'
 
-/**
- * Aggregates XP earned by source activity tag.
- */
+/** XP earned per source, largest first. A progress reset is a negative amount and is not a source. */
 export function computeXpBySource(
-  events: Array<{ xp_amount?: number | null; source?: string | null }>
+  events: Array<{ xp_amount?: number | null; source_type?: string | null }>
 ): AdminXpSourceDistribution[] {
   const totals = new Map<string, number>()
-  let overallXp = 0
-
   for (const event of events) {
-    const amt = Math.max(0, event.xp_amount || 0)
-    if (amt === 0) continue
-    overallXp += amt
-    const rawSource = (event.source || 'other').toLowerCase()
-    const sourceKey = XP_SOURCE_LABELS[rawSource] ? rawSource : 'other'
-    totals.set(sourceKey, (totals.get(sourceKey) || 0) + amt)
+    const amount = Math.max(0, event.xp_amount || 0)
+    if (amount === 0) continue
+    const source = event.source_type && event.source_type in XP_SOURCE_LABELS ? event.source_type : OTHER_XP_SOURCE
+    totals.set(source, (totals.get(source) || 0) + amount)
   }
 
-  const result: AdminXpSourceDistribution[] = []
-  for (const [source, xp] of totals.entries()) {
-    const percentage = overallXp > 0 ? Math.round((xp / overallXp) * 1000) / 10 : 0
-    result.push({
+  const overallXp = [...totals.values()].reduce((sum, xp) => sum + xp, 0)
+  return [...totals]
+    .map(([source, xp]) => ({
       source,
-      label: XP_SOURCE_LABELS[source] || source,
+      label: XP_SOURCE_LABELS[source] ?? 'Other',
       xp,
-      percentage,
-    })
-  }
-
-  // Sort descending by XP amount
-  return result.sort((a, b) => b.xp - a.xp)
+      percentage: Math.round((xp / overallXp) * 1000) / 10,
+    }))
+    .sort((a, b) => b.xp - a.xp)
 }
 
-/** Score range buckets for quiz performance. */
-const QUIZ_SCORE_BUCKETS = [
-  { range: '90–100%', min: 90, max: 100 },
-  { range: '70–89%', min: 70, max: 89 },
-  { range: '50–69%', min: 50, max: 69 },
-  { range: '0–49%', min: 0, max: 49 },
+/** Quiz score bands, highest first. A score belongs to the first band whose floor it reaches. */
+const QUIZ_SCORE_BANDS = [
+  { range: '90–100%', min: 90 },
+  { range: '70–89%', min: 70 },
+  { range: '50–69%', min: 50 },
+  { range: '0–49%', min: 0 },
 ]
 
+const oneDecimal = (value: number): number => Math.round(value * 10) / 10
+
 /**
- * Computes aggregate quiz performance stats and score distribution.
+ * Quiz results from `quiz_attempts`, which has one row per answered question and no id that
+ * groups the answers of one sitting. A "quiz" here is one learner's answers to one lesson's
+ * questions in the range, so its score is that learner's share of correct answers.
  */
 export function computeQuizPerformanceStats(
-  attempts: Array<{ is_correct?: boolean | null; score?: number | null }>
+  answers: Array<{ user_id: string | null; lesson_id: string; is_correct: boolean | null }>
 ): AdminQuizPerformanceStats {
-  const totalAttempts = attempts.length
-  if (totalAttempts === 0) {
-    return {
-      totalAttempts: 0,
-      passedAttempts: 0,
-      passRatePct: 0,
-      avgScorePct: null,
-      scoreDistribution: QUIZ_SCORE_BUCKETS.map((b) => ({ range: b.range, count: 0 })),
-    }
+  const quizzes = new Map<string, { answered: number; correct: number }>()
+  let correctAnswers = 0
+  for (const { user_id, lesson_id, is_correct } of answers) {
+    if (is_correct) correctAnswers++
+    if (!user_id) continue
+    const key = `${user_id}:${lesson_id}`
+    const quiz = quizzes.get(key) ?? { answered: 0, correct: 0 }
+    quizzes.set(key, { answered: quiz.answered + 1, correct: quiz.correct + (is_correct ? 1 : 0) })
   }
 
-  let passed = 0
-  let scoreSum = 0
-  let scoredCount = 0
-  const bucketCounts = new Map(QUIZ_SCORE_BUCKETS.map((b) => [b.range, 0]))
-
-  for (const attempt of attempts) {
-    if (attempt.is_correct) passed++
-
-    // If explicit numeric score (0-100) is present, use it; otherwise binary 100 or 0
-    const scoreVal =
-      typeof attempt.score === 'number' && !Number.isNaN(attempt.score)
-        ? Math.min(100, Math.max(0, attempt.score))
-        : attempt.is_correct
-        ? 100
-        : 0
-
-    scoreSum += scoreVal
-    scoredCount++
-
-    const matchedBucket =
-      QUIZ_SCORE_BUCKETS.find((b) => scoreVal >= b.min && scoreVal <= b.max) ||
-      QUIZ_SCORE_BUCKETS[QUIZ_SCORE_BUCKETS.length - 1]
-    bucketCounts.set(matchedBucket.range, (bucketCounts.get(matchedBucket.range) || 0) + 1)
-  }
-
-  const passRatePct = Math.round((passed / totalAttempts) * 1000) / 10
-  const avgScorePct = scoredCount > 0 ? Math.round((scoreSum / scoredCount) * 10) / 10 : null
-
+  const scores = [...quizzes.values()].map(({ answered, correct }) => (correct / answered) * 100)
+  const bandOf = (score: number) => QUIZ_SCORE_BANDS.find((band) => score >= band.min)
   return {
-    totalAttempts,
-    passedAttempts: passed,
-    passRatePct,
-    avgScorePct,
-    scoreDistribution: QUIZ_SCORE_BUCKETS.map((b) => ({
-      range: b.range,
-      count: bucketCounts.get(b.range) || 0,
+    questionsAnswered: answers.length,
+    correctAnswers,
+    correctPct: answers.length > 0 ? oneDecimal((correctAnswers / answers.length) * 100) : null,
+    quizzesTaken: scores.length,
+    avgScorePct: scores.length > 0 ? oneDecimal(scores.reduce((sum, score) => sum + score, 0) / scores.length) : null,
+    scoreDistribution: QUIZ_SCORE_BANDS.map((band) => ({
+      range: band.range,
+      count: scores.filter((score) => bandOf(score) === band).length,
     })),
   }
 }
 
 /**
- * Computes sequential module drop-offs and completion rates across the curriculum.
+ * How many learners started and finished each module. Modules can be started in any order, so
+ * there is no drop-off from one to the next.
  */
 export function computeModuleDropOffs(
   modules: Array<{ slug: string; title: string; order: number; lessonIds: string[] }>,
-  completedLessons: Array<{ lesson_id: string; user_id: string }>,
-  totalPlatformLearners: number
+  completedLessons: Array<{ lesson_id: string; user_id: string }>
 ): AdminModuleDropOff[] {
-
   if (modules.length === 0) return []
 
   // Build per-user completed lesson set
@@ -277,9 +194,8 @@ export function computeModuleDropOffs(
   }
 
   const sortedModules = [...modules].sort((a, b) => a.order - b.order)
-  let prevCompleted = totalPlatformLearners
 
-  return sortedModules.map((mod, idx) => {
+  return sortedModules.map((mod) => {
     const lessonSet = new Set(mod.lessonIds)
     const lessonCount = lessonSet.size
 
@@ -296,10 +212,6 @@ export function computeModuleDropOffs(
     }
 
     const completionPct = startedCount > 0 ? Math.round((completedCount / startedCount) * 1000) / 10 : 0
-    // Drop-off percentage from previous stage or started
-    const dropOffBaseline = idx === 0 ? Math.max(startedCount, 1) : Math.max(prevCompleted, 1)
-    const dropOffPct = Math.max(0, Math.round(((dropOffBaseline - startedCount) / dropOffBaseline) * 1000) / 10)
-    prevCompleted = completedCount
 
     return {
       slug: mod.slug,
@@ -309,7 +221,6 @@ export function computeModuleDropOffs(
       learnersStarted: startedCount,
       learnersCompleted: completedCount,
       completionPct,
-      dropOffPct,
     }
   })
 }
@@ -325,10 +236,11 @@ export function buildDailyXpSeries(
   const totals = new Map<string, number>()
   for (const day of days) totals.set(toDateKey(day, range.timeZone), 0)
 
+  const keyOf = dateKeyReader(range.timeZone)
   for (const event of events) {
     if (!event.created_at) continue
     const amt = Math.max(0, event.xp_amount || 0)
-    const key = toDateKey(new Date(event.created_at), range.timeZone)
+    const key = keyOf(event.created_at)
     if (totals.has(key)) totals.set(key, (totals.get(key) || 0) + amt)
   }
 
@@ -338,6 +250,7 @@ export function buildDailyXpSeries(
       date: key,
       label: key.slice(5),
       xp: totals.get(key) || 0,
+      ...inProgressFlag(key, range),
     }
   })
 }
@@ -365,6 +278,7 @@ export function buildCertificateSeries(
       date: key,
       label: key.slice(5),
       count: totals.get(key) || 0,
+      ...inProgressFlag(key, range),
     }
   })
 }

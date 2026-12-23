@@ -1,7 +1,7 @@
-import { LEVEL_TIERS, STREAK_BUCKETS } from './analytics-aggregation'
+import { STREAK_BUCKETS } from './analytics-aggregation'
 import { fetchAllRows } from '@/lib/db/pagination'
 
-import type { AdminLevelDistribution, AdminModuleDropOff, AdminStreakBucket } from './types'
+import type { AdminModuleDropOff, AdminStreakBucket } from './types'
 
 /**
  * Typed callers and pure reducers for the admin analytics RPCs
@@ -14,6 +14,11 @@ import type { AdminLevelDistribution, AdminModuleDropOff, AdminStreakBucket } fr
  * The reducers turn the SQL aggregates into the exact shapes the old
  * whole-table JS reductions produced; the parity test
  * (lib/__tests__/admin-analytics-rpc-parity.test.ts) holds them to that.
+ *
+ * Three answers of these functions are not used, because their definitions are wrong for the
+ * pages: `admin_user_stats.levels` stops at level 5 of 9, `admin_capstone_stats` counts saved
+ * drafts as submissions, and `admin_funnel_distinct_users` calls a submitted capstone a
+ * finished module.
  */
 
 type RpcError = { message: string } | null
@@ -80,34 +85,21 @@ async function callJson(supabase: unknown, fn: string, args?: object): Promise<R
 export interface AdminUserStats {
   total: number
   publicPortfolios: number
-  /** Count per level 1..5 (index 0 = level 1). */
-  levels: number[]
   /** Count per STREAK_BUCKETS entry, same order. */
   streaks: number[]
 }
 
 export function parseUserStats(data: Record<string, unknown>): AdminUserStats | null {
-  const levelCounts = isRecord(data.levels) ? data.levels : {}
   const streakCounts = Array.isArray(data.streaks) ? data.streaks : []
   const total = num(data.total)
   const publicPortfolios = num(data.public_portfolios)
-  const levels = nums(LEVEL_TIERS.map((tier) => levelCounts[String(tier.level)]))
   const streaks = nums(STREAK_BUCKETS.map((_, i) => streakCounts[i]))
-  if (total === null || publicPortfolios === null || !levels || !streaks) return null
-  return { total, publicPortfolios, levels, streaks }
+  if (total === null || publicPortfolios === null || !streaks) return null
+  return { total, publicPortfolios, streaks }
 }
 
 export async function fetchUserStats(supabase: unknown): Promise<AdminUserStats | null> {
   return callParsed(supabase, 'admin_user_stats', parseUserStats)
-}
-
-/** Same output as `computeLevelDistribution(allUsers)`. */
-export function levelDistributionFromStats(stats: AdminUserStats): AdminLevelDistribution[] {
-  return LEVEL_TIERS.map((tier, i) => {
-    const count = stats.levels[i] || 0
-    const percentage = stats.total > 0 ? Math.round((count / stats.total) * 1000) / 10 : 0
-    return { level: tier.level, label: tier.label, count, percentage }
-  })
 }
 
 /** Same output as `buildStreakDistribution(allUsers)`. */
@@ -162,30 +154,19 @@ export interface AdminModuleDef {
 }
 
 export interface AdminLessonCompletionStats {
-  distinctUsers: number
-  /** [lessons completed, users with that many]. */
-  histogram: Array<{ lessons: number; users: number }>
   /** Keyed by the 1-based position of the module in the request. */
   modules: Map<number, { started: number; completed: number }>
 }
 
 export function parseLessonCompletionStats(data: Record<string, unknown>): AdminLessonCompletionStats | null {
-  const distinctUsers = num(data.distinct_users)
-  if (distinctUsers === null || !Array.isArray(data.completion_histogram) || !Array.isArray(data.modules)) return null
-
-  const histogram: AdminLessonCompletionStats['histogram'] = []
-  for (const h of data.completion_histogram) {
-    const row = isRecord(h) ? nums([h.lessons, h.users]) : null
-    if (!row) return null
-    histogram.push({ lessons: row[0], users: row[1] })
-  }
+  if (!Array.isArray(data.modules)) return null
   const modules = new Map<number, { started: number; completed: number }>()
   for (const m of data.modules) {
     const row = isRecord(m) ? nums([m.idx, m.started, m.completed]) : null
     if (!row) return null
     modules.set(row[0], { started: row[1], completed: row[2] })
   }
-  return { distinctUsers, histogram, modules }
+  return { modules }
 }
 
 export async function fetchLessonCompletionStats(
@@ -197,29 +178,24 @@ export async function fetchLessonCompletionStats(
 }
 
 /**
- * Same output as `computeModuleDropOffs(moduleDefs, allCompletedLessons, totalUsers)`.
+ * Same output as `computeModuleDropOffs(moduleDefs, allCompletedLessons)`.
  * `stats.modules` is keyed by the module's 1-based position in `moduleDefs`.
  */
 export function moduleDropOffsFromStats(
   moduleDefs: AdminModuleDef[],
-  stats: AdminLessonCompletionStats,
-  totalPlatformLearners: number
+  stats: AdminLessonCompletionStats
 ): AdminModuleDropOff[] {
   if (moduleDefs.length === 0) return []
   const indexed = moduleDefs.map((mod, i) => ({ mod, idx: i + 1 }))
   const sorted = [...indexed].sort((a, b) => a.mod.order - b.mod.order)
-  let prevCompleted = totalPlatformLearners
 
-  return sorted.map(({ mod, idx }, position) => {
+  return sorted.map(({ mod, idx }) => {
     const lessonCount = new Set(mod.lessonIds).size
     const agg = stats.modules.get(idx) || { started: 0, completed: 0 }
     const startedCount = agg.started
     const completedCount = lessonCount > 0 ? agg.completed : 0
 
     const completionPct = startedCount > 0 ? Math.round((completedCount / startedCount) * 1000) / 10 : 0
-    const dropOffBaseline = position === 0 ? Math.max(startedCount, 1) : Math.max(prevCompleted, 1)
-    const dropOffPct = Math.max(0, Math.round(((dropOffBaseline - startedCount) / dropOffBaseline) * 1000) / 10)
-    prevCompleted = completedCount
 
     return {
       slug: mod.slug,
@@ -229,43 +205,8 @@ export function moduleDropOffsFromStats(
       learnersStarted: startedCount,
       learnersCompleted: completedCount,
       completionPct,
-      dropOffPct,
     }
   })
-}
-
-/** Users whose completed-lesson count reaches the published lesson total. */
-export function courseCompletionsFromStats(stats: AdminLessonCompletionStats, totalLessonsCount: number): number {
-  if (totalLessonsCount <= 0) return 0
-  return stats.histogram.reduce((sum, h) => (h.lessons >= totalLessonsCount ? sum + h.users : sum), 0)
-}
-
-/* ─── #12 admin_capstone_stats ────────────────────────────────────────────── */
-
-export interface AdminCapstoneStats {
-  submitted: number
-  reviewed: number
-  /** submitted_at of in-range submissions that have a user, for the daily series. */
-  submittedAt: string[]
-}
-
-export function parseCapstoneStats(data: Record<string, unknown>): AdminCapstoneStats | null {
-  const submitted = num(data.submitted)
-  const reviewed = num(data.reviewed)
-  if (submitted === null || reviewed === null || !Array.isArray(data.submitted_at)) return null
-  return {
-    submitted,
-    reviewed,
-    submittedAt: data.submitted_at.filter((v): v is string => typeof v === 'string' && v.length > 0),
-  }
-}
-
-export async function fetchCapstoneStats(
-  supabase: unknown,
-  fromIso: string,
-  toIso: string
-): Promise<AdminCapstoneStats | null> {
-  return callParsed(supabase, 'admin_capstone_stats', parseCapstoneStats, { p_from: fromIso, p_to: toIso })
 }
 
 /* ─── #17 admin_flashcard_stats ───────────────────────────────────────────── */
@@ -284,33 +225,4 @@ export function parseFlashcardStats(data: Record<string, unknown>): AdminFlashca
 
 export async function fetchFlashcardStats(supabase: unknown): Promise<AdminFlashcardStats | null> {
   return callParsed(supabase, 'admin_flashcard_stats', parseFlashcardStats)
-}
-
-/* ─── admin_funnel_distinct_users ─────────────────────────────────────────── */
-/* supabase/migrations/20261013000001_admin_funnel_distinct_users.sql */
-
-/** Learners (not rows) who reached each activity step of the overview funnel. */
-export interface AdminFunnelDistinctUsers {
-  /** Users with at least one completed lesson. */
-  firstLesson: number
-  /** Users with at least one quiz attempt. */
-  firstQuiz: number
-  /** Users with at least one submitted capstone. */
-  moduleCompletion: number
-}
-
-/**
- * Returns null when a count is missing or not a number: a funnel step silently showing
- * 0 learners is worse than the section reporting `failed`.
- */
-export function parseFunnelDistinctUsers(data: Record<string, unknown>): AdminFunnelDistinctUsers | null {
-  const counts = nums([data.first_lesson, data.first_quiz, data.module_completion])
-  // A count is never negative.
-  if (!counts || counts.some((n) => n < 0)) return null
-  const [firstLesson, firstQuiz, moduleCompletion] = counts
-  return { firstLesson, firstQuiz, moduleCompletion }
-}
-
-export async function fetchFunnelDistinctUsers(supabase: unknown): Promise<AdminFunnelDistinctUsers | null> {
-  return callParsed(supabase, 'admin_funnel_distinct_users', parseFunnelDistinctUsers)
 }

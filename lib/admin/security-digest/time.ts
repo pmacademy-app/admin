@@ -6,7 +6,9 @@
  * start and at the end, half open: [start, end).
  */
 
-export const DEFAULT_ADMIN_TIMEZONE = 'Asia/Kolkata'
+import { ADMIN_TIME_ZONE } from '../format'
+
+export const DEFAULT_ADMIN_TIMEZONE = ADMIN_TIME_ZONE
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 

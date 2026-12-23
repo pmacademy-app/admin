@@ -1,33 +1,33 @@
 import React from 'react'
-import { FeedbackAdminService } from '@/lib/admin/feedback-service'
 import { redirect } from 'next/navigation'
+import {
+  ModerationWorkspace,
+  type ModerationListData,
+  type ModerationWaiting,
+} from '@/components/admin/moderation/ModerationWorkspace'
+import { MODERATION_TABS, shownStatus, type ModerationTab } from '@/components/admin/moderation/moderation-status'
+import { FeedbackAdminService } from '@/lib/admin/feedback-service'
+import { FellowRequestAdminService } from '@/lib/admin/fellow-request-service'
 import {
   ModerationService,
   moderationLastPagePath,
   normalizeModerationSearchParams,
   type ModerationUrlParams,
 } from '@/lib/admin/moderation-service'
-import { FellowRequestAdminService } from '@/lib/admin/fellow-request-service'
-import { ModerationWorkspace, type ModerationListData } from '@/components/admin/moderation/ModerationWorkspace'
+import { loadOpsSignals } from '@/lib/admin/ops-signals'
+import { AdminConsoleService } from '@/lib/admin/service'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/moderation')
 
 interface AdminModerationPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }
 
-// Kept here rather than imported from the client workspace: a server component that
-// imports a value from a 'use client' module gets a client reference, not the array.
-const MODERATION_TABS = ['testimonials', 'feedback', 'capstones', 'portfolios', 'fellow-requests'] as const
-type Tab = (typeof MODERATION_TABS)[number]
-
-/**
- * Loads only the active tab's page (admin R6 B7, decision 5). Every list is driven by
- * the URL: `status` and `q` are passed through as-is because each service applies its
- * own default, and `page` is 1-based and clamped by the service.
- */
-async function loadTab(tab: Tab, params: ModerationUrlParams): Promise<ModerationListData> {
-  const paging = { status: params.status ?? null, page: params.page ?? null }
+/** Reads the open tab only. The address decides which rows: status, search and page. */
+async function loadTab(tab: ModerationTab, params: ModerationUrlParams): Promise<ModerationListData> {
+  const paging = { status: shownStatus(tab, params.status), page: params.page ?? null }
 
   switch (tab) {
     case 'testimonials':
@@ -35,40 +35,44 @@ async function loadTab(tab: Tab, params: ModerationUrlParams): Promise<Moderatio
     case 'feedback':
       return { tab, list: await FeedbackAdminService.getPrivateFeedbackPage(paging) }
     case 'capstones': {
-      const [list, detail] = await Promise.all([
+      const id = params.capstone || null
+      const [list, open] = await Promise.all([
         ModerationService.getCapstonesPage(paging),
-        params.capstone
-          ? ModerationService.getCapstoneById(params.capstone)
-          : Promise.resolve({ capstone: null, failed: false }),
+        id ? ModerationService.getCapstoneById(id) : { capstone: null, failed: false },
       ])
-      return { tab, list, capstone: detail.capstone, capstoneFailed: detail.failed }
+      return { tab, list, open: { id, ...open } }
     }
-    case 'portfolios':
-      return { tab, list: await ModerationService.getPortfoliosPage({ ...paging, q: params.q ?? null }) }
+    case 'portfolios': {
+      const [list, totalUsers] = await Promise.all([
+        ModerationService.getPortfoliosPage({ ...paging, q: params.q ?? null }),
+        AdminConsoleService.countUsers(),
+      ])
+      return { tab, list, totalUsers }
+    }
     case 'fellow-requests':
       return { tab, list: await FellowRequestAdminService.getQueuePage(paging) }
   }
 }
 
+async function loadWaiting(): Promise<ModerationWaiting> {
+  const { attention } = await loadOpsSignals()
+  return {
+    testimonials: attention.pendingTestimonials,
+    feedback: attention.newFeedback,
+    capstones: attention.pendingCapstones,
+    'fellow-requests': attention.fellowRequests,
+  }
+}
+
 export default async function AdminModerationPage({ searchParams }: AdminModerationPageProps) {
   const params = normalizeModerationSearchParams(await searchParams)
-  const tab: Tab = (MODERATION_TABS as readonly string[]).includes(params.tab ?? '')
-    ? (params.tab as Tab)
-    : 'testimonials'
+  const tab = MODERATION_TABS.find((id) => id === params.tab) ?? MODERATION_TABS[0]
 
-  const data = await loadTab(tab, params)
+  const [data, waiting] = await Promise.all([loadTab(tab, params), loadWaiting()])
 
-  // A page past the end (its last row was just reviewed, or a typed `?page=99`) would
-  // render an empty list with no pager: go to the last page that has rows instead.
+  // The last row of the last page was just reviewed, or someone typed ?page=99.
   const lastPagePath = moderationLastPagePath(tab, params, data.list)
   if (lastPagePath) redirect(lastPagePath)
 
-  return (
-    <ModerationWorkspace
-      data={data}
-      status={params.status ?? null}
-      q={params.q ?? ''}
-      selectedCapstoneId={params.capstone || null}
-    />
-  )
+  return <ModerationWorkspace data={data} waiting={waiting} />
 }

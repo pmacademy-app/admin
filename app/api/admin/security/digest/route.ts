@@ -10,12 +10,11 @@ import { createServiceRoleClient } from '@/lib/supabase'
 export const runtime = 'nodejs'
 export const maxDuration = 60
 
-const bodySchema = z.object({
-  day: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'day must be a YYYY-MM-DD date.')
-    .optional(),
-  /** Send the webhook and notifications again even if they already went out for this day. */
+const INVALID_DAY = 'Choose a valid day that is not in the future.'
+
+const bodySchema = z.strictObject({
+  day: z.iso.date(INVALID_DAY).optional(),
+  /** Send the webhook and the notifications for this run. Without it nothing is sent. */
   force: z.boolean().optional(),
 })
 
@@ -24,7 +23,8 @@ const bodySchema = z.object({
  *
  * "Generate now" from the security console page. Admin only. Builds (or rebuilds)
  * the summary for `day`, default yesterday in Asia/Kolkata. A rebuild overwrites
- * the stored digest and does not resend the webhook unless `force` is true.
+ * the stored digest. The alert is sent only when `force` is true, and the nightly
+ * run still sends its own.
  */
 export const POST = withRoute(
   {
@@ -51,10 +51,10 @@ export const POST = withRoute(
       )
     } catch (err) {
       if (err instanceof InvalidDigestDayError) {
-        throw new RouteError(400, 'VALIDATION', 'day must be a valid date that is not in the future.')
+        throw new RouteError(400, 'VALIDATION', INVALID_DAY)
       }
       if (err instanceof DigestWriteError) {
-        throw new RouteError(503, 'DIGEST_WRITE_FAILED', 'The summary could not be saved. Try again shortly.')
+        throw new RouteError(503, 'DIGEST_WRITE_FAILED', 'The summary could not be saved. Try again in a minute.')
       }
       throw err
     }

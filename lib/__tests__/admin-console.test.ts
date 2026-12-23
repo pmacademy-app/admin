@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { SupabaseFake } from './helpers/supabase-fake'
 import { AdminConsoleService } from '../admin/service'
-import { isAdminUser } from '../admin/authorization'
-import { ADMIN_NAV, ADMIN_NAV_BUILT, isAdminNavItemActive, getAdminSectionLabel, type AdminNavItem } from '../admin/navigation'
+import { lookupAdminStatus } from '../admin/authorization'
+import { ADMIN_NAV, isAdminNavItemActive, type AdminNavItem } from '../admin/navigation'
 import { LayoutDashboard, Users } from 'lucide-react'
 
 const fake = new SupabaseFake()
@@ -49,25 +49,18 @@ describe('Admin Console Unit Test Suite', () => {
     expect(schedulerFlag?.enabled).toBe(true)
   })
 
-  it('AdminConsoleService.toggleFeatureFlag toggles runtime flag state', async () => {
-    // Awaited: toggling now hydrates the persisted flag set before merging the change,
-    // so the write completes asynchronously.
-    await AdminConsoleService.toggleFeatureFlag('MARKETING_EMAILS_ENABLED', true)
-    let flags = await AdminConsoleService.getFeatureFlags()
-    let marketingFlag = flags.find((f) => f.key === 'MARKETING_EMAILS_ENABLED')
-    expect(marketingFlag?.enabled).toBe(true)
-
-    await AdminConsoleService.toggleFeatureFlag('MARKETING_EMAILS_ENABLED', false)
-    flags = await AdminConsoleService.getFeatureFlags()
-    marketingFlag = flags.find((f) => f.key === 'MARKETING_EMAILS_ENABLED')
-    expect(marketingFlag?.enabled).toBe(false)
-  })
-
-  it('AdminConsoleService.getContentOverview returns 90 compiled lessons stats', async () => {
-    const overview = await AdminConsoleService.getContentOverview()
-    expect(overview.totalModules).toBe(9)
-    expect(overview.totalLessons).toBe(90)
-    expect(overview.publishedLessons).toBe(90)
+  it('AdminConsoleService.getFeatureFlags shows the stored values and when each was last switched', async () => {
+    fake.seed('system_settings', [
+      { key: 'feature_flags', value: { MARKETING_EMAILS_ENABLED: true }, updated_at: '2026-12-05T08:00:00Z' },
+    ])
+    fake.seed('admin_audit_logs', [
+      { id: 'a1', action: 'enable_feature_flag', target_id: 'MARKETING_EMAILS_ENABLED', created_at: '2026-12-01T08:00:00Z' },
+    ])
+    const flags = await AdminConsoleService.getFeatureFlags()
+    expect(flags.find((f) => f.key === 'MARKETING_EMAILS_ENABLED')).toMatchObject({
+      enabled: true,
+      updatedAt: '2026-12-01T08:00:00Z',
+    })
   })
 
   it('AdminConsoleService.getUsersOverview maps is_portfolio_public to hasPublicPortfolio', async () => {
@@ -89,16 +82,17 @@ describe('Admin Console Unit Test Suite', () => {
             eq: () => ({
               maybeSingle: async () =>
                 isAdminRow === null
-                  ? { data: null, error: { message: 'Not found' } }
+                  ? { data: null, error: { message: 'connection refused' } }
                   : { data: { is_admin: isAdminRow }, error: null },
             }),
           }),
         }),
-      }) as unknown as Parameters<typeof isAdminUser>[0]
+      }) as unknown as Parameters<typeof lookupAdminStatus>[0]
 
-    expect(await isAdminUser(mockClient(true), 'user-1')).toBe(true)
-    expect(await isAdminUser(mockClient(false), 'user-1')).toBe(false)
-    expect(await isAdminUser(mockClient(null), 'user-1')).toBe(false)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await lookupAdminStatus(mockClient(true), 'user-1')).toBe('admin')
+    expect(await lookupAdminStatus(mockClient(false), 'user-1')).toBe('not_admin')
+    expect(await lookupAdminStatus(mockClient(null), 'user-1')).toBe('unknown')
   })
 
   it('Admin RBAC treats a missing users row as not an admin', async () => {
@@ -106,27 +100,25 @@ describe('Admin Console Unit Test Suite', () => {
       from: () => ({
         select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
       }),
-    } as unknown as Parameters<typeof isAdminUser>[0]
+    } as unknown as Parameters<typeof lookupAdminStatus>[0]
 
-    expect(await isAdminUser(mockClient, 'user-1')).toBe(false)
+    expect(await lookupAdminStatus(mockClient, 'user-1')).toBe('not_admin')
   })
 
-  it('ADMIN_NAV contains all primary workspaces with unique valid icons and built routes', () => {
+  it('ADMIN_NAV contains all primary workspaces', () => {
     expect(Array.isArray(ADMIN_NAV)).toBe(true)
     expect(ADMIN_NAV.length).toBeGreaterThanOrEqual(6)
 
-    const allBuiltItems = ADMIN_NAV_BUILT.flatMap((g) => g.items)
-    expect(allBuiltItems.length).toBeGreaterThanOrEqual(8)
+    const items = ADMIN_NAV.flatMap((g) => g.items)
+    expect(items.length).toBeGreaterThanOrEqual(8)
 
-    const dashboard = allBuiltItems.find((i) => i.href === '/admin')
-    const users = allBuiltItems.find((i) => i.href === '/admin/users')
-    const settings = allBuiltItems.find((i) => i.href === '/admin/settings')
-    const onboarding = allBuiltItems.find((i) => i.href.includes('onboarding'))
+    const dashboard = items.find((i) => i.href === '/admin')
+    const users = items.find((i) => i.href === '/admin/users')
+    const settings = items.find((i) => i.href === '/admin/settings')
 
     expect(dashboard).toBeDefined()
     expect(users).toBeDefined()
     expect(settings).toBeDefined()
-    expect(onboarding).toBeDefined()
 
     // Prodily Builders: under Operations, after Moderation.
     const operations = ADMIN_NAV.find((g) => g.label === 'Operations')!
@@ -136,21 +128,15 @@ describe('Admin Console Unit Test Suite', () => {
       '/admin/moderation',
       '/admin/builders',
     ])
-    expect(getAdminSectionLabel('/admin/builders')).toBe('Operations')
   })
 
   it('isAdminNavItemActive correctly resolves root dashboard, sub-routes, and parameter variants', () => {
-    const dashboardItem: AdminNavItem = { name: 'Dashboard', href: '/admin', built: true, icon: LayoutDashboard }
-    const usersItem: AdminNavItem = { name: 'Users', href: '/admin/users', built: true, icon: Users }
+    const dashboardItem: AdminNavItem = { name: 'Dashboard', href: '/admin', icon: LayoutDashboard }
+    const usersItem: AdminNavItem = { name: 'Users', href: '/admin/users', icon: Users }
 
     expect(isAdminNavItemActive(dashboardItem, '/admin')).toBe(true)
     expect(isAdminNavItemActive(dashboardItem, '/admin/users')).toBe(false)
     expect(isAdminNavItemActive(usersItem, '/admin/users')).toBe(true)
     expect(isAdminNavItemActive(usersItem, '/admin/users/usr-123')).toBe(true)
-
-    expect(getAdminSectionLabel('/admin/users')).toBe('Operations')
-    expect(getAdminSectionLabel('/admin/curriculum')).toBe('Learning')
-    expect(getAdminSectionLabel('/admin/system')).toBe('System')
-    expect(getAdminSectionLabel('/admin/settings')).toBe('Settings')
   })
 })

@@ -1,9 +1,11 @@
-import { adminErrorMessage } from '@/lib/errors/api-response'
 import { NextResponse } from 'next/server'
+import { AnnouncementsService } from '@/lib/admin/announcements-service'
+import { auditFirst } from '@/lib/admin/comms-route'
+import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
 import { withRoute } from '@/lib/api/with-route'
-import { AnnouncementsService } from '@/lib/admin/announcements-service'
 
+/** POST /api/admin/announcements/[id]/publish: shows it to learners now */
 export const POST = withRoute(
   {
     actor: { allow: ['admin'] },
@@ -12,18 +14,9 @@ export const POST = withRoute(
     summary: 'Unexpected failure in POST /api/admin/announcements/[id]/publish',
   },
   async ({ actor, params }) => {
-    const admin = requireAdmin(actor)
-    try {
-      const { id } = params
-      const updated = await AnnouncementsService.publishAnnouncement(
-        id,
-        admin.userId || null,
-        admin.email || 'admin@prodily.app'
-      )
-      return NextResponse.json({ success: true, announcement: updated, message: 'Announcement published successfully' })
-    } catch (err) {
-      const message = adminErrorMessage(err, 'Failed to publish announcement')
-      return NextResponse.json({ success: false, error: message }, { status: 500 })
-    }
+    const id = requireUuidParam(params.id)
+    const recordAudit = auditFirst(requireAdmin(actor), 'announcement_published', 'system_announcements', id)
+    const announcement = await AnnouncementsService.publishAnnouncement(id, recordAudit)
+    return NextResponse.json({ success: true, announcement, message: 'The announcement is live.' })
   }
 )

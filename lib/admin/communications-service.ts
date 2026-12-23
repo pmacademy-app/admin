@@ -13,6 +13,9 @@ import { AUTOMATION_METADATA, EmailAutomationsService } from '@/lib/notification
 import { DEFAULT_LIFECYCLE_HOLDOUT_PERCENT } from '@/lib/notifications/lifecycle/holdout'
 import type { AdminAttentionItem } from './types'
 import { fetchAllRows } from '@/lib/db/pagination'
+import { formatDateKey } from './format'
+import { readNumberedPage } from './numbered-page'
+import { buildAttentionItems, FAILED_EMAIL_STATUSES, loadOpsSignals } from './ops-signals'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
 import { buildIlikeOrFilter } from './search-filter'
@@ -25,6 +28,7 @@ import {
   type NudgeEventRow,
 } from './nudge-readout'
 import type { ProofNudgeKey } from '@/lib/growth/proof-nudges'
+import { canBroadcastTemplate, notSendableReason, requirementsOf, type PublishedVersion } from './template-gate'
 import {
   TEMPLATE_SAMPLE_VARIABLES,
   TEMPLATE_VARIABLE_CATALOG,
@@ -44,6 +48,8 @@ export interface AdminEmailHistoryItem {
   attemptCount: number
   maxAttempts: number
   errorMessage: string | null
+  /** Why the email was left out, as the queue stored it. */
+  skippedReason: string | null
 }
 
 export interface AdminEmailHistoryResult {
@@ -62,6 +68,20 @@ export interface AdminEmailVolumePoint {
   failed: number
 }
 
+/** Email queue numbers. The 24 hour numbers and the all-time totals are kept apart on purpose. */
+export interface AdminEmailQueueMetrics {
+  pending: number
+  retrying: number
+  processing: number
+  /** Still waiting 30 minutes or more after they were due. */
+  overdue: number
+  delivered24h: number
+  /** Status `failed` or `dead_letter`, by the time of the failure. */
+  failed24h: number
+  oldestPendingCreatedAt: string | null
+  allTime: { total: number; delivered: number; failed: number; deadLetter: number; suppressed: number; skipped: number }
+}
+
 export interface AdminTemplateListItem {
   key: string
   name: string
@@ -72,6 +92,17 @@ export interface AdminTemplateListItem {
   subjectLine: string
   /** True for admin-created HTML email templates that exist only in the database (no static component). */
   isCustom?: boolean
+  /** False when the learner site would drop this email. `notSendableReason` says why. */
+  sendable: boolean
+  notSendableReason?: string
+  /** False as well when the template needs values a broadcast cannot fill in for each person. */
+  canBroadcast: boolean
+  /** Values that must be there before the email can be sent. */
+  requiredVariables: string[]
+  /** Switched off under Automations. Null when the settings could not be read. */
+  isPaused: boolean | null
+  /** When the text learners get was last changed. Null while they get the built-in one. */
+  liveUpdatedAt: string | null
 }
 
 export interface AdminTemplateDetail {
@@ -86,9 +117,11 @@ export interface AdminTemplateDetail {
   variables: AdminTemplateVariable[]
   bodyHtml: string
   bodyText: string
-  currentVersion?: number
-  versionStatus?: 'draft' | 'published'
-  hasCustomVersion?: boolean
+  currentVersion: number
+  versionStatus: 'draft' | 'published'
+  hasCustomVersion: boolean
+  sendable: boolean
+  notSendableReason?: string
   /** True for admin-created HTML email templates that exist only in the database (no static component). */
   isCustom?: boolean
 }
@@ -121,6 +154,8 @@ export interface AdminLifecycleMetrics {
   /** Configured holdout share (read-only; code-controlled, not editable from Admin). */
   holdoutPercent: number
   sequences: AdminLifecycleSequenceMetric[]
+  /** True when the counts could not be read. `sequences` is empty then, not zero. */
+  sequencesFailed: boolean
   /**
    * Proof-nudge readout (treated vs holdout, distinct users). portfolio_ready's outcome is
    * "currently public" (not time-bound); fellow_eligible's is a request within 14 days.
@@ -180,6 +215,17 @@ function templateDisplayName(key: string): string {
     .join(' ')
 }
 
+const sendableFlags = (key: string) => {
+  const reason = notSendableReason(key)
+  return reason ? { sendable: false, notSendableReason: reason } : { sendable: true }
+}
+
+/** Throws on a failed read, so a missing template never hides a database problem. */
+function readOrThrow<T>({ data, error }: { data: T; error: { message: string } | null }, what: string): T {
+  if (error) throw new Error(`${what} could not be read: ${error.message}`)
+  return data
+}
+
 /* ─── Service ───────────────────────────────────────────────────────────── */
 
 export class CommunicationsService {
@@ -193,25 +239,23 @@ export class CommunicationsService {
     pageSize?: number
   }): Promise<AdminEmailHistoryResult> {
     const supabase = createServiceRoleClient()
-    const page = Math.max(1, Number(params.page) || 1)
     const pageSize = Math.min(100, Math.max(5, Number(params.pageSize) || 25))
     const status = params.status && params.status !== 'all' ? params.status : null
     const search = params.search?.trim() || null
 
-    let query = supabase.from('email_queue').select(
-      'id, to_email, to_name, template_key, status, created_at, updated_at, attempt_count, max_attempts, error_message',
-      { count: 'exact' }
-    )
-    if (status) query = query.eq('status', status)
-    if (search) {
-      query = query.or(buildIlikeOrFilter(['to_email', 'template_key'], search))
+    const build = () => {
+      let query = supabase.from('email_queue').select(
+        'id, to_email, to_name, template_key, status, created_at, updated_at, attempt_count, max_attempts, error_message, skipped_reason',
+        { count: 'exact' }
+      )
+      if (status) query = query.eq('status', status)
+      if (search) {
+        query = query.or(buildIlikeOrFilter(['to_email', 'template_key'], search))
+      }
+      // Emails queued together have the same time, so the id decides between them.
+      return query.order('created_at', { ascending: false }).order('id')
     }
-    query = query.order('created_at', { ascending: false }).range((page - 1) * pageSize, page * pageSize - 1)
-
-    const { data, count, error } = await query
-    if (error) throw new Error(`Failed to fetch email queue history: ${error.message}`)
-
-    const rows = (data || []) as unknown as Array<{
+    const { rows, ...paging } = await readNumberedPage<{
       id: string
       to_email: string
       to_name: string | null
@@ -222,9 +266,9 @@ export class CommunicationsService {
       attempt_count: number
       max_attempts: number
       error_message: string | null
-    }>
+      skipped_reason: string | null
+    }>(build, Number(params.page) || 1, pageSize)
 
-    const total = count || 0
     return {
       items: rows.map((r) => ({
         id: r.id,
@@ -237,30 +281,62 @@ export class CommunicationsService {
         attemptCount: r.attempt_count,
         maxAttempts: r.max_attempts,
         errorMessage: r.error_message,
+        skippedReason: r.skipped_reason,
       })),
-      total,
-      page,
-      pageSize,
-      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      ...paging,
     }
   }
 
-  /**
-   * Daily email volume for the last `days` days (sent/delivered/failed).
-   * Aggregates in JS over the window — fine at launch scale.
-   */
+  /** Throws when a number could not be read, so a missing number never shows as zero. */
+  public static async getQueueMetrics(): Promise<AdminEmailQueueMetrics> {
+    const supabase = createServiceRoleClient()
+    const countOf = async (status?: string): Promise<number> => {
+      const query = supabase.from('email_queue').select('id', { count: 'exact', head: true })
+      const { count, error } = await (status ? query.eq('status', status) : query)
+      if (error || count === null) throw new Error(`The email queue could not be counted: ${error?.message ?? 'no count'}`)
+      return count
+    }
+    const [signals, oldest, total, delivered, failed, deadLetter, suppressed, skipped] = await Promise.all([
+      loadOpsSignals(),
+      supabase
+        .from('email_queue')
+        .select('created_at')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle(),
+      countOf(),
+      countOf('delivered'),
+      countOf('failed'),
+      countOf('dead_letter'),
+      countOf('suppressed'),
+      countOf('skipped'),
+    ])
+    if (oldest.error) throw new Error(`The email queue could not be read: ${oldest.error.message}`)
+    if (!signals.email || !signals.queue) throw new Error('The email numbers of the last 24 hours could not be read.')
+    return {
+      ...signals.queue,
+      ...signals.email,
+      oldestPendingCreatedAt: oldest.data?.created_at ?? null,
+      allTime: { total, delivered, failed, deadLetter, suppressed, skipped },
+    }
+  }
+
+  /** Daily email volume for the last `days` days: everything queued, delivered and failed. */
   public static async getEmailVolumeSeries(days = 14): Promise<AdminEmailVolumePoint[]> {
     const supabase = createServiceRoleClient()
     const start = new Date()
     start.setUTCHours(0, 0, 0, 0)
     start.setUTCDate(start.getUTCDate() - (days - 1))
 
-    const { data, error } = await supabase
-      .from('email_queue')
-      .select('status, created_at')
-      .gte('created_at', start.toISOString())
-
-    if (error) throw new Error(`Failed to fetch email volume series: ${error.message}`)
+    const rows = await fetchAllRows<{ status: string; created_at: string }>((from, to) =>
+      supabase
+        .from('email_queue')
+        .select('status, created_at')
+        .gte('created_at', start.toISOString())
+        .order('id')
+        .range(from, to)
+    )
 
     const buckets = new Map<string, { sent: number; delivered: number; failed: number }>()
     for (let i = 0; i < days; i++) {
@@ -270,17 +346,17 @@ export class CommunicationsService {
       buckets.set(key, { sent: 0, delivered: 0, failed: 0 })
     }
 
-    for (const row of (data || []) as unknown as Array<{ status: string; created_at: string }>) {
+    for (const row of rows) {
       const key = String(row.created_at).slice(0, 10)
       const bucket = buckets.get(key)
       if (!bucket) continue
       bucket.sent += 1
       if (row.status === 'delivered') bucket.delivered += 1
-      if (row.status === 'failed' || row.status === 'dead_letter') bucket.failed += 1
+      if (FAILED_EMAIL_STATUSES.some((status) => status === row.status)) bucket.failed += 1
     }
 
     return Array.from(buckets.entries()).map(([date, v]) => ({
-      label: new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+      label: formatDateKey(date, 'short'),
       date,
       sent: v.sent,
       delivered: v.delivered,
@@ -289,18 +365,58 @@ export class CommunicationsService {
   }
 
   /**
-   * Template list derived from the static template registry + automation metadata,
-   * merged with admin-created custom HTML templates that exist only in the
-   * `notification_templates` table (no static component in EMAIL_TEMPLATE_MAP).
-   * Without this merge, a newly-created custom template would be invisible in
-   * the admin UI despite having been saved successfully.
+   * The built-in templates, plus the HTML templates that exist only in the database. Newest
+   * database templates come first.
    */
   public static async getTemplateList(): Promise<AdminTemplateListItem[]> {
-    const automationByKey = new Map<string, (typeof AUTOMATION_METADATA)[number]>(
-      AUTOMATION_METADATA.map((a) => [a.key, a])
-    )
+    const supabase = createServiceRoleClient()
+    const [stored, versions, published, automations] = await Promise.all([
+      fetchAllRows<{ id: string; template_key: string; category: string | null }>((from, to) =>
+        supabase
+          .from('notification_templates')
+          .select('id, template_key, category')
+          .order('created_at', { ascending: false })
+          .order('id')
+          .range(from, to)
+      ),
+      fetchAllRows<{ template_id: string | null; subject_line: string }>((from, to) =>
+        supabase
+          .from('notification_template_versions')
+          .select('template_id, subject_line')
+          .order('version', { ascending: false })
+          .order('id')
+          .range(from, to)
+      ),
+      fetchAllRows<PublishedVersion & { template_id: string | null; updated_at: string }>((from, to) =>
+        supabase
+          .from('notification_template_versions')
+          .select('template_id, subject_line, body_html, body_text, updated_at')
+          .eq('status', 'published')
+          .order('version', { ascending: false })
+          .order('id')
+          .range(from, to)
+      ),
+      // Only the paused marks depend on the settings, so the list still opens without them.
+      EmailAutomationsService.getAutomations().catch(() => null),
+    ])
 
-    const staticItems: AdminTemplateListItem[] = Object.entries(EMAIL_TEMPLATE_MAP).map(([key, entry]) => {
+    const storedByKey = new Map(stored.map((row) => [row.template_key, row]))
+    const enabledByKey = new Map(automations?.map((item) => [item.key as string, item.enabled]))
+    const automationByKey = new Map(AUTOMATION_METADATA.map((item) => [item.key as string, item]))
+    const flagsOf = (key: string) => {
+      const row = storedByKey.get(key)
+      const live = published.find((version) => version.template_id === row?.id) ?? null
+      const requirements = requirementsOf(key, live) ?? { required: [], optional: [] }
+      return {
+        ...sendableFlags(key),
+        canBroadcast: canBroadcastTemplate(key, requirements),
+        requiredVariables: requirements.required,
+        isPaused: automations ? enabledByKey.get(key) === false : null,
+        liveUpdatedAt: live?.updated_at ?? null,
+      }
+    }
+
+    const builtIn = Object.entries(EMAIL_TEMPLATE_MAP).map(([key, entry]): AdminTemplateListItem => {
       const meta = automationByKey.get(key)
       return {
         key,
@@ -311,203 +427,80 @@ export class CommunicationsService {
         isDeferred: meta?.isDeferred,
         subjectLine: entry.subjectLine,
         isCustom: false,
+        ...flagsOf(key),
       }
     })
-
-    const staticKeys = new Set(Object.keys(EMAIL_TEMPLATE_MAP))
-
-    try {
-      const supabase = createServiceRoleClient()
-      const { data: customTemplates } = await supabase
-        .from('notification_templates')
-        .select('id, template_key, category')
-        .order('created_at', { ascending: false })
-
-      const rows = (customTemplates || []) as unknown as Array<{ id: string; template_key: string; category: string | null }>
-      const customOnlyRows = rows.filter((r) => !staticKeys.has(r.template_key))
-
-      if (customOnlyRows.length > 0) {
-        const templateIds = customOnlyRows.map((r) => r.id)
-        const { data: versions } = await supabase
-          .from('notification_template_versions')
-          .select('template_id, subject_line, status, version')
-          .in('template_id', templateIds)
-          .order('version', { ascending: false })
-
-        const latestSubjectByTemplateId = new Map<string, string>()
-        for (const v of (versions || []) as unknown as Array<{ template_id: string; subject_line: string }>) {
-          if (!latestSubjectByTemplateId.has(v.template_id)) {
-            latestSubjectByTemplateId.set(v.template_id, v.subject_line)
-          }
-        }
-
-        const customItems: AdminTemplateListItem[] = customOnlyRows.map((r) => ({
-          key: r.template_key,
-          name: templateDisplayName(r.template_key),
-          category: r.category || 'Custom',
-          trigger: 'Admin-created (manual broadcasts)',
-          isCritical: false,
-          isDeferred: false,
-          subjectLine: latestSubjectByTemplateId.get(r.id) || '',
-          isCustom: true,
-        }))
-
-        return [...customItems, ...staticItems]
-      }
-    } catch (err) {
-      console.warn('[CommunicationsService] Failed to load custom templates:', err)
-    }
-
-    return staticItems
+    const custom = stored
+      .filter((row) => !(row.template_key in EMAIL_TEMPLATE_MAP))
+      .map((row): AdminTemplateListItem => ({
+        key: row.template_key,
+        name: templateDisplayName(row.template_key),
+        category: row.category || 'Custom',
+        trigger: 'Created in this console',
+        isCritical: false,
+        isDeferred: false,
+        subjectLine: versions.find((version) => version.template_id === row.id)?.subject_line || '',
+        isCustom: true,
+        ...flagsOf(row.template_key),
+      }))
+    return [...custom, ...builtIn]
   }
 
   /**
-   * Full template detail for the editor: metadata + rendered body with sample data and database version history.
-   * Falls back to a database-only lookup for admin-created custom templates
-   * that have no static component in EMAIL_TEMPLATE_MAP.
+   * One template for the editor: its newest version, or the built-in text when nobody edited it.
+   * Null when there is no such template. Throws on a failed read.
    */
   public static async getTemplateDetail(templateKey: string): Promise<AdminTemplateDetail | null> {
     const entry = EMAIL_TEMPLATE_MAP[templateKey]
-
-    if (!entry) {
-      return CommunicationsService.getCustomTemplateDetail(templateKey)
-    }
-
-    const automationByKey = new Map<string, (typeof AUTOMATION_METADATA)[number]>(
-      AUTOMATION_METADATA.map((a) => [a.key, a])
+    const supabase = createServiceRoleClient()
+    const stored = readOrThrow(
+      await supabase.from('notification_templates').select('id, category').eq('template_key', templateKey).maybeSingle(),
+      'The template'
     )
-    const meta = automationByKey.get(templateKey)
-    const isCritical = Boolean(meta?.isCritical)
-
-    let isPaused = false
-    if (!isCritical) {
-      const { EmailAutomationsService } = await import('@/lib/notifications/automations/service')
-      const isEnabled = await EmailAutomationsService.isAutomationEnabled(templateKey as never)
-      isPaused = !isEnabled
-    }
-
-    const supabase = createServiceRoleClient()
-    type DbTemplateVersion = {
-      version: number
-      subject_line: string
-      body_html: string
-      body_text: string
-      status: 'draft' | 'published'
-    }
-    let dbVersion: DbTemplateVersion | null = null
-
-    try {
-      const { data: tpl } = await supabase
-        .from('notification_templates')
-        .select('id, current_version')
-        .eq('template_key', templateKey)
-        .maybeSingle()
-
-      if (tpl?.id) {
-        const { data: versions } = await supabase
-          .from('notification_template_versions')
-          .select('version, subject_line, body_html, body_text, status')
-          .eq('template_id', tpl.id)
-          .order('version', { ascending: false })
-          .limit(1)
-          .maybeSingle()
-
-        if (versions) {
-          dbVersion = versions as unknown as DbTemplateVersion
-        }
-      }
-    } catch {
-      // Non-fatal database lookup fallback
-    }
-
-    try {
-      const rendered = await renderEmailTemplate(templateKey, TEMPLATE_SAMPLE_VARIABLES)
-      return {
-        key: templateKey,
-        name: meta?.name || templateDisplayName(templateKey),
-        category: meta?.category || 'System',
-        trigger: meta?.description || 'Manual / Hook',
-        isCritical,
-        isDeferred: meta?.isDeferred,
-        isPaused,
-        subjectLine: dbVersion?.subject_line || entry.subjectLine,
-        variables: TEMPLATE_VARIABLE_CATALOG,
-        bodyHtml: dbVersion?.body_html || rendered.html,
-        bodyText: dbVersion?.body_text || rendered.text,
-        currentVersion: dbVersion?.version || 1,
-        versionStatus: dbVersion?.status || 'published',
-        hasCustomVersion: Boolean(dbVersion),
-      }
-    } catch {
-      // Rendering failure — still return metadata so the editor can explain.
-      return {
-        key: templateKey,
-        name: meta?.name || templateDisplayName(templateKey),
-        category: meta?.category || 'System',
-        trigger: meta?.description || 'Manual / Hook',
-        isCritical,
-        isDeferred: meta?.isDeferred,
-        isPaused,
-        subjectLine: dbVersion?.subject_line || entry.subjectLine,
-        variables: TEMPLATE_VARIABLE_CATALOG,
-        bodyHtml: dbVersion?.body_html || '',
-        bodyText: dbVersion?.body_text || '',
-        currentVersion: dbVersion?.version || 1,
-        versionStatus: dbVersion?.status || 'published',
-        hasCustomVersion: Boolean(dbVersion),
-      }
-    }
-  }
-
-  /**
-   * Loads an admin-created custom HTML template directly from the database.
-   * Used when a template key has no static component in EMAIL_TEMPLATE_MAP —
-   * there is no React component to render, so the DB version's HTML is the
-   * entire template (no static fallback).
-   */
-  private static async getCustomTemplateDetail(templateKey: string): Promise<AdminTemplateDetail | null> {
-    const supabase = createServiceRoleClient()
-
-    const { data: tpl } = await supabase
-      .from('notification_templates')
-      .select('id, category, current_version')
-      .eq('template_key', templateKey)
-      .maybeSingle()
-
-    if (!tpl?.id) return null
-
-    const { data: latestVersion } = await supabase
-      .from('notification_template_versions')
-      .select('version, subject_line, body_html, body_text, status')
-      .eq('template_id', tpl.id)
-      .order('version', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-
-    const version = latestVersion as unknown as {
-      version: number
-      subject_line: string
-      body_html: string
-      body_text: string
-      status: string
-    } | null
+    if (!entry && !stored) return null
+    const version = stored
+      ? readOrThrow(
+          await supabase
+            .from('notification_template_versions')
+            .select('version, subject_line, body_html, body_text, status')
+            .eq('template_id', stored.id)
+            .order('version', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+          'The template version'
+        )
+      : null
+    const meta = AUTOMATION_METADATA.find((item) => item.key === templateKey)
+    const isPaused = meta ? !(await EmailAutomationsService.isAutomationEnabled(meta.key)) : version?.status === 'paused'
+    const builtIn = entry ? await CommunicationsService.renderBuiltIn(templateKey) : null
 
     return {
       key: templateKey,
-      name: templateDisplayName(templateKey),
-      category: tpl.category || 'Custom',
-      trigger: 'Admin-created (manual broadcasts)',
-      isCritical: false,
-      isDeferred: false,
-      isPaused: version?.status === 'paused',
-      subjectLine: version?.subject_line || '',
+      name: meta?.name || templateDisplayName(templateKey),
+      category: meta?.category || (entry ? 'System' : stored?.category || 'Custom'),
+      trigger: meta?.description || (entry ? 'Manual / Hook' : 'Created in this console'),
+      isCritical: Boolean(meta?.isCritical),
+      isDeferred: meta?.isDeferred,
+      isPaused,
+      subjectLine: version?.subject_line || entry?.subjectLine || '',
       variables: TEMPLATE_VARIABLE_CATALOG,
-      bodyHtml: version?.body_html || '',
-      bodyText: version?.body_text || '',
+      bodyHtml: version?.body_html || builtIn?.html || '',
+      bodyText: version?.body_text || builtIn?.text || '',
       currentVersion: version?.version || 1,
       versionStatus: version?.status === 'draft' ? 'draft' : 'published',
-      hasCustomVersion: true,
-      isCustom: true,
+      hasCustomVersion: Boolean(version),
+      isCustom: !entry,
+      ...sendableFlags(templateKey),
+    }
+  }
+
+  /** The built-in text with sample data. Null when it does not render, so the editor still opens. */
+  private static async renderBuiltIn(templateKey: string): Promise<{ html: string; text: string } | null> {
+    try {
+      return await renderEmailTemplate(templateKey, TEMPLATE_SAMPLE_VARIABLES)
+    } catch (err) {
+      console.warn('[CommunicationsService] Template does not render:', { templateKey, err })
+      return null
     }
   }
 
@@ -646,55 +639,39 @@ export class CommunicationsService {
       }
     })()
 
-    const emptyResult: AdminLifecycleMetrics = {
-      holdoutPercent: DEFAULT_LIFECYCLE_HOLDOUT_PERCENT,
-      sequences: sequencesMeta.map((m) => ({
-        key: m.key,
-        name: m.name,
-        treated: 0,
-        delivered: 0,
-        failed: 0,
-        holdout: 0,
-      })),
-      ...emptyNudgeReadout(nudgeNames),
-      // Always replaced by the readout promise's own flag below.
-      nudgesFailed: true,
+    const count = async (query: PromiseLike<{ count: number | null; error: { message: string } | null }>) => {
+      const { count: total, error } = await query
+      if (error || total === null) throw new Error(error?.message ?? 'no count returned')
+      return total
     }
-
-    try {
-      const sequences = await Promise.all(
-        sequencesMeta.map(async (meta) => {
-          const [treated, delivered, failed, holdout] = await Promise.all([
-            supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('template_key', meta.key),
-            supabase
-              .from('email_queue')
-              .select('id', { count: 'exact', head: true })
-              .eq('template_key', meta.key)
-              .eq('status', 'delivered'),
-            supabase
-              .from('email_queue')
-              .select('id', { count: 'exact', head: true })
-              .eq('template_key', meta.key)
-              .in('status', ['failed', 'dead_letter']),
+    const emails = (key: string) =>
+      supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('template_key', key)
+    const sequencesPromise = Promise.all(
+      sequencesMeta.map(async ({ key, name }): Promise<AdminLifecycleSequenceMetric> => {
+        const [treated, delivered, failed, holdout] = await Promise.all([
+          count(emails(key)),
+          count(emails(key).eq('status', 'delivered')),
+          count(emails(key).in('status', [...FAILED_EMAIL_STATUSES])),
+          count(
             supabase
               .from('notification_events')
               .select('id', { count: 'exact', head: true })
-              .eq('skipped_reason', `lifecycle_holdout:${meta.key}`),
-          ])
-          return {
-            key: meta.key,
-            name: meta.name,
-            treated: treated.count || 0,
-            delivered: delivered.count || 0,
-            failed: failed.count || 0,
-            holdout: holdout.count || 0,
-          }
-        })
-      )
-      const readout = await nudgeReadoutPromise
-      return { holdoutPercent: DEFAULT_LIFECYCLE_HOLDOUT_PERCENT, sequences, ...readout }
-    } catch {
-      return { ...emptyResult, ...(await nudgeReadoutPromise) }
+              .eq('skipped_reason', `lifecycle_holdout:${key}`)
+          ),
+        ])
+        return { key, name, treated, delivered, failed, holdout }
+      })
+    ).catch((err) => {
+      console.warn('[CommunicationsService] lifecycle counts failed:', err)
+      return null
+    })
+
+    const [sequences, readout] = await Promise.all([sequencesPromise, nudgeReadoutPromise])
+    return {
+      holdoutPercent: DEFAULT_LIFECYCLE_HOLDOUT_PERCENT,
+      sequences: sequences ?? [],
+      sequencesFailed: sequences === null,
+      ...readout,
     }
   }
 
@@ -703,19 +680,13 @@ export class CommunicationsService {
    */
   public static async getCommunicationsOverview(): Promise<AdminCommunicationsOverview> {
     const supabase = createServiceRoleClient()
-    const [totalEmails, pending, failed, contact, testimonials, recentEmails, recentContact, recentEvents, globalPause] =
+    const [totalEmails, signals, recentEmails, recentContact, recentEvents, globalPause] =
       await Promise.all([
         // Full ledger count: "Emails sent" covers every status (pending,
         // processing, retrying, delivered, failed, dead_letter, suppressed,
         // skipped) so the KPI is not an undercount.
         supabase.from('email_queue').select('id', { count: 'exact', head: true }),
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-        supabase
-          .from('email_queue')
-          .select('id', { count: 'exact', head: true })
-          .in('status', ['failed', 'dead_letter']),
-        supabase.from('contact_messages').select('id', { count: 'exact', head: true }).eq('status', 'new'),
-        supabase.from('testimonials').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+        loadOpsSignals(),
         supabase
           .from('email_queue')
           .select('id, to_email, template_key, status, created_at')
@@ -735,59 +706,14 @@ export class CommunicationsService {
         EmailAutomationsService.isGlobalPauseActive(),
       ])
 
-    if (
-      totalEmails.error ||
-      pending.error ||
-      failed.error ||
-      contact.error ||
-      testimonials.error ||
-      recentEmails.error ||
-      recentContact.error ||
-      recentEvents.error
-    ) {
-      const firstErr =
-        totalEmails.error ||
-        pending.error ||
-        failed.error ||
-        contact.error ||
-        testimonials.error ||
-        recentEmails.error ||
-        recentContact.error ||
-        recentEvents.error
-      throw new Error(`Failed to load communications overview: ${firstErr?.message}`)
+    const queryError = [totalEmails, recentEmails, recentContact, recentEvents].find((r) => r.error)?.error
+    if (queryError) throw new Error(`Failed to load communications overview: ${queryError.message}`)
+    const { failedEmails, contactMessages, pendingTestimonials } = signals.attention
+    if (!signals.queue || failedEmails === null || contactMessages === null || pendingTestimonials === null) {
+      throw new Error('Failed to load communications overview: some counts could not be read')
     }
 
-    const emailsSent = totalEmails.count || 0
-    const failedCount = failed.count || 0
-    const newContact = contact.count || 0
-    const pendingTestimonials = testimonials.count || 0
-
-    const attention: AdminAttentionItem[] = [
-      {
-        id: 'failed-emails',
-        label: 'Failed Emails',
-        count: failedCount,
-        severity: failedCount > 0 ? 'critical' : 'healthy',
-        href: '/admin/communications?tab=queue',
-        actionLabel: 'Review',
-      },
-      {
-        id: 'contact-messages',
-        label: 'New Contact Messages',
-        count: newContact,
-        severity: newContact > 0 ? 'warning' : 'healthy',
-        href: '/admin/communications?tab=contact',
-        actionLabel: 'Open Inbox',
-      },
-      {
-        id: 'pending-testimonials',
-        label: 'Pending Testimonials',
-        count: pendingTestimonials,
-        severity: pendingTestimonials > 0 ? 'warning' : 'healthy',
-        href: '/admin/feedback',
-        actionLabel: 'Review',
-      },
-    ]
+    const attention = buildAttentionItems(signals, ['failedEmails', 'contactMessages', 'pendingTestimonials', 'newFeedback'])
 
     const recentActivity: AdminCommunicationsOverview['recentActivity'] = []
     for (const row of (recentEmails.data || []) as unknown as Array<Record<string, unknown>>) {
@@ -825,10 +751,10 @@ export class CommunicationsService {
     return {
       globalPause: Boolean(globalPause),
       kpis: {
-        emailsSent,
-        pending: pending.count || 0,
-        failed: failedCount,
-        newContactMessages: newContact,
+        emailsSent: totalEmails.count || 0,
+        pending: signals.queue.pending + signals.queue.retrying,
+        failed: failedEmails,
+        newContactMessages: contactMessages,
         pendingTestimonials,
       },
       attention,

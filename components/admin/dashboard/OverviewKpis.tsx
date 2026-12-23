@@ -1,118 +1,62 @@
 import React, { Suspense } from 'react'
-import { Users, UserCheck, UserPlus, ShieldCheck, BookOpen, GraduationCap, Zap, Award } from 'lucide-react'
-import { loadDashboardKpis, loadDashboardVerifiedUsers } from '@/lib/admin/dashboard-service'
-import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
+import { loadDashboardKpis, loadDashboardStartedLearners } from '@/lib/admin/dashboard-service'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
+import { KeyNumberTiles, StartedLearnersTile } from '@/components/admin/dashboard/KeyNumberTiles'
 import { OverviewKpiCardSkeleton } from '@/components/admin/dashboard/OverviewSkeletons'
+import { describeRange } from '@/components/admin/dashboard/range-text'
 import type { OverviewRangeProps } from '@/components/admin/dashboard/types'
 
-function trend(value: number | null, positiveIsGood = true) {
-  if (value === null || value === 0) return undefined
-  const isPositive = value > 0
-  const good = positiveIsGood ? isPositive : !isPositive
-  return { value: `${isPositive ? '+' : ''}${value}%`, positive: good }
-}
-
-/**
- * The Verified Users card. It reads the Auth admin API, the slowest call on the page, so it
- * streams in behind its own Suspense boundary instead of holding back the other seven cards.
- */
-export async function OverviewVerifiedUsersKpi({
+/** The started learners card. It fails on its own, so it streams in behind its own boundary. */
+export async function OverviewStartedLearnersKpi({
   rangeKey,
   from,
   to,
   slice,
 }: OverviewRangeProps & {
   /** The load already started by OverviewKpis, so it runs alongside the other KPIs. */
-  slice?: ReturnType<typeof loadDashboardVerifiedUsers>
+  slice?: ReturnType<typeof loadDashboardStartedLearners>
 }) {
-  const { verifiedUsers, verifiedUsersTrend, failed } = await (slice ?? loadDashboardVerifiedUsers(rangeKey, from, to))
+  const { startedLearners, startedLearnersTrend, failed } = await (slice ?? loadDashboardStartedLearners(rangeKey, from, to))
 
   return (
-    <AdminKpiCard
-      title="Verified Users"
-      value={failed ? 'Unavailable' : verifiedUsers.toLocaleString()}
-      subtitle={failed ? 'Could not reach the Auth API' : 'All-time verified accounts'}
-      icon={ShieldCheck}
-      iconColor={failed ? 'text-admin-warning' : 'text-admin-success'}
-      trend={failed ? undefined : trend(verifiedUsersTrend)}
+    <StartedLearnersTile
+      value={startedLearners}
+      change={startedLearnersTrend}
+      unavailable={failed && 'This number could not be loaded.'}
     />
   )
 }
 
 /** The 8-card KPI grid for the selected range. */
 export async function OverviewKpis({ rangeKey, from, to }: OverviewRangeProps) {
-  // Started before the await below, not when the card renders: the Auth call is the slowest on
-  // the page, and waiting for the other KPIs first would add their time to it.
-  const verifiedSlice = loadDashboardVerifiedUsers(rangeKey, from, to)
+  // Started before the await below, not when the card renders, so it runs alongside the others.
+  const startedSlice = loadDashboardStartedLearners(rangeKey, from, to)
   // Nothing awaits it until the card renders; mark a rejection handled so it is not reported as
   // unhandled meanwhile. The card's own await still sees it.
-  verifiedSlice.catch(() => {})
-  const { kpis, failed } = await loadDashboardKpis(rangeKey, from, to)
+  startedSlice.catch(() => {})
+  const { range, kpis, failed } = await loadDashboardKpis(rangeKey, from, to)
+  const { window, comparison } = describeRange(range)
 
   return (
-    <div className="space-y-3">
-      {failed && <AdminLoadWarning message="Key metrics could not be loaded. Showing zeros until they do." />}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <AdminKpiCard
-          title="Total Users"
-          value={kpis.totalUsers.toLocaleString()}
-          subtitle="All-time registered accounts"
-          icon={Users}
-          trend={trend(kpis.trends.totalUsers)}
-        />
-        <AdminKpiCard
-          title="Active Learners"
-          value={kpis.activeLearners.toLocaleString()}
-          subtitle="Earned XP in selected range"
-          icon={UserCheck}
-          iconColor="text-admin-success"
-          trend={trend(kpis.trends.activeLearners)}
-        />
-        <AdminKpiCard
-          title="New Users"
-          value={kpis.newUsers.toLocaleString()}
-          subtitle="Registered in selected range"
-          icon={UserPlus}
-          iconColor="text-admin-info"
-          trend={trend(kpis.trends.newUsers)}
-        />
-        <Suspense fallback={<OverviewKpiCardSkeleton label="verified users" />}>
-          <OverviewVerifiedUsersKpi rangeKey={rangeKey} from={from} to={to} slice={verifiedSlice} />
-        </Suspense>
-        <AdminKpiCard
-          title="Lessons Completed"
-          value={kpis.lessonsCompleted.toLocaleString()}
-          subtitle="Completed lessons in range"
-          icon={BookOpen}
-          iconColor="text-admin-accent"
-          trend={trend(kpis.trends.lessonsCompleted)}
-        />
-        <AdminKpiCard
-          title="Course Completion"
-          value={`${kpis.courseCompletionPct}%`}
-          subtitle="Learners who finished the curriculum"
-          icon={GraduationCap}
-          iconColor="text-admin-warning"
-          trend={trend(kpis.trends.courseCompletionPct)}
-        />
-        <AdminKpiCard
-          title="XP Earned"
-          value={kpis.xpEarned.toLocaleString()}
-          subtitle="Total XP awarded in range"
-          icon={Zap}
-          iconColor="text-admin-info"
-          trend={trend(kpis.trends.xpEarned)}
-        />
-        <AdminKpiCard
-          title="Certificates Issued"
-          value={kpis.certificatesIssued.toLocaleString()}
-          subtitle="Certificates in range"
-          icon={Award}
-          iconColor="text-admin-success"
-          trend={trend(kpis.trends.certificatesIssued)}
-        />
+    <section aria-labelledby="overview-kpis" className="space-y-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <h2 id="overview-kpis" className="text-sm font-semibold text-admin-fg">
+          Key numbers
+        </h2>
+        <p className="text-xs text-admin-fg-muted">{comparison}</p>
       </div>
-    </div>
+      {failed && <AdminLoadWarning message="Key metrics could not be loaded." />}
+      <KeyNumberTiles
+        kpis={kpis}
+        window={window}
+        // The loader answers a failure with zeros, which would read as real numbers.
+        read={(value) => (failed ? null : value)}
+        started={
+          <Suspense fallback={<OverviewKpiCardSkeleton label="started learners" />}>
+            <OverviewStartedLearnersKpi rangeKey={rangeKey} from={from} to={to} slice={startedSlice} />
+          </Suspense>
+        }
+      />
+    </section>
   )
 }

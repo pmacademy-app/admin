@@ -12,10 +12,16 @@
 
 import { createServiceRoleClient } from '../supabase'
 import { logAdminAction } from './guard'
+import { logAdminRouteFailure } from './route-failure'
 import { trackProductEvent } from '@/lib/events/product-events'
 import { getCapstoneDefinition } from '@/config/capstones'
 import { MAX_OFFSET, MAX_PAGE_SIZE } from '@/lib/api/pagination'
+import { revalidateLearner } from '@/lib/learner-revalidate'
+import { capstoneOgCardPaths, portfolioOgCardPaths } from '@/lib/og/revalidate-capstone-cards'
 import { capstoneSharePath } from '@/lib/portfolio'
+import { publicPortfolioPaths } from '@/lib/portfolio-revalidate'
+import { runCountedPage, type RangeableCountQuery } from './counted-page'
+import { wherePublicCapstone } from './public-capstones'
 import { buildIlikeOrFilter, escapeIlikeTerm } from './search-filter'
 import type { AdminCapstoneListRow, AdminCapstoneRow, AdminPortfolioRow } from './achievements-aggregation'
 
@@ -123,40 +129,11 @@ export function normalizeModerationStatus<S extends string>(
   return status && (allowed as readonly string[]).includes(status) ? (status as S) : fallback
 }
 
-// The search-term escaping lives in ./search-filter so the other admin services can use
-// it without importing this module; re-exported here for existing importers.
+// The search-term escaping lives in ./search-filter and the counted page read in
+// ./counted-page, so the other admin services can use them without importing this module;
+// re-exported here for existing importers.
 export { buildIlikeOrFilter, escapeIlikeTerm }
-
-type PageQueryResult = {
-  data: unknown
-  error: { code?: string; message?: string } | null
-  count: number | null
-}
-
-/** A PostgREST select that was built with `{ count: 'exact' }` and can still take a range. */
-export interface RangeableCountQuery {
-  range(from: number, to: number): PromiseLike<PageQueryResult>
-}
-
-/**
- * Runs one page of a counted query. A page past the end makes PostgREST answer 416
- * (PGRST103) instead of an empty page, so that case re-reads the first row only to learn
- * the total and returns no items. Any other error is thrown for the caller to degrade.
- */
-export async function runCountedPage<R>(
-  build: () => RangeableCountQuery,
-  from: number,
-  to: number
-): Promise<{ rows: R[]; total: number }> {
-  const res = await build().range(from, to)
-  if (res.error) {
-    if (res.error.code !== 'PGRST103') throw res.error
-    const head = await build().range(0, 0)
-    if (head.error) throw head.error
-    return { rows: [], total: head.count ?? 0 }
-  }
-  return { rows: (res.data || []) as R[], total: res.count ?? 0 }
-}
+export { runCountedPage, type RangeableCountQuery }
 
 /** Status values the Capstones tab offers (CapstonesView STATUS_FILTERS). */
 export const CAPSTONE_STATUS_FILTERS = ['all', 'submitted', 'reviewed', 'draft'] as const
@@ -165,6 +142,18 @@ export type CapstoneStatusFilter = (typeof CAPSTONE_STATUS_FILTERS)[number]
 /** Tabs the Portfolios view offers: pending = not yet Fellow, verified = Fellow. */
 export const PORTFOLIO_STATUS_FILTERS = ['pending', 'verified', 'all'] as const
 export type PortfolioStatusFilter = (typeof PORTFOLIO_STATUS_FILTERS)[number]
+
+/** Set when the learner could not be looked up: name, username and public link are then unknown. */
+interface LearnerLookup {
+  learnerLookupFailed?: boolean
+}
+export type ModerationCapstoneListRow = AdminCapstoneListRow & LearnerLookup
+export type ModerationCapstoneRow = AdminCapstoneRow & LearnerLookup
+
+export type ModerationPortfolioRow = AdminPortfolioRow & {
+  /** The capstones could not be counted, so `capstoneCount` is 0 only as a stand-in. */
+  capstoneCountFailed?: boolean
+}
 
 export interface AdminPortfolioCounts {
   /** All public portfolios, ignoring the tab and the search (the view's KPI row). */
@@ -227,28 +216,123 @@ export function capstonePublicLink(
   }
 }
 
+interface CapstoneForReview {
+  id: string
+  user_id: string | null
+  module_slug: string
+  status: string
+  is_public: boolean | null
+  submitted_at: string
+  reviewed_at: string | null
+}
+
+/** What earlier reviews left on the row. Null when the database has nowhere to keep it. */
+interface StoredFeedback {
+  revision_count: number | null
+  review_history: unknown[] | null
+  review_scores: Record<string, number> | null
+  review_feedback: string | null
+}
+
+const REVIEW_COLUMNS = 'id, user_id, module_slug, status, is_public, submitted_at, reviewed_at'
+/**
+ * Added by the web repo's migration 20261113000004, which a database may not have yet. A review
+ * works without them: the decision is saved, the scores and the feedback are not.
+ */
+const FEEDBACK_COLUMNS = ['revision_count', 'review_history', 'review_scores', 'review_feedback'] as const
+/** How long a database without the feedback columns is not asked for them again. */
+const FEEDBACK_COLUMNS_RECHECK_MS = 5 * 60_000
+
+let feedbackColumnsMissingUntil = 0
+
+type QueryError = { code?: string; message?: string } | null
+
+/** The people found for a list. `failed` means one that is missing may still exist. */
+interface FoundUsers {
+  users: Map<string, UserRow>
+  failed: boolean
+}
+
+/**
+ * True when a query failed because the feedback columns do not exist, which is then remembered
+ * for a few minutes. 42703 comes from Postgres, PGRST204 from an API that has not loaded the new
+ * columns yet.
+ */
+function noticeMissingFeedbackColumns(error: QueryError): boolean {
+  const missing =
+    (error?.code === '42703' || error?.code === 'PGRST204') &&
+    FEEDBACK_COLUMNS.some((column) => error.message?.includes(column))
+  if (missing) {
+    feedbackColumnsMissingUntil = Date.now() + FEEDBACK_COLUMNS_RECHECK_MS
+    console.warn('[ModerationService] No columns for review scores and feedback, so they are not stored:', error.message)
+  }
+  return missing
+}
+
+/** Where a submission stands, for an admin whose review came too late. */
+export interface CapstoneReviewState {
+  status: string
+  isPublic: boolean
+  submittedAt: string
+  reviewedAt: string | null
+}
+
+export type CapstoneReviewOutcome =
+  /** `feedbackStored` is false when the decision was saved but the scores and feedback were not. */
+  | { status: 'ok'; isPublic: boolean; feedbackStored: boolean; learnerCachePurged: boolean }
+  | { status: 'not_found' }
+  /** Someone else reviewed it, or the learner sent a new version. Nothing was changed. */
+  | { status: 'conflict'; current: CapstoneReviewState }
+  | { status: 'failed' }
+
+/** The capstone as the admin saw it when they decided. What is left out is not checked. */
+export interface ExpectedCapstone {
+  expectedSubmittedAt?: string
+  expectedStatus?: string
+  expectedIsPublic?: boolean
+}
+
+const toReviewState = (row: CapstoneForReview): CapstoneReviewState => ({
+  status: row.status,
+  isPublic: row.is_public === true,
+  submittedAt: row.submitted_at,
+  reviewedAt: row.reviewed_at,
+})
+
+const isAsExpected = (now: CapstoneReviewState, expected: ExpectedCapstone): boolean =>
+  (expected.expectedSubmittedAt === undefined || Date.parse(expected.expectedSubmittedAt) === Date.parse(now.submittedAt)) &&
+  (expected.expectedStatus === undefined || expected.expectedStatus === now.status) &&
+  (expected.expectedIsPublic === undefined || expected.expectedIsPublic === now.isPublic)
+
 export class ModerationService {
-  /** Resolves learner display names for a set of user ids (targeted, bounded query). */
+  /**
+   * Resolves learner display names for a set of user ids (targeted, bounded query). A failed read
+   * does not throw: the submissions are still worth showing without the names.
+   */
   private static async fetchUsersByIds(
     supabase: ReturnType<typeof createServiceRoleClient>,
     userIds: string[]
-  ): Promise<Map<string, UserRow>> {
+  ): Promise<FoundUsers> {
     const uniqueIds = [...new Set(userIds)]
-    if (uniqueIds.length === 0) return new Map()
-    const userMap = new Map<string, UserRow>()
+    const users = new Map<string, UserRow>()
+    let failed = false
     // Chunked `.in()` to stay well under PostgREST's URL-length limit.
     const CHUNK = 500
     for (let i = 0; i < uniqueIds.length; i += CHUNK) {
       const chunk = uniqueIds.slice(i, i + CHUNK)
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('users')
         .select('id, name, username, email, is_portfolio_public')
         .in('id', chunk)
+      if (error) {
+        console.warn('[ModerationService] Learners could not be read:', error)
+        failed = true
+      }
       for (const row of (data || []) as unknown as UserRow[]) {
-        userMap.set(row.id, row)
+        users.set(row.id, row)
       }
     }
-    return userMap
+    return { users, failed }
   }
 
   /** Resolves a learner display name from a user row (or a fallback). */
@@ -260,13 +344,14 @@ export class ModerationService {
    * Maps a submission row onto the list shape (learner name + module titles). The essay is
    * read here only to count its words; it is not part of the result.
    */
-  private static toCapstoneListRow(s: CapstoneSubmissionRow, userMap: Map<string, UserRow>): AdminCapstoneListRow {
-    const user = s.user_id ? userMap.get(s.user_id) : undefined
+  private static toCapstoneListRow(s: CapstoneSubmissionRow, found: FoundUsers): ModerationCapstoneListRow {
+    const user = s.user_id ? found.users.get(s.user_id) : undefined
     const definition = getCapstoneDefinition(s.module_slug)
     return {
       id: s.id,
       userId: s.user_id,
       learnerName: this.resolveLearnerName(user, 'Learner'),
+      learnerLookupFailed: found.failed && Boolean(s.user_id) && !user,
       moduleSlug: s.module_slug,
       moduleTitle: definition?.moduleTitle || s.module_slug,
       capstoneTitle: definition?.title || s.module_slug,
@@ -280,8 +365,8 @@ export class ModerationService {
   }
 
   /** The full admin capstone shape, essay included, for the review drawer. */
-  private static toCapstoneRow(s: CapstoneSubmissionRow, userMap: Map<string, UserRow>): AdminCapstoneRow {
-    return { ...this.toCapstoneListRow(s, userMap), content: s.content }
+  private static toCapstoneRow(s: CapstoneSubmissionRow, found: FoundUsers): ModerationCapstoneRow {
+    return { ...this.toCapstoneListRow(s, found), content: s.content }
   }
 
   /**
@@ -301,7 +386,7 @@ export class ModerationService {
    */
   public static async getCapstonesPage(
     params: ModerationPageParams = {}
-  ): Promise<ModerationPage<AdminCapstoneListRow>> {
+  ): Promise<ModerationPage<ModerationCapstoneListRow>> {
     const { page, pageSize, from, to } = normalizeModerationPaging(params.page, params.pageSize)
     const status = normalizeModerationStatus(params.status, CAPSTONE_STATUS_FILTERS, 'all')
     const supabase = createServiceRoleClient()
@@ -357,13 +442,13 @@ export class ModerationService {
         ...((awaitingRows.data || []) as unknown as CapstoneSubmissionRow[]),
         ...((restRows.data || []) as unknown as CapstoneSubmissionRow[]),
       ]
-      const userMap = await this.fetchUsersByIds(
+      const found = await this.fetchUsersByIds(
         supabase,
         rows.map((s) => s.user_id).filter((id): id is string => Boolean(id))
       )
 
       return {
-        items: rows.map((s) => this.toCapstoneListRow(s, userMap)),
+        items: rows.map((s) => this.toCapstoneListRow(s, found)),
         total: awaitingTotal + restTotal,
         page,
         pageSize,
@@ -382,7 +467,7 @@ export class ModerationService {
    */
   public static async getCapstoneById(
     id: string
-  ): Promise<{ capstone: AdminCapstoneRow | null; failed: boolean }> {
+  ): Promise<{ capstone: ModerationCapstoneRow | null; failed: boolean }> {
     if (typeof id !== 'string' || !UUID_RE.test(id)) return { capstone: null, failed: false }
     const supabase = createServiceRoleClient()
     try {
@@ -394,8 +479,8 @@ export class ModerationService {
       if (error) throw error
       if (!data) return { capstone: null, failed: false }
       const row = data as unknown as CapstoneSubmissionRow
-      const userMap = await this.fetchUsersByIds(supabase, row.user_id ? [row.user_id] : [])
-      return { capstone: this.toCapstoneRow(row, userMap), failed: false }
+      const found = await this.fetchUsersByIds(supabase, row.user_id ? [row.user_id] : [])
+      return { capstone: this.toCapstoneRow(row, found), failed: false }
     } catch (err) {
       console.warn('[ModerationService] getCapstoneById failed:', err)
       return { capstone: null, failed: true }
@@ -425,6 +510,9 @@ export class ModerationService {
    *     kept in review_history), so the new revision is awaiting again and its first review is a
    *     "first review" here: it is stamped and notified, keyed `capstone-reviewed-<id>-r<revision>`.
    *
+   * Reviews are safe against each other: see the conditional update below. The loser of a race
+   * gets the current state back and none of its side effects run.
+   *
    * This method performs the server-side authorization boundary's *work*; authorization itself is
    * enforced upstream (the `/api/admin/capstones/[id]/review` route is admin-gated via `withRoute`),
    * so a learner can never reach this path for their own submission.
@@ -433,64 +521,20 @@ export class ModerationService {
     adminUserId: string,
     adminEmail: string,
     submissionId: string,
-    action: 'approve' | 'reject' | 'request_changes',
-    reviewDataOrClient?:
-      | {
-          scores?: Record<string, number>
-          feedback?: string
-        }
-      | unknown,
-    supabaseClient?: unknown
-  ): Promise<boolean> {
-    let reviewData: { scores?: Record<string, number>; feedback?: string } | undefined
-    let clientToUse: unknown
-
-    if (
-      reviewDataOrClient &&
-      typeof reviewDataOrClient === 'object' &&
-      !('from' in reviewDataOrClient) &&
-      !('auth' in reviewDataOrClient)
-    ) {
-      reviewData = reviewDataOrClient as { scores?: Record<string, number>; feedback?: string }
-      clientToUse = supabaseClient
-    } else {
-      clientToUse = reviewDataOrClient
-    }
-
-    const supabase = (clientToUse as ReturnType<typeof createServiceRoleClient>) || createServiceRoleClient()
+    review: {
+      action: 'approve' | 'reject' | 'request_changes'
+      scores?: Record<string, number>
+      feedback?: string
+    } & ExpectedCapstone
+  ): Promise<CapstoneReviewOutcome> {
+    const supabase = createServiceRoleClient()
+    const { action } = review
     try {
-      // 1. Read the current row so we can (a) detect whether this is the FIRST review, which drives
-      //    both the timestamp write and the single notification, and (b) resolve the recipient.
-      const { data: current, error: readError } = (await (supabase
-        .from('capstone_submissions') as unknown as DBChain)
-        .select('id, user_id, module_slug, status, is_public, reviewed_at, revision_count, review_history, review_scores, review_feedback')
-        .eq('id', submissionId)
-        .maybeSingle()) as unknown as {
-        data:
-          | {
-              id: string
-              user_id: string | null
-              module_slug: string
-              status: string
-              is_public: boolean | null
-              reviewed_at: string | null
-              revision_count?: number | null
-              review_history?: unknown[] | null
-              review_scores?: Record<string, number> | null
-              review_feedback?: string | null
-            }
-          | null
-        error: unknown
-      }
-
-      if (readError) {
-        console.error('[ModerationService] Error reading capstone before review:', readError)
-        return false
-      }
-      if (!current) {
-        console.warn(`[ModerationService] reviewCapstone: no submission matched id "${submissionId}"`)
-        return false
-      }
+      const read = await this.readCapstoneForReview(supabase, submissionId)
+      if (!read) return { status: 'not_found' }
+      const { current, stored } = read
+      const now = toReviewState(current)
+      if (!isAsExpected(now, review)) return { status: 'conflict', current: now }
 
       // A review always leaves status 'reviewed', so a 'submitted' row is a revision nobody has
       // reviewed yet, even when it still carries reviewed_at (a resubmission saved before the
@@ -501,47 +545,35 @@ export class ModerationService {
       const publishedNow = action === 'approve' && !(current.status === 'reviewed' && current.is_public === true)
       const reviewedAtIso = new Date().toISOString()
 
-      const history = Array.isArray(current.review_history) ? [...current.review_history] : []
-      history.push({
-        action,
-        scores: reviewData?.scores ?? null,
-        feedback: reviewData?.feedback ?? null,
-        reviewed_at: reviewedAtIso,
-        reviewed_by: adminUserId,
-      })
-
-      // 2. Always set status + visibility. Stamp reviewed_at/reviewed_by only on the first review so
-      //    the turnaround clock is not reset by a later approve or reject change.
-      const updatePayload: Record<string, unknown> = {
-        status: 'reviewed',
-        is_public: action === 'approve',
-        review_scores: reviewData?.scores ?? current.review_scores ?? null,
-        review_feedback: reviewData?.feedback ?? current.review_feedback ?? null,
-        review_history: history,
-      }
+      // Always set status + visibility. Stamp reviewed_at/reviewed_by only on the first review so
+      // the turnaround clock is not reset by a later approve or reject change.
+      const decision: Record<string, unknown> = { status: 'reviewed', is_public: action === 'approve' }
       if (!alreadyReviewed) {
-        updatePayload.reviewed_at = reviewedAtIso
-        updatePayload.reviewed_by = adminUserId
+        decision.reviewed_at = reviewedAtIso
+        decision.reviewed_by = adminUserId
+      }
+      const feedback = stored && {
+        review_scores: review.scores ?? stored.review_scores ?? null,
+        review_feedback: review.feedback ?? stored.review_feedback ?? null,
+        review_history: [
+          ...(Array.isArray(stored.review_history) ? stored.review_history : []),
+          {
+            action,
+            scores: review.scores ?? null,
+            feedback: review.feedback ?? null,
+            reviewed_at: reviewedAtIso,
+            reviewed_by: adminUserId,
+          },
+        ],
       }
 
-      const { data, error } = await (supabase.from('capstone_submissions') as unknown as DBChain)
-        .update(updatePayload)
-        .eq('id', submissionId)
-        .select('id')
-
-      if (error) {
-        console.error('[ModerationService] Error reviewing capstone:', error)
-        return false
+      const { saved, feedbackStored } = await this.saveReview(supabase, current, decision, feedback)
+      if (!saved) {
+        const latest = await this.readCapstoneForReview(supabase, submissionId)
+        return latest ? { status: 'conflict', current: toReviewState(latest.current) } : { status: 'not_found' }
       }
 
-      // No matching row → the submission does not exist (or was already removed).
-      const updatedRows = (data || []) as unknown as Array<{ id: string }>
-      if (updatedRows.length === 0) {
-        console.warn(`[ModerationService] reviewCapstone: no submission matched id "${submissionId}"`)
-        return false
-      }
-
-            if (current.user_id) {
+      if (current.user_id) {
         await trackProductEvent('capstone_reviewed', current.user_id, {
           submission_id: submissionId,
           action,
@@ -553,8 +585,8 @@ export class ModerationService {
         action,
       })
 
-      // 3. Notify the learner — on the first review, or when a re-review publishes the capstone —
-      //    and only when we know who to notify.
+      const revisionCount = stored?.revision_count ?? 0
+      // Notify the learner on the first review, or when a re-review publishes the capstone.
       if ((!alreadyReviewed || publishedNow) && current.user_id) {
         await this.dispatchCapstoneReviewedNotification(supabase, {
           submissionId,
@@ -563,63 +595,105 @@ export class ModerationService {
           isPublished: action === 'approve',
           reviewedAt: reviewedAtIso,
           action,
-          feedback: reviewData?.feedback,
-          revisionCount: current.revision_count ?? 0,
+          feedback: review.feedback,
+          revisionCount,
           // The first review of the first revision keeps the plain event id. A later review that
           // publishes gets its own, or its in-app notice would be dropped as a duplicate of the
           // first review's.
-          publishedOnReReview: publishedNow && (alreadyReviewed || (current.revision_count ?? 0) > 0),
+          publishedOnReReview: publishedNow && (alreadyReviewed || revisionCount > 0),
         })
       }
 
-      try {
-        const { revalidatePath } = await import('next/cache')
-        revalidatePath('/admin/moderation')
-      } catch {
-        // Revalidation error is non-fatal
+      return {
+        status: 'ok',
+        isPublic: action === 'approve',
+        feedbackStored,
+        learnerCachePurged: await this.purgeCapstonePages(supabase, current.user_id, current.module_slug),
       }
-      // Learner pages live on the learner site (admin split).
-      try {
-        const { revalidateLearner } = await import('@/lib/learner-revalidate')
-        await revalidateLearner({ paths: ['/capstones', '/progress'] })
-      } catch {
-        // Revalidation error is non-fatal
-      }
-
-      // A review can publish or unpublish the capstone: its public page and its OG card are both
-      // cached, so drop them (Growth R5 B13b, perf plan item 13). The portfolio card shows the public
-      // project count, so it goes too.
-      if (current.user_id) {
-        try {
-          const { data: owner } = await (supabase.from('users') as unknown as DBChain)
-            .select('username')
-            .eq('id', current.user_id)
-            .maybeSingle() as unknown as { data: { username: string | null } | null }
-          if (owner?.username) {
-            const { capstoneOgCardPaths, portfolioOgCardPaths } = await import(
-              '@/lib/og/revalidate-capstone-cards'
-            )
-            // The public portfolio and capstone pages are cached too (perf plan item 13).
-            const { publicPortfolioPaths } = await import('@/lib/portfolio-revalidate')
-            const { revalidateLearner } = await import('@/lib/learner-revalidate')
-            await revalidateLearner({
-              paths: [
-                ...capstoneOgCardPaths(owner.username, [current.module_slug]),
-                ...portfolioOgCardPaths(owner.username),
-                ...publicPortfolioPaths(owner.username, [current.module_slug]),
-              ],
-            })
-          }
-        } catch {
-          // Non-fatal, like the revalidation above.
-        }
-      }
-
-      return true
     } catch (err) {
       console.error('[ModerationService] reviewCapstone failed:', err)
-      return false
+      await logAdminRouteFailure({
+        operation: 'admin.capstones.review',
+        summary: 'A capstone review could not be saved',
+        error: err,
+        userId: adminUserId,
+      })
+      return { status: 'failed' }
     }
+  }
+
+  /** `stored` is null when the database has no columns for scores, feedback and history. */
+  private static async readCapstoneForReview(
+    supabase: ReturnType<typeof createServiceRoleClient>,
+    submissionId: string
+  ): Promise<{ current: CapstoneForReview; stored: StoredFeedback | null } | null> {
+    const read = async (columns: string) =>
+      (await (supabase.from('capstone_submissions') as unknown as DBChain)
+        .select(columns)
+        .eq('id', submissionId)
+        .maybeSingle()) as unknown as { data: (CapstoneForReview & StoredFeedback) | null; error: QueryError }
+
+    let hasFeedback = Date.now() >= feedbackColumnsMissingUntil
+    let { data, error } = await read(hasFeedback ? `${REVIEW_COLUMNS}, ${FEEDBACK_COLUMNS.join(', ')}` : REVIEW_COLUMNS)
+    if (hasFeedback && noticeMissingFeedbackColumns(error)) {
+      hasFeedback = false
+      ;({ data, error } = await read(REVIEW_COLUMNS))
+    }
+    if (error) throw new Error(error.message || 'capstone read failed')
+    return data && { current: data, stored: hasFeedback ? data : null }
+  }
+
+  /**
+   * Saves a review over the version that was read. A second review of the same version, or a
+   * resubmission in between, changes one of the compared columns, and then nothing is saved.
+   */
+  private static async saveReview(
+    supabase: ReturnType<typeof createServiceRoleClient>,
+    current: CapstoneForReview,
+    decision: Record<string, unknown>,
+    feedback: Record<string, unknown> | null
+  ): Promise<{ saved: boolean; feedbackStored: boolean }> {
+    const update = (supabase.from('capstone_submissions') as unknown as DBChain)
+      .update({ ...decision, ...feedback })
+      .eq('id', current.id)
+      .eq('status', current.status)
+      .eq('submitted_at', current.submitted_at)
+      .is('is_public', current.is_public)
+    const { data, error } = (await (current.reviewed_at
+      ? update.eq('reviewed_at', current.reviewed_at)
+      : update.is('reviewed_at', null)
+    ).select('id')) as { data: unknown; error: QueryError }
+    if (feedback && noticeMissingFeedbackColumns(error)) return this.saveReview(supabase, current, decision, null)
+    if (error) throw new Error(error.message || 'capstone update failed')
+    return { saved: Array.isArray(data) && data.length > 0, feedbackStored: feedback !== null }
+  }
+
+  /**
+   * Drops the cached learner pages a review changes: the capstone lists, and the owner's public
+   * portfolio, capstone page and share cards (perf plan item 13). True when the learner site
+   * confirmed it; otherwise those pages catch up when their own cache expires.
+   */
+  private static async purgeCapstonePages(
+    supabase: ReturnType<typeof createServiceRoleClient>,
+    userId: string | null,
+    moduleSlug: string
+  ): Promise<boolean> {
+    const paths = ['/capstones', '/progress']
+    if (userId) {
+      const { data: owner, error } = (await (supabase.from('users') as unknown as DBChain)
+        .select('username')
+        .eq('id', userId)
+        .maybeSingle()) as unknown as { data: { username: string | null } | null; error: unknown }
+      if (error) return false
+      if (owner?.username) {
+        paths.push(
+          ...capstoneOgCardPaths(owner.username, [moduleSlug]),
+          ...portfolioOgCardPaths(owner.username),
+          ...publicPortfolioPaths(owner.username, [moduleSlug])
+        )
+      }
+    }
+    return (await revalidateLearner({ paths })) === 'sent'
   }
 
   /**
@@ -713,22 +787,26 @@ export class ModerationService {
     }
   }
 
-  /** Counts each user's visible capstones (submitted/reviewed, not private), in chunked `.in()` reads. */
+  /**
+   * Counts each user's visible capstones (submitted/reviewed, not private), in chunked `.in()` reads.
+   * Null when they could not be read.
+   */
   private static async fetchPublicCapstoneCounts(
     supabase: ReturnType<typeof createServiceRoleClient>,
     userIds: string[]
-  ): Promise<Map<string, number>> {
+  ): Promise<Map<string, number> | null> {
     const capstoneCountMap = new Map<string, number>()
     const uniqueIds = [...new Set(userIds)]
     const CHUNK = 500
     for (let i = 0; i < uniqueIds.length; i += CHUNK) {
       const chunk = uniqueIds.slice(i, i + CHUNK)
-      const { data: capstoneData } = await supabase
-        .from('capstone_submissions')
-        .select('user_id')
-        .in('user_id', chunk)
-        .in('status', ['submitted', 'reviewed'])
-        .neq('is_public', false)
+      const { data: capstoneData, error } = await wherePublicCapstone(
+        supabase.from('capstone_submissions').select('user_id').in('user_id', chunk)
+      )
+      if (error) {
+        console.warn('[ModerationService] Public capstones could not be counted:', error)
+        return null
+      }
 
       for (const row of (capstoneData || []) as unknown as { user_id: string }[]) {
         if (row.user_id) {
@@ -739,7 +817,7 @@ export class ModerationService {
     return capstoneCountMap
   }
 
-  private static toPortfolioRow(u: UserRow, capstoneCountMap: Map<string, number>): AdminPortfolioRow {
+  private static toPortfolioRow(u: UserRow, capstoneCountMap: Map<string, number> | null): ModerationPortfolioRow {
     return {
       userId: u.id,
       learnerName: this.resolveLearnerName(u, 'Learner'),
@@ -750,7 +828,8 @@ export class ModerationService {
       isPublic: true,
       isFellow: Boolean(u.is_fellow),
       joinedAt: u.created_at || '',
-      capstoneCount: capstoneCountMap.get(u.id) || 0,
+      capstoneCount: capstoneCountMap?.get(u.id) || 0,
+      capstoneCountFailed: capstoneCountMap === null,
     }
   }
 
@@ -768,7 +847,7 @@ export class ModerationService {
    */
   public static async getPortfoliosPage(
     params: ModerationPageParams & { q?: string | null } = {}
-  ): Promise<ModerationPage<AdminPortfolioRow> & { counts: AdminPortfolioCounts }> {
+  ): Promise<ModerationPage<ModerationPortfolioRow> & { counts: AdminPortfolioCounts }> {
     const { page, pageSize, from, to } = normalizeModerationPaging(params.page, params.pageSize)
     const status = normalizeModerationStatus(params.status, PORTFOLIO_STATUS_FILTERS, 'pending')
     const q = typeof params.q === 'string' ? params.q.trim() : ''

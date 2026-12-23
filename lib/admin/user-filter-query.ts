@@ -1,20 +1,20 @@
 /**
  * Shared server-side user filtering layer.
  *
- * Used by both the Users workspace and the Email Broadcast system so that
- * recipient counts shown before sending exactly match the users targeted
- * during broadcast execution.
+ * Used by the Users workspace, email broadcasts and in-app notifications, so the recipient
+ * count shown before a send matches the people the send reaches.
  *
- * Strategy: build intersecting Sets of matching user IDs from independent
- * sub-queries, then apply the intersection as `.in('id', [...])` to the
- * primary `public.users` query. This avoids N+1 queries and complex joins
- * across tables with differing row-level security models.
+ * Every sub-query reads all of its rows and throws when a read fails. An empty answer from a
+ * failed read would drop a constraint, and people who opted out would be written to.
  *
- * All queries use the service-role client — this module is server-only.
+ * All queries use the service-role client: this module is server-only.
  */
 
 import { createServiceRoleClient } from '@/lib/supabase'
+import { fetchAllRows } from '@/lib/db/pagination'
+import { startOfLastDays } from './dashboard-aggregation'
 import type { AdminUserFilters } from './types'
+import { dayBounds, getAdminTimezone, isValidDay } from './security-digest/time'
 
 export type { AdminUserFilters }
 
@@ -33,528 +33,380 @@ export interface PagedUserFilterResult extends UserFilterResult {
   totalPages: number
 }
 
-/* ─── Internal helpers ─────────────────────────────────────────────────── */
+export interface UserFilterOptions {
+  /** Keep people whose address is unsubscribed or bounced. For lists, never for sends. */
+  includeSuppressed?: boolean
+  /** Leave out people who turned off all email, learning email or product updates. */
+  respectEmailOptOut?: boolean
+  /** Keep only people who opted in to marketing email (the setting is off by default). */
+  requireMarketingOptIn?: boolean
+}
+
+export interface SampledUser {
+  id: string
+  name: string | null
+  email: string
+  career_role: string | null
+  goal: string | null
+  onboarding_completed: boolean
+}
 
 type SupabaseClient = ReturnType<typeof createServiceRoleClient>
+type UserIdRow = { user_id: string | null }
 
-/**
- * Returns the Set of verified user IDs from auth.users.
- * auth.admin.listUsers paginates at 1000 — loop until exhausted.
- */
+/** Ids per `.in()` list: more than this and the request URL gets too long. */
+export const ID_CHUNK_SIZE = 100
+
+export function chunkIds<T>(items: readonly T[], size = ID_CHUNK_SIZE): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size))
+  return chunks
+}
+
+/* --- Sub-queries -------------------------------------------------------- */
+
+const idSet = (rows: UserIdRow[]): Set<string> =>
+  new Set(rows.map((row) => row.user_id).filter((id): id is string => Boolean(id)))
+
 async function fetchVerifiedUserIds(supabase: SupabaseClient): Promise<Set<string>> {
   const verified = new Set<string>()
-  let page = 1
   const perPage = 1000
-  while (true) {
-    try {
-      const { data, error } = await supabase.auth.admin.listUsers({ page, perPage })
-      if (error || !data?.users?.length) break
-      for (const u of data.users) {
-        if (u.email_confirmed_at) verified.add(u.id)
-      }
-      if (data.users.length < perPage) break
-      page++
-    } catch {
-      break
+  for (let page = 1; ; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage })
+    if (error) throw new Error(error.message)
+    for (const user of data.users) {
+      if (user.email_confirmed_at) verified.add(user.id)
     }
-  }
-  return verified
-}
-
-/**
- * Returns user IDs with XP activity within the given date range.
- * `from` and `to` are ISO timestamps or undefined.
- */
-async function fetchActiveUserIds(
-  supabase: SupabaseClient,
-  from?: string,
-  to?: string
-): Promise<Set<string>> {
-  try {
-    let q = supabase.from('xp_events').select('user_id')
-    if (from) q = q.gte('created_at', from)
-    if (to) q = q.lte('created_at', to)
-    const { data } = await q
-    return new Set(((data || []) as Array<{ user_id: string }>).map((r) => r.user_id))
-  } catch {
-    return new Set()
+    if (data.users.length < perPage) return verified
   }
 }
 
-/**
- * Returns user IDs that have at least one completed lesson (`status = 'completed'`).
- */
+/** People who earned XP in the given range (ISO timestamps, either end open). */
+async function fetchActiveUserIds(supabase: SupabaseClient, from?: string, to?: string): Promise<Set<string>> {
+  return idSet(
+    await fetchAllRows<UserIdRow>((start, end) => {
+      let query = supabase.from('xp_events').select('user_id')
+      if (from) query = query.gte('created_at', from)
+      if (to) query = query.lte('created_at', to)
+      return query.order('id').range(start, end)
+    })
+  )
+}
+
+/** People with at least one completed lesson. */
 async function fetchUsersWithProgress(supabase: SupabaseClient): Promise<Set<string>> {
-  try {
-    const { data } = await supabase
-      .from('user_lesson_progress')
-      .select('user_id')
-      .eq('status', 'completed')
-    return new Set(((data || []) as Array<{ user_id: string }>).map((r) => r.user_id))
-  } catch {
-    return new Set()
-  }
+  return idSet(
+    await fetchAllRows<UserIdRow>((start, end) =>
+      supabase
+        .from('user_lesson_progress')
+        .select('user_id')
+        .eq('status', 'completed')
+        .order('user_id')
+        .order('lesson_id')
+        .range(start, end)
+    )
+  )
 }
 
-/**
- * Returns user IDs with the `cpo_completion` badge (100% progress).
- */
+/** Either badge means every lesson and capstone is done: the key was renamed, old awards keep theirs. */
+const COMPLETION_BADGE_KEYS = ['pm_academy_graduate', 'cpo_completion']
+
 async function fetchCompletedUserIds(supabase: SupabaseClient): Promise<Set<string>> {
-  try {
-    const { data: badgeRows } = await supabase
-      .from('badges')
-      .select('id')
-      .eq('key', 'cpo_completion')
-    const badgeIds = ((badgeRows || []) as Array<{ id: string }>).map((b) => b.id)
-    if (badgeIds.length === 0) return new Set()
-    const { data } = await supabase
-      .from('user_badges')
-      .select('user_id')
-      .in('badge_id', badgeIds)
-    return new Set(((data || []) as Array<{ user_id: string }>).map((r) => r.user_id))
-  } catch {
-    return new Set()
-  }
+  const { data: badges, error } = await supabase.from('badges').select('id').in('key', COMPLETION_BADGE_KEYS)
+  if (error) throw new Error(error.message)
+  const badgeIds = (badges ?? []).map((badge) => badge.id)
+  if (badgeIds.length === 0) return new Set()
+  return idSet(
+    await fetchAllRows<UserIdRow>((start, end) =>
+      supabase
+        .from('user_badges')
+        .select('user_id')
+        .in('badge_id', badgeIds)
+        .order('user_id')
+        .order('badge_id')
+        .range(start, end)
+    )
+  )
 }
 
-/**
- * Returns user IDs who opted in to marketing emails.
- */
 async function fetchMarketingOptInIds(supabase: SupabaseClient): Promise<Set<string>> {
-  try {
-    const { data } = await supabase
-      .from('user_notification_preferences')
-      .select('user_id')
-      .eq('marketing_email', true)
-    return new Set(((data || []) as Array<{ user_id: string }>).map((r) => r.user_id))
-  } catch {
-    return new Set()
-  }
+  return idSet(
+    await fetchAllRows<UserIdRow>((start, end) =>
+      supabase
+        .from('user_notification_preferences')
+        .select('user_id')
+        .eq('marketing_email', true)
+        .order('user_id')
+        .range(start, end)
+    )
+  )
 }
 
-/**
- * Returns user IDs who have received (delivered) a specific email template.
- */
-async function fetchUsersReceivedTemplate(
+async function fetchEmailOptOutIds(supabase: SupabaseClient): Promise<Set<string>> {
+  const optedOut = ['all_notifications', 'all_email', 'learning_email', 'product_updates_email']
+    .map((column) => `${column}.eq.false`)
+    .join(',')
+  return idSet(
+    await fetchAllRows<UserIdRow>((start, end) =>
+      supabase
+        .from('user_notification_preferences')
+        .select('user_id')
+        .or(optedOut)
+        .order('user_id')
+        .range(start, end)
+    )
+  )
+}
+
+async function fetchUsersReceivedTemplate(supabase: SupabaseClient, templateKey: string): Promise<Set<string>> {
+  return idSet(
+    await fetchAllRows<UserIdRow>((start, end) =>
+      supabase
+        .from('email_queue')
+        .select('user_id')
+        .eq('template_key', templateKey)
+        .eq('status', 'delivered')
+        .order('id')
+        .range(start, end)
+    )
+  )
+}
+
+/** People a broadcast has already reached, or is about to. */
+async function fetchUsersReceivedBroadcast(supabase: SupabaseClient, broadcastId: string): Promise<Set<string>> {
+  return idSet(
+    await fetchAllRows<UserIdRow>((start, end) =>
+      supabase
+        .from('email_queue')
+        .select('user_id')
+        .eq('broadcast_id', broadcastId)
+        .in('status', ['delivered', 'pending', 'processing', 'retrying'])
+        .order('id')
+        .range(start, end)
+    )
+  )
+}
+
+const normalizeEmail = (email: string | null | undefined): string => email?.trim().toLowerCase() ?? ''
+
+async function fetchSuppressedUserIds(
   supabase: SupabaseClient,
-  templateKey: string
+  loadPeople: () => Promise<Array<{ id: string; email: string }>>
 ): Promise<Set<string>> {
-  try {
-    const { data } = await supabase
-      .from('email_queue')
-      .select('user_id')
-      .eq('template_key', templateKey)
-      .eq('status', 'delivered')
-    return new Set(((data || []) as Array<{ user_id: string }>).map((r) => r.user_id))
-  } catch {
-    return new Set()
-  }
+  const rows = await fetchAllRows<{ email: string }>((start, end) =>
+    supabase.from('email_suppressions').select('email').order('id').range(start, end)
+  )
+  const suppressed = new Set(rows.map((row) => normalizeEmail(row.email)).filter(Boolean))
+  if (suppressed.size === 0) return new Set()
+  const people = await loadPeople()
+  return new Set(people.filter((person) => suppressed.has(normalizeEmail(person.email))).map((person) => person.id))
 }
 
-/**
- * Returns user IDs whose emails are suppressed (unsubscribed or bounced).
- */
-async function fetchSuppressedUserIds(supabase: SupabaseClient): Promise<Set<string>> {
-  try {
-    const { data: suppRows } = await supabase.from('email_suppressions').select('email')
-    const emails = ((suppRows || []) as Array<{ email: string }>).map((s) => s.email.trim().toLowerCase())
-    if (emails.length === 0) return new Set()
-    const { data: userRows } = await supabase.from('users').select('id, email')
-    const idSet = new Set<string>()
-    const emailLookup = new Set(emails)
-    for (const u of (userRows || []) as Array<{ id: string; email: string }>) {
-      if (emailLookup.has(u.email?.trim().toLowerCase())) {
-        idSet.add(u.id)
-      }
-    }
-    return idSet
-  } catch {
-    return new Set()
-  }
+/* --- Filter rules ------------------------------------------------------- */
+
+/** A bad date must stop the query: skipping the filter would silently widen the audience. */
+function dayBound(name: string, day: string | undefined, end: 'start' | 'end'): string | undefined {
+  if (!day) return undefined
+  if (!isValidDay(day)) throw new Error(`${name} is not a valid date. Use YYYY-MM-DD.`)
+  const { startIso, endIso } = dayBounds(day, getAdminTimezone())
+  // The filter is inclusive, so the end is the last millisecond of that day.
+  return end === 'start' ? startIso : new Date(Date.parse(endIso) - 1).toISOString()
 }
 
-/**
- * Returns user IDs who received email from a specific broadcast.
- */
-async function fetchUsersReceivedBroadcast(
+const without = (from: Set<string>, removed: Set<string>): Set<string> =>
+  new Set([...from].filter((id) => !removed.has(id)))
+
+const intersectAll = (sets: Array<Set<string>>): Set<string> | null => {
+  if (sets.length === 0) return null
+  const [smallest, ...rest] = [...sets].sort((a, b) => a.size - b.size)
+  return new Set([...smallest].filter((id) => rest.every((set) => set.has(id))))
+}
+
+/** One entry per active filter: the ids it keeps, or the ids it removes. */
+function buildConstraints(
+  filters: AdminUserFilters,
   supabase: SupabaseClient,
-  broadcastId: string
-): Promise<Set<string>> {
-  try {
-    const { data } = await supabase
-      .from('email_queue')
-      .select('user_id')
-      .eq('broadcast_id', broadcastId)
-      .in('status', ['delivered', 'pending', 'processing'])
-    return new Set(((data || []) as Array<{ user_id: string }>).map((r) => r.user_id))
-  } catch {
-    return new Set()
+  options: UserFilterOptions,
+  loadPeople: () => Promise<Array<{ id: string; email: string }>>
+): { keep: Array<Promise<Set<string>>>; remove: Array<Promise<Set<string>>> } {
+  const keep: Array<Promise<Set<string>>> = []
+  const remove: Array<Promise<Set<string>>> = []
+
+  if (filters.userIds) keep.push(Promise.resolve(new Set(filters.userIds)))
+
+  if (filters.verification) {
+    const target = filters.verification === 'verified' ? keep : remove
+    target.push(fetchVerifiedUserIds(supabase))
   }
-}
 
-/** Intersects two Sets; returns the smaller if one is a universe (undefined = all). */
-function intersect(a: Set<string> | null, b: Set<string> | null): Set<string> | null {
-  if (a === null) return b
-  if (b === null) return a
-  const result = new Set<string>()
-  // Iterate the smaller set
-  const [smaller, larger] = a.size <= b.size ? [a, b] : [b, a]
-  for (const id of smaller) {
-    if (larger.has(id)) result.add(id)
+  const activeDays = filters.activeLastDays ?? (filters.activity === 'active' ? 30 : undefined)
+  const inactiveDays = filters.inactiveLastDays ?? (filters.activity === 'inactive' ? 30 : undefined)
+  if (activeDays !== undefined) {
+    keep.push(fetchActiveUserIds(supabase, startOfLastDays(activeDays).toISOString()))
+  } else if (inactiveDays !== undefined) {
+    // Inactive means active at some point, but not since the cutoff.
+    const cutoff = startOfLastDays(inactiveDays).toISOString()
+    keep.push(fetchActiveUserIds(supabase, undefined, cutoff))
+    remove.push(fetchActiveUserIds(supabase, cutoff))
   }
-  return result
+
+  const activeFrom = dayBound('activeFrom', filters.activeFrom, 'start')
+  const activeTo = dayBound('activeTo', filters.activeTo, 'end')
+  if (activeFrom || activeTo) keep.push(fetchActiveUserIds(supabase, activeFrom, activeTo))
+
+  if (filters.progress === 'none') remove.push(fetchUsersWithProgress(supabase))
+  if (filters.progress === 'started') {
+    keep.push(fetchUsersWithProgress(supabase))
+    remove.push(fetchCompletedUserIds(supabase))
+  }
+  if (filters.progress === 'completed') keep.push(fetchCompletedUserIds(supabase))
+
+  if (filters.marketingEmailOptIn || options.requireMarketingOptIn) keep.push(fetchMarketingOptInIds(supabase))
+  if (filters.excludeIfReceivedTemplate) {
+    remove.push(fetchUsersReceivedTemplate(supabase, filters.excludeIfReceivedTemplate))
+  }
+  if (filters.onlyIfReceivedTemplate) keep.push(fetchUsersReceivedTemplate(supabase, filters.onlyIfReceivedTemplate))
+  if (filters.excludeBroadcastId) remove.push(fetchUsersReceivedBroadcast(supabase, filters.excludeBroadcastId))
+
+  if (options.respectEmailOptOut) remove.push(fetchEmailOptOutIds(supabase))
+  if (!options.includeSuppressed) remove.push(fetchSuppressedUserIds(supabase, loadPeople))
+
+  return { keep, remove }
 }
 
-/** Returns `true` when the date string is valid YYYY-MM-DD. */
-function validDate(d: string | undefined): boolean {
-  if (!d) return false
-  return /^\d{4}-\d{2}-\d{2}$/.test(d)
-}
-
-/* ─── Public API ────────────────────────────────────────────────────────── */
+/* --- Public API --------------------------------------------------------- */
 
 /**
- * Builds the complete set of sub-query constraints from filters and applies
- * them to a `public.users` select query, returning the full matching set of
- * user IDs and the total count.
- *
- * This function is the single source of truth for user targeting — it is used
- * by both `getUsersOverview` (Users workspace) and broadcast execution so that
- * the preview count exactly matches the production send list.
+ * The ids allowed by every filter that is not a column on `public.users`. `ids: null` means
+ * no such filter applies and everyone passes. Column filters (role, level, joined date,
+ * onboarding answers) are left to the caller's `users` query, or use `applyUserFilters`.
  */
 export async function resolveFilteredUserIds(
   filters: AdminUserFilters,
-  supabaseClient?: SupabaseClient
+  supabaseClient?: SupabaseClient,
+  options: UserFilterOptions = {}
 ): Promise<{ ids: Set<string> | null; error?: string }> {
   const supabase = supabaseClient ?? createServiceRoleClient()
 
-  // Collect include/exclude constraint sets in parallel where possible
-  const tasks: Array<Promise<void>> = []
-  // `null` means "no constraint from this source" (all users pass)
-  let constraintIds: Set<string> | null = null
-  const excludeIds: Set<string> = new Set()
+  let people: Promise<Array<{ id: string; email: string }>> | null = null
+  const loadPeople = () =>
+    (people ??= fetchAllRows<{ id: string; email: string }>((start, end) =>
+      supabase.from('users').select('id, email').order('id').range(start, end)
+    ))
 
-  // --- Individual audience mode: intersect with an explicit user ID list ---
-  if (filters.userIds && filters.userIds.length > 0) {
-    constraintIds = intersect(constraintIds, new Set(filters.userIds))
-  }
+  const { keep, remove } = buildConstraints(filters, supabase, options, loadPeople)
+  const [kept, removed] = await Promise.all([Promise.all(keep), Promise.all(remove)])
 
-  // --- Verification ---
-  if (filters.verification) {
-    tasks.push(
-      fetchVerifiedUserIds(supabase).then((verifiedIds) => {
-        if (filters.verification === 'verified') {
-          constraintIds = intersect(constraintIds, verifiedIds)
-        } else {
-          // Will subtract verified from final result
-          for (const id of verifiedIds) excludeIds.add(id)
-        }
-      })
-    )
-  }
-
-  // --- Activity (legacy 'active'/'inactive' + new activeLastDays / inactiveLastDays) ---
-  const activityDays =
-    filters.activeLastDays ??
-    (filters.activity === 'active' ? 30 : undefined)
-  const inactivityDays =
-    filters.inactiveLastDays ??
-    (filters.activity === 'inactive' ? 30 : undefined)
-
-  if (activityDays !== undefined) {
-    const from = new Date(Date.now() - activityDays * 24 * 60 * 60 * 1000).toISOString()
-    tasks.push(
-      fetchActiveUserIds(supabase, from).then((ids) => {
-        constraintIds = intersect(constraintIds, ids)
-      })
-    )
-  } else if (inactivityDays !== undefined) {
-    const cutoff = new Date(Date.now() - inactivityDays * 24 * 60 * 60 * 1000).toISOString()
-    // Inactive = had XP activity at some point, but NOT after the cutoff
-    tasks.push(
-      Promise.all([
-        fetchActiveUserIds(supabase, undefined, cutoff), // had activity before cutoff
-        fetchActiveUserIds(supabase, cutoff),            // active after cutoff (to exclude)
-      ]).then(([hadActivity, recentlyActive]) => {
-        // Users with prior activity but not recent activity
-        const inactive = new Set<string>()
-        for (const id of hadActivity) {
-          if (!recentlyActive.has(id)) inactive.add(id)
-        }
-        constraintIds = intersect(constraintIds, inactive)
-      })
-    )
-  }
-
-  // --- Activity date range ---
-  if (filters.activeFrom || filters.activeTo) {
-    const from = validDate(filters.activeFrom)
-      ? `${filters.activeFrom}T00:00:00.000Z`
-      : undefined
-    const to = validDate(filters.activeTo)
-      ? `${filters.activeTo}T23:59:59.999Z`
-      : undefined
-    tasks.push(
-      fetchActiveUserIds(supabase, from, to).then((ids) => {
-        constraintIds = intersect(constraintIds, ids)
-      })
-    )
-  }
-
-  // --- Progress ---
-  if (filters.progress) {
-    tasks.push(
-      (async () => {
-        if (filters.progress === 'none') {
-          const withProgress = await fetchUsersWithProgress(supabase)
-          for (const id of withProgress) excludeIds.add(id)
-        } else if (filters.progress === 'started') {
-          const [withProgress, completed] = await Promise.all([
-            fetchUsersWithProgress(supabase),
-            fetchCompletedUserIds(supabase),
-          ])
-          const started = new Set<string>()
-          for (const id of withProgress) {
-            if (!completed.has(id)) started.add(id)
-          }
-          constraintIds = intersect(constraintIds, started)
-        } else if (filters.progress === 'completed') {
-          const completed = await fetchCompletedUserIds(supabase)
-          constraintIds = intersect(constraintIds, completed)
-        }
-      })()
-    )
-  }
-
-  // --- Onboarding status ---
-  if (filters.onboardingStatus) {
-    // Applied directly on users table (no sub-query needed — handled in main query)
-  }
-
-  // --- Marketing email opt-in ---
-  if (filters.marketingEmailOptIn === true) {
-    tasks.push(
-      fetchMarketingOptInIds(supabase).then((ids) => {
-        constraintIds = intersect(constraintIds, ids)
-      })
-    )
-  }
-
-  // --- Email template exclusion / inclusion ---
-  if (filters.excludeIfReceivedTemplate) {
-    tasks.push(
-      fetchUsersReceivedTemplate(supabase, filters.excludeIfReceivedTemplate).then((ids) => {
-        for (const id of ids) excludeIds.add(id)
-      })
-    )
-  }
-  if (filters.onlyIfReceivedTemplate) {
-    tasks.push(
-      fetchUsersReceivedTemplate(supabase, filters.onlyIfReceivedTemplate).then((ids) => {
-        constraintIds = intersect(constraintIds, ids)
-      })
-    )
-  }
-
-  // --- Broadcast exclusion ---
-  if (filters.excludeBroadcastId) {
-    tasks.push(
-      fetchUsersReceivedBroadcast(supabase, filters.excludeBroadcastId).then((ids) => {
-        for (const id of ids) excludeIds.add(id)
-      })
-    )
-  }
-
-  // --- Automatic suppression exclusion (unsubscribed / bounced) ---
-  tasks.push(
-    fetchSuppressedUserIds(supabase).then((suppressed) => {
-      for (const id of suppressed) excludeIds.add(id)
-    })
-  )
-
-  // Wait for all sub-queries
-  await Promise.all(tasks)
-
-  // Apply exclude set to constraint set
-  if (excludeIds.size > 0) {
-    if (constraintIds === null) {
-      // Universe is all public.users — fetch their IDs and subtract excludeIds
-      try {
-        const { data: allUsers } = await supabase.from('users').select('id')
-        constraintIds = new Set(((allUsers || []) as Array<{ id: string }>).map((u) => String(u.id)))
-      } catch {
-        constraintIds = new Set()
-      }
-    }
-    for (const id of excludeIds) constraintIds.delete(id)
-  }
-
-  return { ids: constraintIds }
+  const excluded = new Set(removed.flatMap((set) => [...set]))
+  const allowed = intersectAll(kept)
+  if (excluded.size === 0) return { ids: allowed }
+  return { ids: without(allowed ?? new Set((await loadPeople()).map((person) => person.id)), excluded) }
 }
 
-/**
- * Applies all filters to the `public.users` table and returns a paginated
- * result of user IDs + total count.
- *
- * This is the single entry point called by both the Users workspace
- * (`getUsersOverview`) and broadcast execution.
- */
+const SORT_COLUMNS: Record<NonNullable<AdminUserFilters['sort']>, string> = {
+  createdAt: 'created_at',
+  totalXp: 'total_xp',
+  level: 'level',
+  streakDays: 'current_streak',
+}
+
+/** Every matching id, in display order. */
+async function matchingUserIds(
+  filters: AdminUserFilters,
+  supabase: SupabaseClient,
+  options: UserFilterOptions
+): Promise<string[]> {
+  const joinedFrom = dayBound('joinedFrom', filters.joinedFrom, 'start')
+  const joinedTo = dayBound('joinedTo', filters.joinedTo, 'end')
+  const { ids: allowed } = await resolveFilteredUserIds(filters, supabase, options)
+  if (allowed?.size === 0) return []
+
+  const rows = await fetchAllRows<{ id: string }>((start, end) => {
+    let query = supabase.from('users').select('id')
+    if (allowed && allowed.size <= ID_CHUNK_SIZE) query = query.in('id', [...allowed])
+    if (filters.role) query = query.eq('is_admin', filters.role === 'admin')
+    if (filters.minLevel !== undefined) query = query.gte('level', filters.minLevel)
+    if (joinedFrom) query = query.gte('created_at', joinedFrom)
+    if (joinedTo) query = query.lte('created_at', joinedTo)
+    if (filters.onboardingStatus) query = query.eq('onboarding_completed', filters.onboardingStatus === 'completed')
+    if (filters.experienceLevels?.length) query = query.in('career_role', filters.experienceLevels)
+    if (filters.goals?.length) query = query.in('goal', filters.goals)
+    if (filters.topics?.length) query = query.overlaps('onboarding_topics', filters.topics)
+    if (filters.learningPreference) query = query.eq('onboarding_preference', filters.learningPreference)
+    return query
+      .order(SORT_COLUMNS[filters.sort ?? 'createdAt'], { ascending: filters.sortDir === 'asc' })
+      .order('id')
+      .range(start, end)
+  })
+  const ids = rows.map((row) => String(row.id))
+  return allowed ? ids.filter((id) => allowed.has(id)) : ids
+}
+
+/** One page of matching ids, plus the total. */
 export async function applyUserFilters(
   filters: AdminUserFilters,
-  options: {
+  options: UserFilterOptions & {
     page?: number
     pageSize?: number
     supabaseClient?: SupabaseClient
   } = {}
 ): Promise<PagedUserFilterResult> {
-  const supabase = options.supabaseClient ?? createServiceRoleClient()
-  const page = Math.max(1, options.page ?? 1)
-  const pageSize = Math.min(200, Math.max(10, options.pageSize ?? 25))
-  const offset = (page - 1) * pageSize
-
-  // Resolve sub-query constraint IDs in parallel
-  const { ids: constraintIds } = await resolveFilteredUserIds(filters, supabase)
-
-  // Build main users query
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let query = (supabase.from('users') as any).select('id', { count: 'exact' })
-
-  // ID set constraint (from sub-queries)
-  if (constraintIds !== null) {
-    if (constraintIds.size === 0) {
-      // No users match — short-circuit
-      return { userIds: [], total: 0, page, pageSize, totalPages: 1 }
-    }
-    query = query.in('id', [...constraintIds])
-  }
-
-  // Direct column filters (efficient — applied on DB)
-  if (filters.role) {
-    query = query.eq('is_admin', filters.role === 'admin')
-  }
-  if (filters.minLevel !== undefined) {
-    query = query.gte('level', filters.minLevel)
-  }
-  if (filters.joinedFrom && validDate(filters.joinedFrom)) {
-    query = query.gte('created_at', `${filters.joinedFrom}T00:00:00.000Z`)
-  }
-  if (filters.joinedTo && validDate(filters.joinedTo)) {
-    query = query.lte('created_at', `${filters.joinedTo}T23:59:59.999Z`)
-  }
-  if (filters.onboardingStatus) {
-    query = query.eq('onboarding_completed', filters.onboardingStatus === 'completed')
-  }
-  // Experience level (career_role stores the onboarding ID, e.g. 'beginner')
-  if (filters.experienceLevels && filters.experienceLevels.length > 0) {
-    query = query.in('career_role', filters.experienceLevels)
-  }
-  // Goal (goal stores the onboarding ID, e.g. 'become_pm')
-  if (filters.goals && filters.goals.length > 0) {
-    query = query.in('goal', filters.goals)
-  }
-  // Topics (onboarding_topics is a text[] column — use overlap operator)
-  if (filters.topics && filters.topics.length > 0) {
-    // Supabase PostgREST: .overlaps('column', array) maps to @> operator
-    query = query.overlaps('onboarding_topics', filters.topics)
-  }
-  // Learning preference
-  if (filters.learningPreference) {
-    query = query.eq('onboarding_preference', filters.learningPreference)
-  }
-
-  // Sort
-  const sortColMap: Record<string, string> = {
-    createdAt: 'created_at',
-    totalXp: 'total_xp',
-    level: 'level',
-    streakDays: 'current_streak',
-  }
-  const sortCol = sortColMap[filters.sort ?? 'createdAt'] ?? 'created_at'
-  query = query.order(sortCol, { ascending: filters.sortDir === 'asc' }).order('id', { ascending: true })
-
-  // Pagination
-  query = query.range(offset, offset + pageSize - 1)
-
-  const { data, count, error } = await query
-  if (error) {
-    throw new Error(`Failed to apply user filters: ${error.message}`)
-  }
-
-  const rows = (data || []) as Array<{ id: string }>
-  const total = count ?? rows.length
+  const { supabaseClient, page: requestedPage = 1, pageSize: requestedSize = 25, ...filterOptions } = options
+  const page = Math.max(1, requestedPage)
+  const pageSize = Math.max(1, requestedSize)
+  const ids = await matchingUserIds(filters, supabaseClient ?? createServiceRoleClient(), filterOptions)
 
   return {
-    userIds: rows.map((r) => String(r.id)),
-    total,
+    userIds: ids.slice((page - 1) * pageSize, page * pageSize),
+    total: ids.length,
     page,
     pageSize,
-    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    totalPages: Math.max(1, Math.ceil(ids.length / pageSize)),
   }
 }
 
-/**
- * Returns all matching user IDs (unpaginated / bulk) for a given filter set.
- * Used for targeted broadcast and in-app execution.
- */
+/** Every matching id. Used to fix the audience of a broadcast or an in-app notification. */
 export async function queryUserIds(
   filters: AdminUserFilters,
-  supabaseClient?: SupabaseClient
+  supabaseClient?: SupabaseClient,
+  options: UserFilterOptions = {}
 ): Promise<UserFilterResult> {
-  const result = await applyUserFilters(filters, { page: 1, pageSize: 200000, supabaseClient })
-  return {
-    userIds: result.userIds,
-    total: result.total,
-  }
+  const userIds = await matchingUserIds(filters, supabaseClient ?? createServiceRoleClient(), options)
+  return { userIds, total: userIds.length }
 }
 
-/**
- * Returns the total count of users matching all filters.
- * Used for broadcast recipient preview ("Estimated recipients: 1,248").
- * Calls the same logic as the actual broadcast execution.
- */
+/** How many people match. Runs the same query as the send, so the preview cannot disagree with it. */
 export async function countMatchingUsers(
   filters: AdminUserFilters,
-  supabaseClient?: SupabaseClient
+  supabaseClient?: SupabaseClient,
+  options: UserFilterOptions = {}
 ): Promise<number> {
-  const result = await applyUserFilters(filters, { page: 1, pageSize: 1, supabaseClient })
-  return result.total
+  return (await queryUserIds(filters, supabaseClient, options)).total
 }
 
-/**
- * Returns a sample of matching users for preview (first N users, name + email).
- */
+/** The first people who match, with enough detail to recognise them. */
 export async function sampleMatchingUsers(
   filters: AdminUserFilters,
   limit = 50,
-  supabaseClient?: SupabaseClient
-): Promise<Array<{ id: string; name: string | null; email: string; career_role: string | null; goal: string | null; onboarding_completed: boolean }>> {
+  supabaseClient?: SupabaseClient,
+  options: UserFilterOptions = {}
+): Promise<SampledUser[]> {
   const supabase = supabaseClient ?? createServiceRoleClient()
-  const { ids: constraintIds } = await resolveFilteredUserIds(filters, supabase)
+  const ids = (await matchingUserIds(filters, supabase, options)).slice(0, limit)
+  return loadUserDetails(ids, supabase)
+}
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let query = (supabase.from('users') as any).select(
-    'id, name, email, career_role, goal, onboarding_completed'
+async function loadUserDetails(ids: string[], supabase: SupabaseClient): Promise<SampledUser[]> {
+  const chunks = await Promise.all(
+    chunkIds(ids).map(async (chunk) => {
+      const { data, error } = await supabase
+        .from('users')
+        .select('id, name, email, career_role, goal, onboarding_completed')
+        .in('id', chunk)
+      if (error) throw new Error(error.message)
+      return data as SampledUser[]
+    })
   )
-
-  if (constraintIds !== null) {
-    if (constraintIds.size === 0) return []
-    query = query.in('id', [...constraintIds])
-  }
-  if (filters.role) query = query.eq('is_admin', filters.role === 'admin')
-  if (filters.minLevel !== undefined) query = query.gte('level', filters.minLevel)
-  if (filters.joinedFrom && validDate(filters.joinedFrom)) query = query.gte('created_at', `${filters.joinedFrom}T00:00:00.000Z`)
-  if (filters.joinedTo && validDate(filters.joinedTo)) query = query.lte('created_at', `${filters.joinedTo}T23:59:59.999Z`)
-  if (filters.onboardingStatus) query = query.eq('onboarding_completed', filters.onboardingStatus === 'completed')
-  if (filters.experienceLevels?.length) query = query.in('career_role', filters.experienceLevels)
-  if (filters.goals?.length) query = query.in('goal', filters.goals)
-  if (filters.topics?.length) query = query.overlaps('onboarding_topics', filters.topics)
-  if (filters.learningPreference) query = query.eq('onboarding_preference', filters.learningPreference)
-
-  query = query.order('created_at', { ascending: false }).limit(limit)
-
-  const { data, error } = await query
-  if (error) {
-    throw new Error(`Failed to sample matching users: ${error.message}`)
-  }
-  return (data || []) as Array<{ id: string; name: string | null; email: string; career_role: string | null; goal: string | null; onboarding_completed: boolean }>
+  const byId = new Map(chunks.flat().map((user) => [user.id, user]))
+  return ids.map((id) => byId.get(id)).filter((user): user is SampledUser => Boolean(user))
 }

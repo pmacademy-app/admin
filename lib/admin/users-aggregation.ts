@@ -30,8 +30,7 @@ export function clampPct(value: number): number {
  * Curriculum completion percentage.
  *
  * `completedLessons` is the count of completed lessons; `hasCompletionBadge`
- * short-circuits to 100% (the `cpo_completion` badge marks full-curriculum
- * completion, matching the dashboard funnel definition).
+ * short-circuits to 100% (the badge for finishing the whole course).
  */
 export function computeProgressPct(completedLessons: number, hasCompletionBadge = false): number {
   if (hasCompletionBadge) return 100
@@ -73,6 +72,28 @@ export function buildModuleProgress(
       completedPct: clampPct((done / total) * 100),
     }))
     .sort((a, b) => a.slug.localeCompare(b.slug))
+}
+
+export interface QuizSummary {
+  lessonId: string
+  answered: number
+  correct: number
+  lastAnsweredAt: string
+}
+
+/** One entry per lesson quiz: `quiz_attempts` holds a row for every answered question. */
+export function summarizeQuizzes(
+  answers: Array<{ lesson_id: string; is_correct: boolean; attempted_at: string }>
+): QuizSummary[] {
+  const byLesson = new Map<string, QuizSummary>()
+  for (const { lesson_id, is_correct, attempted_at } of answers) {
+    const quiz = byLesson.get(lesson_id) ?? { lessonId: lesson_id, answered: 0, correct: 0, lastAnsweredAt: attempted_at }
+    quiz.answered += 1
+    if (is_correct) quiz.correct += 1
+    if (Date.parse(attempted_at) > Date.parse(quiz.lastAnsweredAt)) quiz.lastAnsweredAt = attempted_at
+    byLesson.set(lesson_id, quiz)
+  }
+  return [...byLesson.values()]
 }
 
 /** Average quiz score as a percentage (null when there are no attempts). */
@@ -226,36 +247,4 @@ export function serializeUserFilters(filters: AdminUserFilters): Record<string, 
   if (filters.onlyIfReceivedTemplate) params.onlyIfReceivedTemplate = filters.onlyIfReceivedTemplate
   if (filters.excludeBroadcastId) params.excludeBroadcastId = filters.excludeBroadcastId
   return params
-}
-
-/** Human-readable label for an active filter (used in the chips row). */
-export function describeUserFilter(filters: AdminUserFilters): string[] {
-  const chips: string[] = []
-  if (filters.verification) chips.push(filters.verification === 'verified' ? 'Verified' : 'Unverified')
-  if (filters.role) chips.push(filters.role === 'admin' ? 'Admins' : 'Learners')
-  if (filters.activity) chips.push(filters.activity === 'active' ? 'Active (30d)' : 'Inactive (30d)')
-  if (filters.activeLastDays) chips.push(`Active in last ${filters.activeLastDays}d`)
-  if (filters.inactiveLastDays) chips.push(`Inactive for ${filters.inactiveLastDays}d`)
-  if (filters.progress) {
-    chips.push(
-      filters.progress === 'none' ? 'No progress' : filters.progress === 'started' ? 'In progress' : 'Completed'
-    )
-  }
-  if (filters.minLevel !== undefined) chips.push(`Level ${filters.minLevel}+`)
-  if (filters.joinedFrom || filters.joinedTo) {
-    chips.push(`Joined ${filters.joinedFrom || '…'} → ${filters.joinedTo || '…'}`)
-  }
-  if (filters.activeFrom || filters.activeTo) {
-    chips.push(`Active ${filters.activeFrom || '…'} → ${filters.activeTo || '…'}`)
-  }
-  if (filters.onboardingStatus) chips.push(filters.onboardingStatus === 'completed' ? 'Onboarding done' : 'Onboarding incomplete')
-  if (filters.experienceLevels?.length) chips.push(`Experience: ${filters.experienceLevels.join(', ')}`)
-  if (filters.goals?.length) chips.push(`Goal: ${filters.goals.join(', ')}`)
-  if (filters.topics?.length) chips.push(`Topics: ${filters.topics.join(', ')}`)
-  if (filters.learningPreference) chips.push(`Pref: ${filters.learningPreference}`)
-  if (filters.marketingEmailOptIn) chips.push('Marketing opt-in')
-  if (filters.excludeIfReceivedTemplate) chips.push(`Exclude: received ${filters.excludeIfReceivedTemplate}`)
-  if (filters.onlyIfReceivedTemplate) chips.push(`Only: received ${filters.onlyIfReceivedTemplate}`)
-  if (filters.excludeBroadcastId) chips.push('Exclude prior broadcast')
-  return chips
 }

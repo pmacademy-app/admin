@@ -1,55 +1,70 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminToggle } from '@/components/admin/ui/AdminToggle'
 import { useAdminToast } from '@/components/admin/shell/admin-toast'
-import { apiPatch } from '@/lib/api/client'
+import type { AdminFeatureFlag } from '@/lib/admin/feature-flags'
+import { apiGet, apiPatch } from '@/lib/api/client'
 
-export interface FeatureFlagToggleProps {
-  flagKey: string
-  initialEnabled: boolean
-  disabled?: boolean
-}
-
-export function FeatureFlagToggle({ flagKey, initialEnabled, disabled = false }: FeatureFlagToggleProps) {
+/**
+ * The switch of one flag. Learners notice every flag listed here, so it always asks first. It
+ * moves only once the server has saved the change, and after a failure it shows what the server
+ * has now.
+ */
+export function FeatureFlagToggle({
+  flag,
+  name,
+  onChange,
+}: {
+  flag: AdminFeatureFlag
+  name: string
+  onChange: (flag: AdminFeatureFlag) => void
+}) {
   const { toast } = useAdminToast()
-  const [enabled, setEnabled] = useState(initialEnabled)
-  const [loading, setLoading] = useState(false)
+  const [isAsking, setIsAsking] = useState(false)
+  // Fixed while the question is open, so its words do not change once the flag has.
+  const [turnOn, setTurnOn] = useState(false)
 
-  const handleToggle = async (nextState: boolean) => {
-    if (disabled || loading) return
-    setLoading(true)
+  const showCurrentState = async () => {
+    const result = await apiGet<{ flags: AdminFeatureFlag[] }>('/api/admin/feature-flags')
+    const current = result.ok && result.data.flags.find((item) => item.key === flag.key)
+    if (current) onChange(current)
+  }
 
-    try {
-      const result = await apiPatch<{ success: boolean; error?: string }>('/api/admin/feature-flags', {
-        key: flagKey,
-        enabled: nextState,
-      })
-
-      if (result.ok && result.data.success) {
-        setEnabled(nextState)
-        toast(`Feature flag "${flagKey}" ${nextState ? 'enabled' : 'disabled'}.`, 'success')
-      } else {
-        const errorMsg = !result.ok ? result.error.message : (result.data.error || 'Failed to toggle feature flag.')
-        toast(errorMsg, 'error')
-      }
-    } catch {
-      toast('Network error toggling feature flag.', 'error')
-    } finally {
-      setLoading(false)
+  const handleConfirm = async () => {
+    const result = await apiPatch<{ flag: AdminFeatureFlag }>('/api/admin/feature-flags', {
+      key: flag.key,
+      enabled: turnOn,
+    })
+    if (!result.ok) {
+      await showCurrentState()
+      return result
     }
+    onChange(result.data.flag)
+    toast(`${name} is ${result.data.flag.enabled ? 'on' : 'off'}.`, 'success')
   }
 
   return (
-    <div className="inline-flex items-center gap-2">
-      {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-admin-accent" />}
+    <>
       <AdminToggle
-        pressed={enabled}
-        onPressedChange={handleToggle}
-        disabled={loading || disabled}
-        aria-label={`Toggle feature flag ${flagKey}`}
+        pressed={flag.enabled}
+        onPressedChange={(next) => {
+          setTurnOn(next)
+          setIsAsking(true)
+        }}
+        aria-label={name}
+        aria-describedby={`flag-${flag.key}`}
       />
-    </div>
+      <AdminConfirmDialog
+        open={isAsking}
+        onOpenChange={setIsAsking}
+        title={`Switch ${turnOn ? 'on' : 'off'} ${name}?`}
+        description={`This changes the live site for every learner. ${flag.description}`}
+        confirmLabel={turnOn ? 'Switch on' : 'Switch off'}
+        tone={turnOn ? 'default' : 'danger'}
+        onConfirm={handleConfirm}
+      />
+    </>
   )
 }

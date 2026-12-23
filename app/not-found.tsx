@@ -1,15 +1,18 @@
 import Link from 'next/link'
+import { AdminStandalonePage } from '@/components/admin/shell/AdminStandalonePage'
+import { adminButtonClass } from '@/components/admin/ui/AdminButton'
+
+export const metadata = { title: 'Page not found' }
 
 export default function NotFound() {
   return (
-    <div className="admin-console min-h-screen bg-admin-bg text-admin-fg flex items-center justify-center p-4">
-      <div className="max-w-md w-full p-8 rounded-2xl bg-admin-surface border border-admin-border space-y-4 text-center">
-        <h1 className="text-xl font-bold">Page not found</h1>
-        <p className="text-sm text-admin-fg-muted">This page does not exist in the admin console.</p>
-        <Link href="/admin" className="text-sm font-semibold text-admin-accent hover:underline">
-          Back to the console
-        </Link>
-      </div>
-    </div>
+    <AdminStandalonePage
+      title="Page not found"
+      description="The link may be old, or what it pointed to was deleted."
+    >
+      <Link href="/admin" className={adminButtonClass({ variant: 'primary' })}>
+        Go to the dashboard
+      </Link>
+    </AdminStandalonePage>
   )
 }

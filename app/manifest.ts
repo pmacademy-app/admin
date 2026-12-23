@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Prodily Admin',
     short_name: 'Prodily Admin',
-    description: 'Operational control center for Prodily administrators.',
+    description: 'Manage Prodily learners, content and email.',
     start_url: '/admin',
     scope: '/',
     display: 'standalone',

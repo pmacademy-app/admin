@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 
+import { FINGERPRINT_PATTERN } from '@/lib/admin/error-groups'
 import { SystemService } from '@/lib/admin/system-service'
 import { withRoute } from '@/lib/api/with-route'
 
 export const runtime = 'nodejs'
 
 const latestQuery = z.object({
-  fingerprint: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, 'A valid fingerprint is required.'),
+  fingerprint: z.string().regex(FINGERPRINT_PATTERN, 'That error id is not valid.'),
 })
 
 /**

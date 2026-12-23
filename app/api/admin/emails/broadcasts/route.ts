@@ -1,11 +1,23 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
+import { audienceFiltersSchema } from '@/lib/admin/audience-filter-schema'
 import { logAdminAction } from '@/lib/admin/guard'
 import { requireAdmin } from '@/lib/api/actor'
-import { RouteError, withRoute } from '@/lib/api/with-route'
+import { withRoute } from '@/lib/api/with-route'
 import { BroadcastService } from '@/lib/admin/broadcast-service'
+import { assertNoSubjectOverride } from '@/lib/admin/template-gate'
 import { clampPagination, paginated } from '@/lib/api/pagination'
 
 export const runtime = 'nodejs'
+
+const createSchema = z.object({
+  name: z.string({ error: 'Give the broadcast a name.' }).trim().min(1, 'Give the broadcast a name.').max(200),
+  description: z.string().trim().max(1000).optional(),
+  template_key: z.string({ error: 'Pick a template.' }).trim().min(1, 'Pick a template.').max(120),
+  subject_override: z.string().nullish(),
+  batch_size: z.number().int().min(1).max(500).optional(),
+  recipient_filters: audienceFiltersSchema.optional(),
+})
 
 /** GET /api/admin/emails/broadcasts: paginated broadcast list */
 export const GET = withRoute(
@@ -38,63 +50,32 @@ export const GET = withRoute(
     const result = await BroadcastService.listBroadcasts(pageNumber, window.limit)
 
     // `data` keeps its original shape: AdminBroadcastsView reads
-    // `data.broadcasts`/`data.totalPages`: and the contract envelope is added
-    // alongside it rather than replacing it.
-    const body = paginated(result.broadcasts, window, result.total)
+    // `data.broadcasts`/`data.totalPages`, and the contract envelope is added
+    // alongside it rather than replacing it. The page can be another one than asked for.
+    const shown = { limit: result.pageSize, offset: (result.page - 1) * result.pageSize }
+    const body = paginated(result.broadcasts, shown, result.total)
     return NextResponse.json({ success: true, ...body, data: result })
   }
 )
 
-/** POST /api/admin/emails/broadcasts: create a new draft broadcast */
+/** POST /api/admin/emails/broadcasts: save a new draft. Scheduling and sending are separate calls. */
 export const POST = withRoute(
   {
     actor: { allow: ['admin'] },
     operation: 'admin.emails.broadcasts.post',
     domain: 'admin',
     summary: 'Unexpected failure in POST /api/admin/emails/broadcasts',
+    body: createSchema,
   },
-  async ({ request, actor }) => {
+  async ({ actor, body: { subject_override, ...draft } }) => {
     const admin = requireAdmin(actor)
+    assertNoSubjectOverride(subject_override)
+    const broadcast = await BroadcastService.createBroadcast({ ...draft, created_by: admin.userId })
 
-    let body: Record<string, unknown>
-    // Targeted parse: bad JSON is a client validation error, not a server fault.
-    try {
-      body = (await request.json()) as Record<string, unknown>
-    } catch {
-      throw new RouteError(400, 'VALIDATION', 'Invalid JSON body')
-    }
-
-    const { name, description, template_key, subject_override, batch_size, recipient_filters } = body
-
-    if (!name || typeof name !== 'string' || !name.trim()) {
-      throw new RouteError(400, 'VALIDATION', 'Broadcast name is required.')
-    }
-    if (!template_key || typeof template_key !== 'string') {
-      throw new RouteError(400, 'VALIDATION', 'template_key is required.')
-    }
-
-    const broadcast = await BroadcastService.createBroadcast({
-      name: name.trim(),
-      description: typeof description === 'string' ? description.trim() : undefined,
-      template_key,
-      subject_override: typeof subject_override === 'string' ? subject_override.trim() : undefined,
-      batch_size: typeof batch_size === 'number' ? batch_size : 100,
-      recipient_filters: (recipient_filters && typeof recipient_filters === 'object' ? recipient_filters : {}) as Record<string, unknown>,
-      created_by: admin.userId,
+    await logAdminAction(admin.userId, admin.email || '', 'CREATE_BROADCAST', 'email_broadcasts', broadcast.id, {
+      name: broadcast.name,
+      template_key: broadcast.template_key,
     })
-
-    if (!broadcast) {
-      throw new Error('Failed to create broadcast.')
-    }
-
-    await logAdminAction(
-      admin.userId,
-      admin.email || '',
-      'CREATE_BROADCAST',
-      'email_broadcasts',
-      broadcast.id,
-      { name: broadcast.name, template_key: broadcast.template_key }
-    )
 
     return NextResponse.json({ success: true, data: broadcast }, { status: 201 })
   }

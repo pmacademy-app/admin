@@ -1,8 +1,12 @@
 import React from 'react'
-import { LeaderboardAdminService } from '@/lib/admin/leaderboard-admin-service'
 import { AdminLeaderboardView } from '@/components/admin/achievements/AdminLeaderboardView'
+import { parseWeek } from '@/components/admin/achievements/leaderboard-weeks'
+import { LeaderboardAdminService } from '@/lib/admin/leaderboard-admin-service'
+import { calculateWeekStart } from '@/lib/leaderboard'
+import { pageMetadata } from '@/lib/admin/navigation'
 
 export const revalidate = 0
+export const metadata = pageMetadata('/admin/leaderboard')
 
 interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>
@@ -10,10 +14,15 @@ interface PageProps {
 
 export default async function AdminLeaderboardPage({ searchParams }: PageProps) {
   const params = await searchParams
-  const search = typeof params.search === 'string' ? params.search : undefined
-  const tier = typeof params.tier === 'string' ? params.tier : undefined
+  const text = (name: string) => (typeof params[name] === 'string' ? params[name] : undefined)
+  const thisWeek = calculateWeekStart()
+  const data = await LeaderboardAdminService.getLeaderboardData({
+    weekStart: parseWeek(text('week'), thisWeek),
+    search: text('search'),
+    tier: text('tier'),
+    anomaliesOnly: params.anomalies === '1',
+    page: Number(text('page')) || 1,
+  })
 
-  const data = await LeaderboardAdminService.getLeaderboardData(undefined, search, tier)
-
-  return <AdminLeaderboardView initialData={data} />
+  return <AdminLeaderboardView data={data} thisWeek={thisWeek} />
 }

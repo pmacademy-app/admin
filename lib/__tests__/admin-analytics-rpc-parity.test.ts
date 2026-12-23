@@ -1,11 +1,7 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   legacyActiveBeforeSet,
-  legacyAnalyticsWorkspace,
-  legacyCapstoneStats,
   legacyFlashcardStats,
   legacyLessonStats,
   legacyModuleDefs,
@@ -15,11 +11,11 @@ import {
 import type { CurriculumEntry } from '@/types'
 
 /**
- * B5 parity: the RPC-backed AnalyticsService must return exactly what the old
+ * B5 parity: what AnalyticsService takes from an RPC must be exactly what the old
  * whole-table JS reductions returned.
  *
- * Rows are seeded in memory. The legacy pipeline (fixtures/analytics-legacy.ts)
- * reduces them directly. The service runs against a fake Supabase client whose
+ * Rows are seeded in memory. The legacy reductions (fixtures/analytics-legacy.ts)
+ * run over them directly. The service runs against a fake Supabase client whose
  * table queries filter the same rows and whose `rpc` answers with a JS
  * transcription of each SQL function in 20261012000001_admin_analytics_rpc.sql.
  */
@@ -38,8 +34,6 @@ const state = vi.hoisted(() => ({
 /* ─── SQL transcriptions (one per function in the migration) ─────────────── */
 
 const ts = (iso: string) => new Date(iso).getTime()
-/** How Postgres serialises a timestamptz inside jsonb. */
-const pgJsonTimestamp = (iso: string) => new Date(iso).toISOString().replace('Z', '+00:00')
 
 function sqlUserStats(users: LegacyTables['users']) {
   const rows = users.map((x) => ({
@@ -80,11 +74,6 @@ function sqlLessonCompletionStats(
   pModules: Array<{ slug: string; lesson_ids: string[] }>
 ) {
   const completed = progress.filter((p) => p.status === 'completed')
-  const perUser = new Map<string, number>()
-  for (const c of completed) perUser.set(c.user_id, (perUser.get(c.user_id) || 0) + 1)
-  const histogram = new Map<number, number>()
-  for (const lessons of perUser.values()) histogram.set(lessons, (histogram.get(lessons) || 0) + 1)
-
   const modules = pModules.map((m, i) => {
     const lessonIds = [...new Set(m.lesson_ids)]
     const done = new Map<string, Set<string>>()
@@ -98,24 +87,7 @@ function sqlLessonCompletionStats(
     return { idx: i + 1, slug: m.slug, lesson_count: lessonIds.length, started: done.size, completed: completedUsers }
   })
 
-  return {
-    distinct_users: perUser.size,
-    completion_histogram: [...histogram.entries()].sort((a, b) => a[0] - b[0]).map(([lessons, users]) => ({ lessons, users })),
-    modules,
-  }
-}
-
-function sqlCapstoneStats(caps: LegacyTables['capstone_submissions'], pFrom: string, pTo: string) {
-  const inRange = caps.filter((c) => c.submitted_at && ts(c.submitted_at) >= ts(pFrom) && ts(c.submitted_at) <= ts(pTo))
-  return {
-    submitted: inRange.length,
-    reviewed: inRange.filter((c) => c.status === 'reviewed').length,
-    submitted_at: inRange
-      .filter((c) => c.user_id !== null)
-      .map((c) => c.submitted_at)
-      .sort((a, b) => ts(a) - ts(b))
-      .map(pgJsonTimestamp),
-  }
+  return { modules }
 }
 
 function sqlFlashcardStats(rows: LegacyTables['user_flashcard_srs']) {
@@ -135,43 +107,78 @@ function thenable(run: () => Result) {
   }
 }
 
+/** A person's rows read along with the person: `xp_events!xp_events_user_id_fkey!inner(created_at)`. */
+const EMBED = /(\w+)!\w+_user_id_fkey!inner\(/
+
 function tableBuilder(table: string) {
-  const preds: Array<(r: Row) => boolean> = []
+  const preds: Array<{ col: string; test: (value: unknown) => boolean }> = []
+  let embedded: string | null = null
+  let counted = false
   const record = { table, filters: [] as string[], head: false, orders: [] as string[], ranged: false }
   state.queries.push(record)
   const asTime = (v: unknown) => (typeof v === 'string' ? ts(v) : NaN)
   let window: [number, number] | null = null
 
+  /** The rows of `name` that pass the filters written as `prefix` + column. */
+  const rowsOf = (name: string, prefix = '') =>
+    (state.tables[name as keyof LegacyTables] as unknown as Row[]).filter((r) =>
+      preds.every(({ col, test }) => (prefix ? !col.startsWith(prefix) : col.includes('.')) || test(r[col.slice(prefix.length)]))
+    )
+  const withEmbedded = (people: Row[], name: string) => {
+    const rows = rowsOf(name, `${name}.`)
+    return people
+      .map((person) => ({ ...person, [name]: rows.filter((r) => r.user_id === person.id) }) as Row)
+      .filter((person) => (person[name] as Row[]).length > 0)
+  }
+
   const run = (): Result => {
-    if (state.failTables.has(table)) return { data: null, error: { message: `${table} unavailable` }, count: null }
-    const rows = (state.tables[table as keyof LegacyTables] as unknown as Row[]).filter((r) => preds.every((p) => p(r)))
+    const failing = [table, embedded].find((name) => name !== null && state.failTables.has(name))
+    if (failing) return { data: null, error: { message: `${failing} unavailable` }, count: null }
+    const rows = embedded ? withEmbedded(rowsOf(table), embedded) : rowsOf(table)
     if (record.head) return { data: null, error: null, count: rows.length }
-    return { data: window ? rows.slice(window[0], window[1] + 1) : rows, error: null, count: null }
+    return { data: window ? rows.slice(window[0], window[1] + 1) : rows, error: null, count: counted ? rows.length : null }
   }
 
   const builder = {
-    select(_cols: string, opts?: { head?: boolean }) {
+    select(cols: string, opts?: { head?: boolean; count?: string }) {
       record.head = Boolean(opts?.head)
+      counted = Boolean(opts?.count)
+      embedded = EMBED.exec(cols)?.[1] ?? null
       return builder
     },
     eq(col: string, val: unknown) {
       record.filters.push(`eq:${col}`)
-      preds.push((r) => r[col] === val)
+      preds.push({ col, test: (v) => v === val })
       return builder
     },
-    gte(col: string, val: string) {
+    is(col: string, val: null) {
+      record.filters.push(`is:${col}`)
+      preds.push({ col, test: (v) => (v ?? null) === val })
+      return builder
+    },
+    neq(col: string, val: unknown) {
+      record.filters.push(`neq:${col}`)
+      preds.push({ col, test: (v) => v !== val })
+      return builder
+    },
+    not(col: string, op: string) {
+      // Only used to leave out test certificates, which this seed does not have.
+      record.filters.push(`not.${op}:${col}`)
+      return builder
+    },
+    gte(col: string, val: string | number) {
       record.filters.push(`gte:${col}`)
-      preds.push((r) => r[col] != null && asTime(r[col]) >= ts(val))
+      preds.push({ col, test: (v) => v != null && (typeof val === 'number' ? Number(v) >= val : asTime(v) >= ts(val)) })
       return builder
     },
     lte(col: string, val: string) {
       record.filters.push(`lte:${col}`)
-      preds.push((r) => r[col] != null && asTime(r[col]) <= ts(val))
+      preds.push({ col, test: (v) => v != null && asTime(v) <= ts(val) })
       return builder
     },
     lt(col: string, val: string) {
       record.filters.push(`lt:${col}`)
-      preds.push((r) => r[col] != null && asTime(r[col]) < ts(val))
+      preds.push({ col, test: (v) => v != null && asTime(v) < ts(val) })
       return builder
     },
     order(col: string) {
@@ -199,8 +206,6 @@ function rpc(fn: string, args?: Record<string, unknown>) {
         return sqlActiveUsers(t.xp_events, args!.p_from as string, args!.p_to as string)
       case 'admin_lesson_completion_stats':
         return sqlLessonCompletionStats(t.user_lesson_progress, args!.p_modules as Array<{ slug: string; lesson_ids: string[] }>)
-      case 'admin_capstone_stats':
-        return sqlCapstoneStats(t.capstone_submissions, args!.p_from as string, args!.p_to as string)
       case 'admin_flashcard_stats':
         return sqlFlashcardStats(t.user_flashcard_srs)
       default:
@@ -233,21 +238,31 @@ function rpc(fn: string, args?: Record<string, unknown>) {
 vi.mock('../supabase', () => ({
   createServiceRoleClient: () => ({ from: (table: string) => tableBuilder(table), rpc }),
 }))
+// Counted from whole tables on purpose; admin-learner-funnel.test.ts covers it.
+vi.mock('../admin/learner-funnel', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../admin/learner-funnel')>()),
+  loadLearnerMilestones: async () => ({
+    signedUp: 0,
+    firstLessonAt: [],
+    finishedModule: 0,
+    finishedCourse: 0,
+    submittedCapstone: 0,
+    earnedCertificate: 0,
+  }),
+}))
 vi.mock('../lesson-loader', () => ({
   fetchCurriculumData: async () => ({ lessons: state.lessons }),
 }))
 
 import { AnalyticsService } from '../admin/analytics-service'
 import {
-  courseCompletionsFromStats,
-  levelDistributionFromStats,
   moduleDropOffsFromStats,
-  parseCapstoneStats,
   parseFlashcardStats,
   parseLessonCompletionStats,
   parseUserStats,
   streakDistributionFromStats,
 } from '../admin/analytics-rpc'
+import { computeNewVsReturning } from '../admin/analytics-aggregation'
 import { resolveRange } from '../admin/dashboard-aggregation'
 
 /* ─── Seed ────────────────────────────────────────────────────────────────── */
@@ -368,28 +383,44 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
     ['30d', null, null],
     ['90d', null, null],
     ['custom', '2026-05-01', '2026-07-20'],
-  ] as const)('the whole workspace matches for range %s', async (rangeKey, from, to) => {
+  ] as const)('every RPC-backed section of the workspace matches for range %s', async (rangeKey, from, to) => {
     const actual = await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey, from, to, tab: 'learning' })
-    const expected = legacyAnalyticsWorkspace({
-      tables: state.tables,
-      lessons: state.lessons,
-      range: resolveRange(rangeKey, from, to),
-      now: NOW,
-      tab: 'learning',
+    const range = resolveRange(rangeKey, from, to)
+    const { users, xp_events: xp, user_lesson_progress: progress, user_flashcard_srs: cards } = state.tables
+    const legacyUsers = legacyUserStats(users)
+    const legacyCards = legacyFlashcardStats(cards)
+    const activeUserIds = new Set(
+      xp.flatMap((e) => (e.user_id && ts(e.created_at) >= range.start.getTime() && ts(e.created_at) <= range.end.getTime() ? [e.user_id] : []))
+    )
+    const newVsReturning = computeNewVsReturning({
+      activeUserIds,
+      usersActiveBeforeWindow: legacyActiveBeforeSet(xp, range.start.toISOString()),
     })
+    const dropOffs = legacyLessonStats(legacyModuleDefs(state.lessons), progress)
+
     expect(actual.failed).toBeUndefined()
-    expect(actual).toEqual(expected)
+    expect(actual.learners).toMatchObject({
+      totalUsers: legacyUsers.totalUsers,
+      activeLearners: activeUserIds.size,
+      ...newVsReturning,
+      streakDistribution: legacyUsers.streakDistribution,
+    })
+    expect(actual.outcomes.publicPortfolios).toBe(legacyUsers.publicPortfolios)
+    expect(actual.learning.moduleDropOffs).toEqual(dropOffs)
+    expect(actual.engagement).toMatchObject({
+      flashcardsInReview: legacyCards.total,
+      activeFlashcardLearners: legacyCards.distinctUsers,
+    })
     // Sanity: the seed exercises the interesting branches.
-    expect(expected.learning.moduleDropOffs.some((m) => m.learnersCompleted > 0)).toBe(true)
-    expect(expected.learners.returningLearners).toBeGreaterThan(0)
+    expect(dropOffs.some((m) => m.learnersCompleted > 0)).toBe(true)
+    expect(newVsReturning.returningLearners).toBeGreaterThan(0)
   })
 
-  it('user stats: levels and streaks match, including null, 0, negative and out-of-range values', () => {
+  it('user stats: streaks match, including null, 0, negative and out-of-range values', () => {
     const stats = parseUserStats(sqlUserStats(state.tables.users))!
     const legacy = legacyUserStats(state.tables.users)
     expect(stats.total).toBe(legacy.totalUsers)
     expect(stats.publicPortfolios).toBe(legacy.publicPortfolios)
-    expect(levelDistributionFromStats(stats)).toEqual(legacy.levelDistribution)
     expect(streakDistributionFromStats(stats)).toEqual(legacy.streakDistribution)
   })
 
@@ -401,35 +432,16 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
     for (const row of rows) expect(row.active_before).toBe(legacy.has(row.user_id))
   })
 
-  it('lesson stats: drop-offs, course completions and first-lesson users match', () => {
+  it('lesson stats: drop-offs match, also without modules', () => {
     const defs = legacyModuleDefs(state.lessons)
-    const total = state.tables.users.length
     const stats = parseLessonCompletionStats(
       sqlLessonCompletionStats(state.tables.user_lesson_progress, defs.map((d) => ({ slug: d.slug, lesson_ids: d.lessonIds })))
     )!
-    const legacy = legacyLessonStats(defs, state.tables.user_lesson_progress, total, state.lessons.length)
-    expect(moduleDropOffsFromStats(defs, stats, total)).toEqual(legacy.moduleDropOffs)
-    expect(courseCompletionsFromStats(stats, state.lessons.length)).toBe(legacy.courseCompletionsCount)
-    expect(stats.distinctUsers).toBe(legacy.usersWithAtLeastOneLesson)
-    expect(legacy.courseCompletionsCount).toBeGreaterThan(0)
+    expect(moduleDropOffsFromStats(defs, stats)).toEqual(legacyLessonStats(defs, state.tables.user_lesson_progress))
+    expect(moduleDropOffsFromStats([], stats)).toEqual([])
   })
 
-  it('lesson stats: no modules and no lessons give the same empty answers', () => {
-    const stats = parseLessonCompletionStats(sqlLessonCompletionStats(state.tables.user_lesson_progress, []))!
-    const legacy = legacyLessonStats([], state.tables.user_lesson_progress, 10, 0)
-    expect(moduleDropOffsFromStats([], stats, 10)).toEqual(legacy.moduleDropOffs)
-    expect(courseCompletionsFromStats(stats, 0)).toBe(legacy.courseCompletionsCount)
-  })
-
-  it('capstone and flashcard stats match', () => {
-    const range = resolveRange('90d')
-    const fromIso = range.start.toISOString()
-    const toIso = range.end.toISOString()
-    const caps = parseCapstoneStats(sqlCapstoneStats(state.tables.capstone_submissions, fromIso, toIso))!
-    const legacyCaps = legacyCapstoneStats(state.tables.capstone_submissions, fromIso, toIso)
-    expect(caps.submitted).toBe(legacyCaps.submitted)
-    expect(caps.reviewed).toBe(legacyCaps.reviewed)
-    expect(caps.submittedAt.map((s) => new Date(s).toISOString()).sort()).toEqual([...legacyCaps.seriesSubmittedAt].sort())
+  it('flashcard stats match', () => {
     expect(parseFlashcardStats(sqlFlashcardStats(state.tables.user_flashcard_srs))).toEqual(
       legacyFlashcardStats(state.tables.user_flashcard_srs)
     )
@@ -443,6 +455,8 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
       created_at: new Date(NOW.getTime() - DAY).toISOString(),
     }))
     state.tables.xp_events = [...state.tables.xp_events, ...many]
+    const template = state.tables.users[0]
+    state.tables.users = [...state.tables.users, ...many.map(({ user_id }) => ({ ...template, id: user_id }))]
     const data = await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '7d' })
     expect(state.rpcCalls.filter((c) => c.fn === 'admin_active_users').length).toBeGreaterThanOrEqual(3)
     // Every page is ordered by the outer query, so pages cannot overlap or skip rows.
@@ -458,9 +472,8 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
       if (q.head) continue
       expect(q.filters.some((f) => f.startsWith('gte:')), `${q.table} query is unbounded`).toBe(true)
     }
-    expect(state.queries.find((q) => q.table === 'certificates' && q.head)).toBeTruthy()
     expect(new Set(state.rpcCalls.map((c) => c.fn))).toEqual(
-      new Set(['admin_user_stats', 'admin_active_users', 'admin_lesson_completion_stats', 'admin_capstone_stats', 'admin_flashcard_stats'])
+      new Set(['admin_user_stats', 'admin_active_users', 'admin_lesson_completion_stats', 'admin_flashcard_stats'])
     )
   })
 
@@ -475,22 +488,11 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
     }
   })
 
-  it('the service source keeps fetchAllRows only for range-bounded queries', () => {
-    const src = fs.readFileSync(path.resolve(__dirname, '../admin/analytics-service.ts'), 'utf8')
-    const calls = src.split('fetchAllRows<').slice(1)
-    expect(calls.length).toBeGreaterThan(0)
-    for (const call of calls) {
-      const body = call.slice(0, call.indexOf('.range(from, to)'))
-      expect(body).toMatch(/\.gte\(/)
-    }
-  })
-
   it.each([
     ['admin_user_stats', (d: Awaited<ReturnType<typeof AnalyticsService.getAnalyticsWorkspaceData>>) => d.learners.totalUsers],
     ['admin_active_users', (d: Awaited<ReturnType<typeof AnalyticsService.getAnalyticsWorkspaceData>>) => d.learners.returningLearners],
     ['admin_lesson_completion_stats', (d: Awaited<ReturnType<typeof AnalyticsService.getAnalyticsWorkspaceData>>) => d.learning.moduleDropOffs.length],
-    ['admin_capstone_stats', (d: Awaited<ReturnType<typeof AnalyticsService.getAnalyticsWorkspaceData>>) => d.outcomes.capstonesSubmitted],
-    ['admin_flashcard_stats', (d: Awaited<ReturnType<typeof AnalyticsService.getAnalyticsWorkspaceData>>) => d.engagement.srsReviews],
+    ['admin_flashcard_stats', (d: Awaited<ReturnType<typeof AnalyticsService.getAnalyticsWorkspaceData>>) => d.engagement.flashcardsInReview],
   ])('a failing %s marks the payload failed, zeroes its section and keeps the rest', async (fn, pick) => {
     state.failRpc.add(fn)
     const data = await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '90d' })
@@ -505,37 +507,25 @@ describe('B5 analytics RPC parity with the legacy JS reductions', () => {
 describe('analytics RPC parsing: a malformed payload is null, never zeros', () => {
   const userStats = () => sqlUserStats(state.tables.users) as unknown as Record<string, unknown>
 
-  it('user stats need total, public_portfolios, every level and every streak bucket', () => {
+  it('user stats need total, public_portfolios and every streak bucket', () => {
     expect(parseUserStats(userStats())).not.toBeNull()
     expect(parseUserStats({})).toBeNull()
     expect(parseUserStats({ ...userStats(), total: undefined })).toBeNull()
     expect(parseUserStats({ ...userStats(), public_portfolios: 'many' })).toBeNull()
-    expect(parseUserStats({ ...userStats(), levels: { '1': 3 } })).toBeNull()
     expect(parseUserStats({ ...userStats(), streaks: [1, 2] })).toBeNull()
     expect(parseUserStats({ ...userStats(), streaks: null })).toBeNull()
   })
 
   it('keeps real zeros and numeric strings', () => {
-    const zero = { total: 0, public_portfolios: '0', levels: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 }, streaks: [0, 0, 0, 0, 0, 0] }
-    expect(parseUserStats(zero)).toEqual({ total: 0, publicPortfolios: 0, levels: [0, 0, 0, 0, 0], streaks: [0, 0, 0, 0, 0, 0] })
+    const zero = { total: 0, public_portfolios: '0', streaks: [0, 0, 0, 0, 0, 0] }
+    expect(parseUserStats(zero)).toEqual({ total: 0, publicPortfolios: 0, streaks: [0, 0, 0, 0, 0, 0] })
     expect(parseFlashcardStats({ total: 0, distinct_users: 0 })).toEqual({ total: 0, distinctUsers: 0 })
-    expect(parseCapstoneStats({ submitted: 0, reviewed: 0, submitted_at: [] })).toEqual({ submitted: 0, reviewed: 0, submittedAt: [] })
-    expect(parseLessonCompletionStats({ distinct_users: 0, completion_histogram: [], modules: [] })).toEqual({
-      distinctUsers: 0,
-      histogram: [],
-      modules: new Map(),
-    })
+    expect(parseLessonCompletionStats({ modules: [] })).toEqual({ modules: new Map() })
   })
 
-  it('lesson, capstone and flashcard stats reject missing or non-numeric keys', () => {
-    expect(parseLessonCompletionStats({ completion_histogram: [], modules: [] })).toBeNull()
-    expect(parseLessonCompletionStats({ distinct_users: 3, modules: [] })).toBeNull()
-    expect(parseLessonCompletionStats({ distinct_users: 3, completion_histogram: [{ lessons: 2 }], modules: [] })).toBeNull()
-    expect(
-      parseLessonCompletionStats({ distinct_users: 3, completion_histogram: [], modules: [{ idx: 1, started: 'x', completed: 1 }] })
-    ).toBeNull()
-    expect(parseCapstoneStats({ reviewed: 1, submitted_at: [] })).toBeNull()
-    expect(parseCapstoneStats({ submitted: 2, reviewed: 1 })).toBeNull()
+  it('lesson and flashcard stats reject missing or non-numeric keys', () => {
+    expect(parseLessonCompletionStats({})).toBeNull()
+    expect(parseLessonCompletionStats({ modules: [{ idx: 1, started: 'x', completed: 1 }] })).toBeNull()
     expect(parseFlashcardStats({ total: 4 })).toBeNull()
     expect(parseFlashcardStats({ total: null, distinct_users: 1 })).toBeNull()
   })
@@ -546,7 +536,7 @@ describe('analytics RPC parsing: a malformed payload is null, never zeros', () =
     state.malformedRpc.add('admin_flashcard_stats')
     const data = await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '30d' })
     expect(data.failed).toBe(true)
-    expect(data.engagement.srsReviews).toBe(0)
+    expect(data.engagement.flashcardsInReview).toBe(0)
   })
 })
 

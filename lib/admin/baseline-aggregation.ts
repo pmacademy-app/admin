@@ -24,6 +24,8 @@
  * because every later phase would be measured against it.
  */
 
+import { dateKeyReader } from './dashboard-aggregation'
+
 // ─── Row shapes ──────────────────────────────────────────────────────────────
 //
 // Structural rather than imported from `types/database.ts` so fixtures satisfy them
@@ -51,13 +53,6 @@ export interface BaselineXpEventRow {
   user_id: string | null
   source_type: string
   created_at: string
-}
-
-export interface BaselineQuizAttemptRow {
-  user_id: string | null
-  lesson_id: string
-  question_id: string
-  is_correct: boolean
 }
 
 export interface BaselineCapstoneRow {
@@ -99,20 +94,6 @@ export function median(values: number[]): number | null {
   const mid = Math.floor(sorted.length / 2)
   if (sorted.length % 2 === 1) return sorted[mid]
   return (sorted[mid - 1] + sorted[mid]) / 2
-}
-
-/** Nearest-rank percentile (p ∈ [0,1]). Same null contract as `median`. */
-export function percentile(values: number[], p: number): number | null {
-  if (values.length === 0) return null
-  const sorted = [...values].sort((a, b) => a - b)
-  const rank = Math.max(0, Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1))
-  return sorted[rank]
-}
-
-/** `YYYY-MM-DD` in UTC. Used to count distinct active days, never to display a date. */
-function utcDayKey(value: string | Date): string {
-  const d = value instanceof Date ? value : new Date(value)
-  return d.toISOString().slice(0, 10)
 }
 
 // ─── 0.B.3 — The activation funnel ───────────────────────────────────────────
@@ -186,113 +167,6 @@ export function computeActivationFunnel(
   }
 }
 
-// ─── 0.B.4 — Theory-gate stalls ──────────────────────────────────────────────
-
-export interface BaselineTheoryGateStalls {
-  /** Rows opened, theory never recorded, quiz never attempted. */
-  stalledRows: number
-  stalledUsers: number
-  /** Of learners who ever opened a lesson, the share with at least one such row. */
-  pctOfOpeners: number
-}
-
-/**
- * Sizes the silent failure documented in the audit: `verifyTheoryReadEngagement`
- * requires ≥45 s active and ≥80 % scroll, and `handleTheoryComplete` catches the
- * resulting 400 and advances the tab anyway, so the learner is never told the read did
- * not count. A learner in this state has opened a lesson and produced nothing.
- *
- * This is a **ceiling**, not a diagnosis: a row also lands here if the learner simply
- * closed the tab. Phase 3.4 is what makes the two distinguishable.
- */
-export function computeTheoryGateStalls(
-  progress: BaselineProgressRow[]
-): BaselineTheoryGateStalls {
-  const stalledUsers = new Set<string>()
-  const openers = new Set<string>()
-  let stalledRows = 0
-
-  for (const row of progress) {
-    if (!row.user_id) continue
-    openers.add(row.user_id)
-    const stalled =
-      row.status !== 'completed' && row.theory_read_at === null && row.quiz_attempts === 0
-    if (stalled) {
-      stalledRows++
-      stalledUsers.add(row.user_id)
-    }
-  }
-
-  return {
-    stalledRows,
-    stalledUsers: stalledUsers.size,
-    pctOfOpeners: pct(stalledUsers.size, openers.size),
-  }
-}
-
-// ─── 0.B.5 — Signup → first completion ───────────────────────────────────────
-
-export interface BaselineTimeToFirstCompletion {
-  sampleSize: number
-  medianHours: number | null
-  p25Hours: number | null
-  p75Hours: number | null
-  /** Completed on the same UTC day as signup. The "activated in one sitting" cohort. */
-  sameDayCount: number
-  withinSevenDaysCount: number
-}
-
-/**
- * Elapsed time from `users.created_at` to that learner's earliest `completed_at`.
- *
- * This measures signup → **completion**, not signup → first *open*: the progress table
- * has no creation timestamp, so the open moment is not recorded anywhere. That gap is
- * listed in `BASELINE_UNMEASURABLE` rather than approximated.
- *
- * Negative intervals (a completion timestamped before the account) are dropped rather
- * than clamped — they indicate clock skew or a migrated row, and averaging them in
- * would quietly bias the median.
- */
-export function computeTimeToFirstCompletion(
-  users: BaselineUserRow[],
-  progress: BaselineProgressRow[]
-): BaselineTimeToFirstCompletion {
-  const earliest = new Map<string, number>()
-  for (const row of progress) {
-    if (!row.user_id || row.status !== 'completed' || !row.completed_at) continue
-    const t = new Date(row.completed_at).getTime()
-    if (!Number.isFinite(t)) continue
-    const prev = earliest.get(row.user_id)
-    if (prev === undefined || t < prev) earliest.set(row.user_id, t)
-  }
-
-  const hours: number[] = []
-  let sameDayCount = 0
-  let withinSevenDaysCount = 0
-
-  for (const user of users) {
-    const completedAt = earliest.get(user.id)
-    if (completedAt === undefined) continue
-    const createdAt = new Date(user.created_at).getTime()
-    if (!Number.isFinite(createdAt)) continue
-    const deltaMs = completedAt - createdAt
-    if (deltaMs < 0) continue
-
-    hours.push(Math.round((deltaMs / (60 * 60 * 1000)) * 10) / 10)
-    if (utcDayKey(user.created_at) === utcDayKey(new Date(completedAt))) sameDayCount++
-    if (deltaMs <= 7 * DAY_MS) withinSevenDaysCount++
-  }
-
-  return {
-    sampleSize: hours.length,
-    medianHours: median(hours),
-    p25Hours: percentile(hours, 0.25),
-    p75Hours: percentile(hours, 0.75),
-    sameDayCount,
-    withinSevenDaysCount,
-  }
-}
-
 // ─── 0.B.6 — Review / flashcard usage ────────────────────────────────────────
 
 export interface BaselineReviewUsage {
@@ -363,7 +237,8 @@ export interface BaselineReturnCohorts {
 }
 
 /**
- * D1 / D7 return, defined as XP activity on a distinct UTC day after signup day.
+ * D1 / D7 return: XP activity on the day after signup day, and on any of the 7 days after it.
+ * Days are the panel's calendar days (India), as everywhere else in the console.
  *
  * XP events are the only durable server-side record of "the learner did something" —
  * there is no session table. A learner who logged in and read without earning XP is
@@ -378,6 +253,7 @@ export function computeReturnCohorts(
   xpEvents: BaselineXpEventRow[],
   now: Date = new Date()
 ): BaselineReturnCohorts {
+  const dayOf = dateKeyReader()
   const daysByUser = new Map<string, Set<string>>()
   for (const event of xpEvents) {
     if (!event.user_id) continue
@@ -386,7 +262,7 @@ export function computeReturnCohorts(
       set = new Set<string>()
       daysByUser.set(event.user_id, set)
     }
-    set.add(utcDayKey(event.created_at))
+    set.add(dayOf(event.created_at))
   }
 
   const eligible = users.filter(
@@ -398,8 +274,7 @@ export function computeReturnCohorts(
   const activeDayCounts: number[] = []
 
   for (const user of eligible) {
-    const created = new Date(user.created_at).getTime()
-    const signupDay = utcDayKey(user.created_at)
+    const signupDay = dayOf(user.created_at)
     const days = daysByUser.get(user.id)
     activeDayCounts.push(days ? days.size : 0)
     if (!days) continue
@@ -408,11 +283,9 @@ export function computeReturnCohorts(
     let day1 = false
     let day7 = false
     for (const day of days) {
-      if (day === signupDay) continue
-      const delta = new Date(`${day}T00:00:00Z`).getTime() - created
-      if (delta <= 0) continue
-      if (delta <= 2 * DAY_MS) day1 = true
-      if (delta <= 8 * DAY_MS) day7 = true
+      const daysLater = (Date.parse(day) - Date.parse(signupDay)) / DAY_MS
+      if (daysLater === 1) day1 = true
+      if (daysLater >= 1 && daysLater <= 7) day7 = true
     }
     if (day1) returnedDay1++
     if (day7) returnedDay7++
@@ -428,76 +301,11 @@ export function computeReturnCohorts(
   }
 }
 
-// ─── 0.B.7 — Lesson 1 quiz score distribution ────────────────────────────────
-
-export interface BaselineQuizDistribution {
-  lessonId: string
-  learnersWithAttempts: number
-  totalAttemptRows: number
-  medianScorePct: number | null
-  /** Buckets of first-pass accuracy, in 20-point bands. */
-  buckets: { label: string; learners: number }[]
-}
-
-/**
- * Per-learner accuracy on one lesson's quiz, from `quiz_attempts`.
- *
- * This is the **guardrail baseline for Phase 4 (E2)**. If the Core/Deep-dive split
- * raises activation but accuracy on the same 15-question bank falls against this
- * number, Core is too thin and the experiment's guardrail has fired.
- *
- * Accuracy is computed per distinct `question_id` so a retried question is counted once,
- * using the learner's best result — matching how `completeLesson` keeps
- * `Math.max(prevScore, quizScore)`.
- */
-export function computeQuizDistribution(
-  attempts: BaselineQuizAttemptRow[],
-  lessonId: string
-): BaselineQuizDistribution {
-  const byUser = new Map<string, Map<string, boolean>>()
-
-  for (const row of attempts) {
-    if (!row.user_id || row.lesson_id !== lessonId) continue
-    let questions = byUser.get(row.user_id)
-    if (!questions) {
-      questions = new Map<string, boolean>()
-      byUser.set(row.user_id, questions)
-    }
-    questions.set(row.question_id, (questions.get(row.question_id) ?? false) || row.is_correct)
-  }
-
-  const scores: number[] = []
-  for (const questions of byUser.values()) {
-    const total = questions.size
-    if (total === 0) continue
-    const correct = [...questions.values()].filter(Boolean).length
-    scores.push(Math.round((correct / total) * 100))
-  }
-
-  const bands: { label: string; min: number; max: number }[] = [
-    { label: '0–19%', min: 0, max: 19 },
-    { label: '20–39%', min: 20, max: 39 },
-    { label: '40–59%', min: 40, max: 59 },
-    { label: '60–79%', min: 60, max: 79 },
-    { label: '80–100%', min: 80, max: 100 },
-  ]
-
-  return {
-    lessonId,
-    learnersWithAttempts: byUser.size,
-    totalAttemptRows: attempts.filter((a) => a.lesson_id === lessonId).length,
-    medianScorePct: median(scores),
-    buckets: bands.map((b) => ({
-      label: b.label,
-      learners: scores.filter((s) => s >= b.min && s <= b.max).length,
-    })),
-  }
-}
-
 // ─── 0.B.8 — Capstone reality ────────────────────────────────────────────────
 
 export interface BaselineCapstoneReality {
   totalRows: number
+  /** Learners who handed one in. A saved draft is not a submission. */
   distinctLearners: number
   byStatus: Record<string, number>
   submittedOrReviewed: number
@@ -518,7 +326,7 @@ export function computeCapstoneReality(rows: BaselineCapstoneRow[]): BaselineCap
 
   for (const row of rows) {
     byStatus[row.status] = (byStatus[row.status] ?? 0) + 1
-    if (row.user_id) learners.add(row.user_id)
+    if (row.user_id && row.status !== 'draft') learners.add(row.user_id)
   }
 
   return {

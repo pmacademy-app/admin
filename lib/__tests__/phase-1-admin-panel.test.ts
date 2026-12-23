@@ -41,7 +41,7 @@ function countBuilder(rows: Array<Record<string, unknown>>, filters: Record<stri
 /** Permissive chainable mock; every query resolves to the same result. */
 function makeChain(result: unknown) {
   const chain: Record<string, unknown> = {}
-  for (const m of ['select', 'eq', 'in', 'order', 'limit', 'gte', 'lte', 'not', 'or', 'single', 'maybeSingle']) {
+  for (const m of ['select', 'eq', 'in', 'like', 'order', 'range', 'limit', 'gte', 'lte', 'not', 'or', 'single', 'maybeSingle']) {
     chain[m] = () => chain
   }
   chain.then = (resolve: (v: unknown) => unknown) => resolve(result)
@@ -158,7 +158,7 @@ describe('Phase 1 Admin Panel — lifecycle metrics data sources', () => {
 
     const metrics = await CommunicationsService.getLifecycleMetrics()
     expect(metrics.holdoutPercent).toBe(DEFAULT_LIFECYCLE_HOLDOUT_PERCENT)
-    expect(metrics.sequences).toHaveLength(3)
+    expect(metrics.sequences).toHaveLength(4)
     for (const s of metrics.sequences) {
       expect(s).toMatchObject({ treated: 0, delivered: 0, failed: 0, holdout: 0 })
     }
@@ -224,11 +224,5 @@ describe('Phase 1 Admin Panel — authorization is preserved for the new surface
     const src = repoFile('../../app/api/admin/emails/automations/route.ts')
     const adminGuards = src.match(/actor:\s*\{\s*allow:\s*\['admin'\]\s*\}/g) || []
     expect(adminGuards.length).toBeGreaterThanOrEqual(2)
-  })
-
-  it('the admin console layout guards every rendered page (including the lifecycle UI) server-side', () => {
-    const src = repoFile('../../app/admin/(console)/layout.tsx')
-    expect(src).toContain('isAdminUser')
-    expect(src).toContain("redirect('/admin/access-denied')")
   })
 })

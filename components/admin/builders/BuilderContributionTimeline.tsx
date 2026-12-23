@@ -4,13 +4,7 @@ import {
   CONTRIBUTION_STATUS_LABELS,
   type BuilderContributionEventRow,
 } from '@/lib/builders/contribution-schema'
-
-function formatWhen(iso: string): string {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime())
-    ? iso
-    : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-}
+import { formatDateTime } from '@/lib/admin/format'
 
 const KIND_ICON = {
   submitted: Send,
@@ -42,8 +36,8 @@ export function BuilderContributionTimeline({ events }: { events: BuilderContrib
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                 <span className="font-semibold text-admin-fg break-all">{who}</span>
-                <time dateTime={event.created_at} className="font-mono text-[11px] text-admin-fg-subtle">
-                  {formatWhen(event.created_at)}
+                <time dateTime={event.created_at} className="tabular-nums text-xs text-admin-fg-subtle">
+                  {formatDateTime(event.created_at)}
                 </time>
               </div>
               {event.kind === 'submitted' && <p className="text-xs text-admin-fg-muted">Submitted the contribution.</p>}

@@ -1,216 +1,161 @@
 'use client'
 
-import React, { useState } from 'react'
+import React from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { BookOpen, Users, TrendingUp, ArrowLeft, ExternalLink, Eye } from 'lucide-react'
-import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
-import { AdminDataTable, Column } from '@/components/admin/ui/AdminDataTable'
-import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
-import { AdminProgressBar } from '@/components/admin/ui/AdminProgressBar'
+import { BookOpen, ExternalLink, TrendingUp, Users } from 'lucide-react'
+import { lessonContents, PROGRESS_MEANING } from '@/components/admin/curriculum/lesson-text'
+import { adminButtonClass } from '@/components/admin/ui/AdminButton'
+import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
+import { AdminFilterGroup } from '@/components/admin/ui/AdminFilterGroup'
 import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
+import { AdminPageShell } from '@/components/admin/ui/AdminPageShell'
+import { AdminProgressBar } from '@/components/admin/ui/AdminProgressBar'
+import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import { useUrlParams } from '@/components/admin/ui/use-url-params'
+import { formatNumber } from '@/lib/admin/format'
 import type { AdminLessonOverview, AdminModuleDetail } from '@/lib/admin/types'
+import { learnerUrl } from '@/lib/learner-url'
 
 interface AdminModuleDetailViewProps {
   module: AdminModuleDetail
-  /** True when the live completion query failed (renders an error state). */
-  initialLoadFailed?: boolean
+  /** The learner numbers could not be read. The lessons themselves are always there. */
+  loadFailed?: boolean
+  /** The ratings could not be read. A lesson without one is then unknown, not unrated. */
+  ratingsFailed?: boolean
 }
 
-/**
- * Module detail workspace (spec §4.3–4.4): module header, KPI summary and the
- * lesson table. Row clicks / "Preview" navigate to the lesson detail page,
- * which hosts the full learner-facing preview.
- */
-export function AdminModuleDetailView({ module, initialLoadFailed = false }: AdminModuleDetailViewProps) {
+function FinishedBy({ lesson }: { lesson: AdminLessonOverview }) {
+  return (
+    <div className="flex w-44 items-center gap-2">
+      <AdminProgressBar value={lesson.completionPct} showValue={false} className="flex-1" />
+      <span className="w-20 text-right tabular-nums">
+        {formatNumber(lesson.completions)}{' '}
+        <span className="text-admin-fg-muted">({Math.round(lesson.completionPct)}%)</span>
+      </span>
+    </div>
+  )
+}
+
+/** The row opens the lesson too. The link is for the mouse: a new tab, or the copied address. */
+function LessonTitle({ lesson, href }: { lesson: AdminLessonOverview; href: string }) {
+  return (
+    <div className="flex min-w-0 max-w-md gap-2.5">
+      <span className="w-5 shrink-0 text-right tabular-nums text-admin-fg-muted">{lesson.order}</span>
+      <Link href={href} tabIndex={-1} className="font-semibold text-admin-fg hover:underline">
+        {lesson.title}
+      </Link>
+    </div>
+  )
+}
+
+function Rating({ lesson }: { lesson: AdminLessonOverview }) {
+  if (lesson.clarityScore == null) return <span className="text-admin-fg-muted">No ratings</span>
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="whitespace-nowrap tabular-nums text-admin-fg">{lesson.clarityScore.toFixed(1)} of 5</span>
+      {lesson.needsReview && <AdminStatusBadge status="needs_review" label="Rated low" tone="warning" />}
+    </div>
+  )
+}
+
+const CONTENTS: Column<AdminLessonOverview> = { header: 'Contents', cell: (lesson) => lessonContents(lesson.types) }
+const FINISHED: Column<AdminLessonOverview> = { header: 'Finished by', cell: (lesson) => <FinishedBy lesson={lesson} /> }
+const RATING: Column<AdminLessonOverview> = { header: 'Rating', cell: (lesson) => <Rating lesson={lesson} /> }
+
+export function AdminModuleDetailView({ module, loadFailed = false, ratingsFailed = false }: AdminModuleDetailViewProps) {
   const router = useRouter()
-  const [filterNeedsReview, setFilterNeedsReview] = useState(false)
-
+  const { params, setFilter } = useUrlParams()
+  const hrefOf = (lesson: AdminLessonOverview) => `/admin/curriculum/${module.slug}/${lesson.id}`
   const columns: Column<AdminLessonOverview>[] = [
-    {
-      header: '#',
-      accessorKey: 'order',
-      className: 'w-12 text-admin-fg-subtle font-mono',
-    },
-    {
-      header: 'Lesson',
-      cell: (lesson) => (
-        <div className="min-w-0">
-          <p className="font-semibold text-admin-fg truncate">{lesson.title}</p>
-          <p className="text-[11px] text-admin-fg-muted font-mono truncate">{lesson.slug}</p>
-        </div>
-      ),
-    },
-    {
-      header: 'Type',
-      cell: (lesson) => (
-        <div className="flex flex-wrap gap-1">
-          {lesson.types.map((type) => (
-            <span
-              key={type}
-              className="px-1.5 py-0.5 rounded bg-admin-surface-raised border border-admin-border text-[10px] font-semibold text-admin-fg-muted capitalize"
-            >
-              {type}
-            </span>
-          ))}
-        </div>
-      ),
-    },
-    {
-      header: 'Completion',
-      cell: (lesson) => (
-        <div className="w-28">
-          <AdminProgressBar value={lesson.completionPct} showValue={false} />
-        </div>
-      ),
-    },
-    {
-      header: 'Content Quality',
-      cell: (lesson) => {
-        if (lesson.clarityScore === null || lesson.clarityScore === undefined) {
-          return <span className="text-xs text-admin-fg-muted font-mono">—</span>
-        }
-        return (
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold text-admin-fg flex items-center gap-1">
-                <span className="text-warning">★</span> {lesson.clarityScore.toFixed(1)}
-              </span>
-              {lesson.clarityPct !== null && (
-                <span className="text-[10px] text-admin-fg-muted font-mono">
-                  ({lesson.clarityPct}% clear)
-                </span>
-              )}
-            </div>
-            {lesson.needsReview && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-warning w-fit">
-                Needs Review
-              </span>
-            )}
-          </div>
-        )
-      },
-    },
-    {
-      header: 'Status',
-      cell: (lesson) => <AdminStatusBadge status={lesson.status} />,
-    },
+    { header: 'Lesson', cell: (lesson) => <LessonTitle lesson={lesson} href={hrefOf(lesson)} /> },
+    CONTENTS,
+    ...(loadFailed ? [] : [FINISHED]),
+    ...(ratingsFailed ? [] : [RATING]),
   ]
-
-  const needsReviewCount = module.lessons.filter((l) => l.needsReview).length
-  const displayedLessons = filterNeedsReview
-    ? module.lessons.filter((l) => l.needsReview)
-    : module.lessons
+  const ratedLow = module.lessons.filter((lesson) => lesson.needsReview)
+  const onlyRatedLow = params.get('rating') === 'low'
 
   return (
-    <div className="space-y-6">
-      <AdminPageHeader
-        title={`Module ${module.number}: ${module.name}`}
-        description={module.description}
-        icon={BookOpen}
-        actions={
-          <>
-            <a
-              href={`/academy#${module.slug}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Open in learner app
-            </a>
-            <button
-              type="button"
-              onClick={() => router.push('/admin/curriculum')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-xs font-semibold border border-admin-border transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back to curriculum
-            </button>
-          </>
-        }
-      />
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <AdminKpiCard
-          title="Lessons"
-          value={module.lessonCount}
-          subtitle="In this module"
-          icon={BookOpen}
-          iconColor="text-admin-info"
-        />
-        <AdminKpiCard
-          title="Learners Started"
-          value={module.learnersStarted.toLocaleString()}
-          subtitle="Completed at least one lesson"
-          icon={Users}
-          iconColor="text-admin-accent"
-        />
-        <AdminKpiCard
-          title="Avg Completion"
-          value={`${module.avgCompletionPct.toFixed(1)}%`}
-          subtitle="Among started learners"
-          icon={TrendingUp}
-          iconColor="text-admin-success"
-        />
-      </div>
-
-      {initialLoadFailed && (
-        <AdminLoadWarning message="Live completion stats could not be fetched, showing the lesson list without them. Check that the database is reachable." />
+    <AdminPageShell
+      title={`Module ${module.number}: ${module.name}`}
+      description={module.description}
+      icon={BookOpen}
+      actions={
+        <>
+          <Link href="/admin/curriculum" className={adminButtonClass({ size: 'sm' })}>
+            All modules
+          </Link>
+          <a
+            href={learnerUrl(`/academy#${module.slug}`)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={adminButtonClass({ size: 'sm' })}
+          >
+            <ExternalLink aria-hidden="true" className="size-3.5" />
+            Open on the learner site
+          </a>
+        </>
+      }
+      kpiGridClassName="sm:grid-cols-3 lg:grid-cols-3"
+      kpis={
+        <>
+          <AdminKpiCard
+            title="Lessons"
+            value={module.lessonCount}
+            subtitle="In this module"
+            icon={BookOpen}
+            className="max-sm:col-span-2"
+          />
+          <AdminKpiCard
+            title="Started"
+            value={loadFailed ? null : module.learnersStarted}
+            subtitle="Learners, since launch"
+            icon={Users}
+          />
+          <AdminKpiCard
+            title="Average progress"
+            value={loadFailed ? null : `${module.avgCompletionPct.toFixed(1)}%`}
+            subtitle="Of learners who started"
+            icon={TrendingUp}
+          />
+        </>
+      }
+      toolbar={
+        ratedLow.length > 0 || onlyRatedLow ? (
+          <AdminFilterGroup
+            label="Lessons"
+            options={[
+              { value: 'all', label: 'All lessons' },
+              { value: 'low', label: `Rated low (${ratedLow.length})` },
+            ]}
+            value={onlyRatedLow ? 'low' : 'all'}
+            onChange={(value) => setFilter({ rating: value === 'low' ? 'low' : null })}
+          />
+        ) : undefined
+      }
+    >
+      {loadFailed ? (
+        <AdminLoadWarning message="How far learners got could not be loaded" />
+      ) : (
+        <p className="max-w-3xl text-xs leading-relaxed text-admin-fg-muted">
+          {PROGRESS_MEANING} Rated low is an average below 3.5 of 5.
+        </p>
       )}
 
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setFilterNeedsReview(false)}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-            !filterNeedsReview
-              ? 'bg-admin-surface-raised border-admin-border text-admin-fg shadow-sm'
-              : 'border-transparent text-admin-fg-muted hover:text-admin-fg'
-          }`}
-        >
-          All Lessons ({module.lessons.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setFilterNeedsReview(true)}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer flex items-center gap-1.5 ${
-            filterNeedsReview
-              ? 'bg-amber-500/15 border-amber-500/40 text-warning'
-              : 'border-transparent text-admin-fg-muted hover:text-admin-fg'
-          }`}
-        >
-          <span>Needs Review</span>
-          {needsReviewCount > 0 && (
-            <span className="px-1.5 py-0.2 text-[10px] font-mono rounded-full bg-amber-500/20 text-warning">
-              {needsReviewCount}
-            </span>
-          )}
-        </button>
-      </div>
+      {ratingsFailed && <AdminLoadWarning message="The ratings could not be loaded" />}
 
       <AdminDataTable
+        label="Lessons"
         columns={columns}
-        data={displayedLessons}
+        data={onlyRatedLow ? ratedLow : module.lessons}
         keyExtractor={(lesson) => lesson.id}
-        onRowClick={(lesson) => router.push(`/admin/curriculum/${module.slug}/${lesson.id}`)}
+        onRowClick={(lesson) => router.push(hrefOf(lesson))}
         rowAriaLabel={(lesson) => `Open lesson ${lesson.title}`}
-        rowActions={(lesson) => (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              router.push(`/admin/curriculum/${module.slug}/${lesson.id}`)
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-admin-surface-raised hover:bg-admin-surface-raised/80 text-admin-fg-muted hover:text-admin-fg text-[11px] font-semibold border border-admin-border transition-colors cursor-pointer"
-          >
-            <Eye className="w-3 h-3" />
-            Preview
-          </button>
-        )}
-        emptyTitle="No lessons found"
-        emptyDescription="This module has no lessons in the curriculum."
+        emptyTitle={onlyRatedLow ? 'No lesson is rated low' : 'This module has no lessons'}
+        emptyDescription={onlyRatedLow ? 'Every rated lesson has 3.5 or more.' : 'Lessons appear here once they are published.'}
       />
-    </div>
+    </AdminPageShell>
   )
 }

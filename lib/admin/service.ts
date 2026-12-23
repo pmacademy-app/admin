@@ -1,11 +1,12 @@
 import nextPackage from 'next/package.json'
-import { ADMIN_CACHE_TAGS } from './cache-tags'
-import { cacheWithMaxAge } from './bounded-cache'
 import { capstoneOgCardPaths, portfolioOgCardPaths } from '@/lib/og/revalidate-capstone-cards'
 import { revalidateLearner } from '@/lib/learner-revalidate'
 import { buildIlikeOrFilter } from './search-filter'
 import { createServiceRoleClient } from '../supabase'
-import { globalFeatureFlagService } from '../notifications/feature-flags/service'
+import { POSTGREST_PAGE_SIZE, unwrapMaybe, unwrapRows, type Db } from '@/lib/db'
+import { fetchAllRows } from '@/lib/db/pagination'
+import { isTestCertificateCode } from '@/lib/certificates'
+import { listFeatureFlags, type AdminFeatureFlag } from './feature-flags'
 import { fetchCurriculumData } from '../lesson-loader'
 import { getCapstoneDefinition } from '@/config/capstones'
 import { calculatePortfolioReadiness, calculatePortfolioVerification, type PortfolioVerificationOverride } from '@/lib/portfolio-readiness'
@@ -15,43 +16,45 @@ import {
   clampPct,
   computeProgressPct,
   computeQuizAvgScore,
+  summarizeQuizzes,
   TOTAL_LESSONS,
 } from './users-aggregation'
-import { resolveFilteredUserIds } from './user-filter-query'
+import { applyUserFilters } from './user-filter-query'
 import { fetchActiveUsers } from './analytics-rpc'
+import { readCount } from './count-rows'
+import { startOfLastDays } from './dashboard-aggregation'
+import { formatNumber } from './format'
 import type {
+  AdminAttentionItem,
   AdminSystemHealth,
-  AdminUserOverview,
+  AdminUserListRow,
   AdminUserDetail,
   AdminUserFilters,
   AdminUserListResult,
-  AdminContentOverview,
+  AdminUsersKpis,
   AdminEmailQueueOverview,
 } from './types'
-import type { CurriculumEntry } from '@/types'
+import { buildAttentionItems, buildNavBadges, loadOpsSignals, overallHealth, type HealthStatus } from './ops-signals'
 import type { FellowGrantedPayload } from '@/lib/notifications/events/types'
 import { BRAND } from '@/lib/brand'
 
 /** Live counts surfaced to the console shell (sidebar badges + header status). */
 export interface AdminConsoleShellContext {
-  attention: {
-    contactMessages: number
-    pendingTestimonials: number
-    systemErrors: number
-    failedEmails: number
-    pendingCapstones: number
-    newFeedback: number
-  }
-  /** Total actionable items across all attention sources. */
+  /** Badge counts keyed by sidebar href. */
+  badges: Record<string, number>
+  /** Sources with something waiting, most urgent first (the bell list). */
+  attentionItems: AdminAttentionItem[]
   attentionTotal: number
-  /** Whether the database is reachable (drives the header status chip). */
-  systemOnline: boolean
-  databaseLatencyMs: number | null
+  /** A count could not be read, so the list may be missing something. */
+  attentionIncomplete: boolean
+  /** Overall platform status, from the same rules as the System page. */
+  systemStatus: HealthStatus
+  /** False when the builder tables do not exist, so the sidebar hides Builders. */
+  buildersAvailable: boolean
 }
 
-interface DBChain {
-  [method: string]: (...args: unknown[]) => DBChain & Promise<{ data: unknown; error: unknown; count?: number | null }>
-}
+/** The badge for finishing the whole course: its current key and the one from before the rename. */
+const COMPLETION_BADGE_KEYS = ['pm_academy_graduate', 'cpo_completion']
 
 /**
  * The `fellow.granted` event id for one grant: `fellow-granted-<userId>-<grant epoch ms>`. One per
@@ -61,163 +64,121 @@ interface DBChain {
 export const fellowGrantedEventId = (userId: string, grantedAt: string): string =>
   `fellow-granted-${userId}-${Date.parse(grantedAt)}`
 
-/**
- * Used only when admin_active_users fails: the old capped read, so the KPI degrades to a
- * low estimate instead of zero.
- */
-async function countActiveFallback(supabase: ReturnType<typeof createServiceRoleClient>, sinceIso: string): Promise<number> {
-  const { data } = await supabase.from('xp_events').select('user_id').gte('created_at', sinceIso).limit(5000)
-  return new Set(
-    ((data || []) as Array<{ user_id: string | null }>).map((r) => r.user_id).filter((id): id is string => Boolean(id))
-  ).size
+async function findUserIdsBySearch(supabase: Db, search: string): Promise<string[]> {
+  const rows = await fetchAllRows<{ id: string }>((from, to) =>
+    supabase
+      .from('users')
+      .select('id')
+      .or(buildIlikeOrFilter(['name', 'email', 'username'], search))
+      .order('id')
+      .range(from, to)
+  )
+  return rows.map((row) => row.id)
+}
+
+async function countCompletedLessons(supabase: Db, userIds: string[]): Promise<Map<string, number>> {
+  const rows = await fetchAllRows<{ user_id: string }>((from, to) =>
+    supabase
+      .from('user_lesson_progress')
+      .select('user_id')
+      .eq('status', 'completed')
+      .in('user_id', userIds)
+      .order('user_id')
+      .order('lesson_id')
+      .range(from, to)
+  )
+  const counts = new Map<string, number>()
+  for (const { user_id } of rows) counts.set(user_id, (counts.get(user_id) ?? 0) + 1)
+  return counts
+}
+
+/** When each person last earned XP. Anyone still missing after a full page is asked for again. */
+async function findLastActive(supabase: Db, userIds: string[]): Promise<Map<string, string>> {
+  const lastActive = new Map<string, string>()
+  let remaining = userIds
+  while (remaining.length > 0) {
+    const rows = unwrapRows(
+      await supabase
+        .from('xp_events')
+        .select('user_id, created_at')
+        .in('user_id', remaining)
+        .order('created_at', { ascending: false })
+        .limit(POSTGREST_PAGE_SIZE),
+      'xp_events'
+    )
+    for (const row of rows) {
+      if (row.user_id && !lastActive.has(row.user_id)) lastActive.set(row.user_id, row.created_at)
+    }
+    if (rows.length < POSTGREST_PAGE_SIZE) break
+    remaining = remaining.filter((id) => !lastActive.has(id))
+  }
+  return lastActive
+}
+
+async function findGraduates(supabase: Db, userIds: string[]): Promise<Set<string>> {
+  const badges = unwrapRows(await supabase.from('badges').select('id').in('key', COMPLETION_BADGE_KEYS), 'badges')
+  if (badges.length === 0) return new Set()
+  const holders = unwrapRows(
+    await supabase
+      .from('user_badges')
+      .select('user_id')
+      .in('badge_id', badges.map((badge) => badge.id))
+      .in('user_id', userIds),
+    'user_badges'
+  )
+  return new Set(holders.map((row) => row.user_id))
+}
+
+const normalizeEmail = (email: string) => email.trim().toLowerCase()
+
+/** Addresses that unsubscribed or bounced, lowercased. */
+async function findSuppressedEmails(supabase: Db, emails: string[]): Promise<Set<string>> {
+  const rows = unwrapRows(
+    await supabase.from('email_suppressions').select('email').in('email', emails.map(normalizeEmail)),
+    'email_suppressions'
+  )
+  return new Set(rows.map((row) => normalizeEmail(row.email)))
 }
 
 export class AdminConsoleService {
-  /**
-   * Evaluates overall system health, DB latency, and queue latency.
-   */
+  /** Database status and latency, with the environment details the System page prints. */
   public static async getSystemHealth(): Promise<AdminSystemHealth> {
-    try {
-      const supabase = createServiceRoleClient()
-      const startTime = Date.now()
-      const { error } = await supabase.from('users').select('id').limit(1)
-      const latency = Date.now() - startTime
-
-      // Fetch queue statistics
-      let pendingQueueCount = 0
-      let failedCount24h = 0
-      try {
-        const { count: pendingCount } = await supabase
-          .from('email_queue')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'pending')
-        pendingQueueCount = pendingCount || 0
-
-        const { count: failedCount } = await supabase
-          .from('email_queue')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'failed')
-        failedCount24h = failedCount || 0
-      } catch {
-        // Graceful fallback if queue tables aren't queryable
-      }
-
-      return {
-        status: error ? 'degraded' : 'healthy',
-        databaseLatencyMs: latency,
-        activeCronJobsCount: 0,
-        queuePendingItemsCount: pendingQueueCount,
-        failedNotifications24h: failedCount24h,
-        lastCheckedAt: new Date().toISOString(),
-        environment: process.env.NODE_ENV || 'development',
-        nextVersion: `Next.js ${nextPackage.version} (Turbopack)`,
-      }
-    } catch (err) {
-      console.warn('[AdminConsoleService] getSystemHealth failed:', err)
-      return {
-        status: 'down',
-        databaseLatencyMs: -1,
-        activeCronJobsCount: 0,
-        queuePendingItemsCount: 0,
-        failedNotifications24h: 0,
-        lastCheckedAt: new Date().toISOString(),
-        environment: process.env.NODE_ENV || 'development',
-        nextVersion: `Next.js ${nextPackage.version} (Turbopack)`,
-      }
+    const signals = await loadOpsSignals()
+    const environment = process.env.VERCEL_ENV || process.env.NODE_ENV || 'development'
+    return {
+      status: signals.databaseReachable ? 'healthy' : 'down',
+      databaseLatencyMs: signals.databaseLatencyMs ?? -1,
+      queuePendingItemsCount: signals.queue?.pending ?? 0,
+      failedNotifications24h: signals.email?.failed24h ?? 0,
+      lastCheckedAt: signals.checkedAt,
+      environment,
+      nextVersion: `Next.js ${nextPackage.version}`,
     }
   }
 
   /**
-   * Fetches the live counts the console shell needs for the sidebar attention
-   * badges and the header system-status chip. Runs on every console layout render, so
-   * the six head counts are cached for 30s under the `admin-shell` tag; the mutation
-   * routes that change one of these counts expire the tag (`revalidateAdminShell`).
-   *
-   * There is no separate reachability probe: `systemOnline` is "the count batch
-   * succeeded" and `databaseLatencyMs` is how long that batch took, both measured inside
-   * the cached function (so they are as fresh as the counts). A failed batch throws out
-   * of the cached function, which keeps the failure out of the cache; the counts that
-   * did come back are still shown. `cacheWithMaxAge` makes that hold for a stale entry
-   * too: the read waits for the recompute, so an outage reports offline instead of
-   * replaying the last healthy counts, and nothing older than the 30s window is served.
+   * What the console shell shows on every page: sidebar badges, the bell list and the header
+   * status. Reads the shared signals (lib/admin/ops-signals.ts), so the numbers always match
+   * the dashboard and the System page. Never throws.
    */
   public static async getConsoleShellContext(): Promise<AdminConsoleShellContext> {
-    const emptyAttention: AdminConsoleShellContext['attention'] = {
-      contactMessages: 0,
-      pendingTestimonials: 0,
-      systemErrors: 0,
-      failedEmails: 0,
-      pendingCapstones: 0,
-      newFeedback: 0,
-    }
-    const sum = (a: AdminConsoleShellContext['attention']) =>
-      a.contactMessages + a.pendingTestimonials + a.systemErrors + a.failedEmails + a.pendingCapstones + a.newFeedback
-
-    class ShellCountBatchError extends Error {
-      constructor(readonly attention: AdminConsoleShellContext['attention']) {
-        super('One or more console shell counts failed')
-      }
-    }
-
-    // Must not read cookies or headers: unstable_cache forbids request-scoped APIs, so
-    // this uses the service-role client and nothing user-specific.
-    const loadCounts = async (): Promise<AdminConsoleShellContext> => {
-      const supabase = createServiceRoleClient()
-      const head = { count: 'exact', head: true } as const
-
-      const startTime = Date.now()
-      const results = await Promise.all([
-        supabase.from('contact_messages').select('id', head).eq('status', 'new'),
-        supabase.from('testimonials').select('id', head).eq('status', 'pending'),
-        supabase.from('system_errors').select('id', head).eq('status', 'new'),
-        supabase.from('email_queue').select('id', head).eq('status', 'failed'),
-        supabase.from('capstone_submissions').select('id', head).eq('status', 'submitted'),
-        supabase.from('user_feedback').select('id', head).eq('status', 'new'),
-      ])
-      const latency = Date.now() - startTime
-
-      const [contactMessages, pendingTestimonials, systemErrors, failedEmails, pendingCapstones, newFeedback] =
-        results
-      const attention = {
-        contactMessages: contactMessages.count || 0,
-        pendingTestimonials: pendingTestimonials.count || 0,
-        systemErrors: systemErrors.count || 0,
-        failedEmails: failedEmails.count || 0,
-        pendingCapstones: pendingCapstones.count || 0,
-        newFeedback: newFeedback.count || 0,
-      }
-
-      if (results.some((r) => r.error)) throw new ShellCountBatchError(attention)
-
-      return { attention, attentionTotal: sum(attention), systemOnline: true, databaseLatencyMs: latency }
-    }
-
-    try {
-      return await cacheWithMaxAge(loadCounts, ['admin-console-shell-context'], {
-        revalidate: 30,
-        tags: [ADMIN_CACHE_TAGS.shell],
-      })()
-    } catch (err) {
-      const attention = err instanceof ShellCountBatchError ? err.attention : emptyAttention
-      console.warn('[AdminConsoleService] getConsoleShellContext failed:', err)
-      return {
-        attention,
-        attentionTotal: sum(attention),
-        systemOnline: false,
-        databaseLatencyMs: null,
-      }
+    const signals = await loadOpsSignals()
+    const items = buildAttentionItems(signals).filter((item) => item.count > 0)
+    return {
+      badges: buildNavBadges(signals),
+      attentionItems: items,
+      attentionTotal: items.reduce((sum, item) => sum + item.count, 0),
+      attentionIncomplete: signals.partial,
+      systemStatus: overallHealth(signals),
+      buildersAvailable: signals.buildersAvailable,
     }
   }
 
   /**
-   * Fetches paginated user list with all filters applied server-side.
+   * One page of people for the Users workspace, matching the filters and the search.
    *
-   * Delegates filter resolution to the shared `applyUserFilters` layer in
-   * `user-filter-query.ts`. This ensures the Users workspace and Email Broadcasts
-   * use identical filtering logic so preview counts exactly match send lists.
-   *
-   * Search (name/email/username ilike) is applied as an additional constraint
-   * after the shared filter IDs are resolved.
+   * Uses the same filter rules as email broadcasts, except that people whose address is
+   * unsubscribed or bounced stay in the list, marked with `isEmailSuppressed`.
    */
   public static async getUsersOverview(
     limit = 50,
@@ -226,293 +187,137 @@ export class AdminConsoleService {
     page = 1,
     supabaseClient?: unknown
   ): Promise<AdminUserListResult> {
-    const supabase = (supabaseClient as ReturnType<typeof createServiceRoleClient>) || createServiceRoleClient()
-
     try {
-      // 1. Resolve all filter sub-queries (verification, activity, progress, etc.)
-      //    to get the constraint ID set. This is the fixed filtering layer.
-      const { ids: constraintIds } = await resolveFilteredUserIds(filters, supabase)
+      const supabase = (supabaseClient as Db | undefined) ?? createServiceRoleClient()
+      const searchedIds = search.trim() ? await findUserIdsBySearch(supabase, search) : null
+      const { userIds: pageIds, total } = await applyUserFilters(
+        searchedIds
+          ? { ...filters, userIds: filters.userIds?.filter((id) => searchedIds.includes(id)) ?? searchedIds }
+          : filters,
+        { page, pageSize: limit, supabaseClient: supabase, includeSuppressed: true }
+      )
+      if (pageIds.length === 0) return { users: [], total }
 
-      // 2. Build the main users query with direct column filters + constraint IDs.
-      let query = (supabase.from('users') as unknown as DBChain)
-        .select('*', { count: 'exact' })
-
-      if (constraintIds !== null) {
-        if (constraintIds.size === 0) {
-          return { users: [], total: 0 }
-        }
-        query = query.in('id', [...constraintIds])
-      }
-
-      // Search (applied alongside ID constraint)
-      if (search && typeof search === 'string' && search.trim()) {
-        // Quoted and escaped: the term must not be able to add a condition of its own.
-        query = query.or(buildIlikeOrFilter(['name', 'email', 'username'], search))
-      }
-
-      // Direct column filters (fast — applied on DB, not via sub-query)
-      if (filters.role) {
-        query = query.eq('is_admin', filters.role === 'admin')
-      }
-      if (filters.minLevel !== undefined) {
-        query = query.gte('level', filters.minLevel)
-      }
-      if (filters.joinedFrom) {
-        query = query.gte('created_at', `${filters.joinedFrom}T00:00:00.000Z`)
-      }
-      if (filters.joinedTo) {
-        query = query.lte('created_at', `${filters.joinedTo}T23:59:59.999Z`)
-      }
-      if (filters.onboardingStatus) {
-        query = query.eq('onboarding_completed', filters.onboardingStatus === 'completed')
-      }
-      if (filters.experienceLevels && filters.experienceLevels.length > 0) {
-        query = query.in('career_role', filters.experienceLevels)
-      }
-      if (filters.goals && filters.goals.length > 0) {
-        query = query.in('goal', filters.goals)
-      }
-      if (filters.topics && filters.topics.length > 0) {
-        query = query.overlaps('onboarding_topics', filters.topics)
-      }
-      if (filters.learningPreference) {
-        query = query.eq('onboarding_preference', filters.learningPreference)
-      }
-
-      // Sort (server-sortable columns only)
-      const sortColumnMap: Record<string, string> = {
-        createdAt: 'created_at',
-        totalXp: 'total_xp',
-        level: 'level',
-        streakDays: 'current_streak',
-      }
-      const sortCol = sortColumnMap[filters.sort || 'createdAt'] || 'created_at'
-      query = query.order(sortCol, { ascending: filters.sortDir === 'asc' })
-
-      // Pagination
-      const offset = (page - 1) * limit
-      const { data: rawUsers, error, count } = (await query.range(offset, offset + limit - 1)) as unknown as {
-        data: Record<string, unknown>[] | null
-        error: unknown
-        count: number | null
-      }
-
-      if (error) throw error
-
-      const publicRows = rawUsers || []
-      const pageUserIds = publicRows.map((r) => String(r.id)).filter(Boolean)
-
-      if (pageUserIds.length === 0) {
-        return { users: [], total: count ?? 0 }
-      }
-
-      // 3. Page-scoped enrichment queries (display metadata only — not used for filtering)
-      const [completedRes, lastActiveRes, completionBadgeRes, authLookups] = await Promise.all([
-        (supabase.from('user_lesson_progress') as unknown as DBChain)
-          .select('user_id')
-          .eq('status', 'completed')
-          .in('user_id', pageUserIds),
-        (supabase.from('xp_events') as unknown as DBChain)
-          .select('user_id, created_at')
-          .in('user_id', pageUserIds)
-          .order('created_at', { ascending: false }),
-        this.resolveCompletionBadgeUserIdsForPage(supabase, pageUserIds),
-        Promise.allSettled(pageUserIds.map((id) => supabase.auth.admin.getUserById(id))),
+      const rows = unwrapRows(
+        await supabase
+          .from('users')
+          .select('id, email, name, username, is_admin, total_xp, level, current_streak, is_portfolio_public, created_at')
+          .in('id', pageIds),
+        'users'
+      )
+      const [completed, lastActive, graduates, suppressed] = await Promise.all([
+        countCompletedLessons(supabase, pageIds),
+        findLastActive(supabase, pageIds),
+        findGraduates(supabase, pageIds),
+        findSuppressedEmails(supabase, rows.map((row) => row.email)),
       ])
 
-      const completedCounts = new Map<string, number>()
-      for (const row of (completedRes.data || []) as Array<{ user_id: string }>) {
-        completedCounts.set(row.user_id, (completedCounts.get(row.user_id) || 0) + 1)
-      }
-
-      const lastActiveMap = new Map<string, string>()
-      for (const row of (lastActiveRes.data || []) as Array<{ user_id: string; created_at: string }>) {
-        if (!lastActiveMap.has(row.user_id)) {
-          lastActiveMap.set(row.user_id, row.created_at)
-        }
-      }
-
-      const authVerificationMap = new Map<string, { email_confirmed_at: string | null }>()
-      authLookups.forEach((res, idx) => {
-        if (res.status === 'fulfilled' && res.value.data?.user) {
-          const authUser = res.value.data.user
-          authVerificationMap.set(pageUserIds[idx], {
-            email_confirmed_at: authUser.email_confirmed_at || null,
-          })
-        }
-      })
-
-      const rows: AdminUserOverview[] = publicRows.map((pub) => {
-        const userId = String(pub.id)
-        const email = String(pub.email || '')
-        const completed = completedCounts.get(userId) || 0
-        const hasCompletionBadge = completionBadgeRes.has(userId)
-        const authData = authVerificationMap.get(userId)
-        const emailConfirmedAt = authData?.email_confirmed_at || null
-        const isVerified = Boolean(emailConfirmedAt)
-
-        return {
-          id: userId,
-          email,
-          fullName: String(pub.name || email.split('@')[0] || 'Learner'),
-          username: pub.username ? String(pub.username) : null,
-          role: pub.is_admin ? 'Admin' : 'Learner',
-          isAdmin: Boolean(pub.is_admin),
-          isVerified,
-          emailConfirmedAt,
-          totalXp: Number(pub.total_xp) || 0,
-          level: Number(pub.level) || 1,
-          streakDays: Number(pub.current_streak) || 0,
-          hasPublicPortfolio: Boolean(pub.is_portfolio_public),
-          progressPct: computeProgressPct(completed, hasCompletionBadge),
-          createdAt: String(pub.created_at || new Date().toISOString()),
-          lastActiveAt: lastActiveMap.get(userId) || null,
-        }
-      })
-
-      return { users: rows, total: count ?? rows.length }
+      const position = new Map(pageIds.map((id, index) => [id, index]))
+      const users: AdminUserListRow[] = rows
+        .sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0))
+        .map((row) => ({
+          id: row.id,
+          email: row.email,
+          fullName: row.name || row.email.split('@')[0] || 'Learner',
+          username: row.username,
+          role: row.is_admin ? 'Admin' : 'Learner',
+          isAdmin: Boolean(row.is_admin),
+          isEmailSuppressed: suppressed.has(normalizeEmail(row.email)),
+          totalXp: row.total_xp ?? 0,
+          level: row.level ?? 1,
+          streakDays: row.current_streak ?? 0,
+          hasPublicPortfolio: Boolean(row.is_portfolio_public),
+          progressPct: computeProgressPct(completed.get(row.id) ?? 0, graduates.has(row.id)),
+          createdAt: row.created_at,
+          lastActiveAt: lastActive.get(row.id) ?? null,
+        }))
+      return { users, total }
     } catch (err) {
       console.warn('[AdminConsoleService] getUsersOverview failed:', err)
       return { users: [], total: 0, failed: true }
     }
   }
 
-  /**
-   * Helper to resolve completion badges for a specific page of user IDs.
-   */
-  private static async resolveCompletionBadgeUserIdsForPage(
-    supabase: ReturnType<typeof createServiceRoleClient>,
-    userIds: string[]
-  ): Promise<Set<string>> {
+  /** Everyone who signed up, or null when that could not be read. */
+  public static async countUsers(): Promise<number | null> {
     try {
-      const { data: badgeRows } = await supabase.from('badges').select('id').eq('key', 'cpo_completion')
-      const badgeIds = ((badgeRows || []) as unknown as Array<{ id: string }>).map((b) => b.id)
-      if (badgeIds.length === 0 || userIds.length === 0) return new Set()
-      const { data: userBadgeRows } = await supabase
-        .from('user_badges')
-        .select('user_id')
-        .in('badge_id', badgeIds)
-        .in('user_id', userIds)
-      return new Set(((userBadgeRows || []) as unknown as Array<{ user_id: string }>).map((r) => r.user_id))
-    } catch {
-      return new Set()
-    }
-  }
-
-  /**
-   * KPI summary for the Users workspace header: total accounts, active
-   * learners (30d), new signups (24h) and average course progress with SQL counts.
-   */
-  public static async getUsersKpis(): Promise<{
-    totalUsers: number
-    activeLearners30d: number
-    newSignups24h: number
-    avgCourseProgressPct: number
-  }> {
-    const supabase = createServiceRoleClient()
-
-    try {
-      const activeSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
-      const signupsSince = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-
-      const [totalRes, activeUsers, signupsRes, completedCountRes] = await Promise.all([
-        supabase.from('users').select('id', { count: 'exact', head: true }),
-        // M15: distinct users from admin_active_users, paged to the end. Reading raw xp_events
-        // with a row cap undercounted as soon as 30 days held more than 5000 XP rows.
-        fetchActiveUsers(supabase, activeSince, new Date().toISOString()),
-        supabase.from('users').select('id', { count: 'exact', head: true }).gte('created_at', signupsSince),
-        supabase.from('user_lesson_progress').select('user_id', { count: 'exact', head: true }).eq('status', 'completed'),
-      ])
-
-      const totalUsers = totalRes.count || 0
-      const activeLearners30d = activeUsers ? activeUsers.active.size : await countActiveFallback(supabase, activeSince)
-      const newSignups24h = signupsRes.count || 0
-      const totalCompleted = completedCountRes.count || 0
-
-      const avgCourseProgressPct =
-        totalUsers > 0 ? clampPct((totalCompleted / (totalUsers * TOTAL_LESSONS)) * 100) : 0
-
-      return { totalUsers, activeLearners30d, newSignups24h, avgCourseProgressPct }
+      return readCount(await createServiceRoleClient().from('users').select('id', { count: 'exact', head: true }), 'users')
     } catch (err) {
-      console.warn('[AdminConsoleService] getUsersKpis failed:', err)
-      return { totalUsers: 0, activeLearners30d: 0, newSignups24h: 0, avgCourseProgressPct: 0 }
-    }
-  }
-
-  /**
-   * Fetches the complete Phase 3 user detail payload (KPI summary + all six
-   * tab datasets) in a single pass. Returns null when the user does not exist
-   * or the query fails (DB unreachable → the drawer degrades to its skeleton /
-   * not-found state instead of crashing the page).
-   */
-  public static async getUserDetailData(userId: string): Promise<AdminUserDetail | null> {
-    try {
-      return await this.getUserDetailDataUnsafe(userId)
-    } catch (err) {
-      console.warn('[AdminConsoleService] getUserDetailData failed:', err)
+      console.warn('[AdminConsoleService] countUsers failed:', err)
       return null
     }
   }
 
-  private static async getUserDetailDataUnsafe(userId: string): Promise<AdminUserDetail | null> {
+  /**
+   * The numbers at the top of the Users workspace. Each is `null` when it could not be read,
+   * so the page can say so instead of showing zero.
+   */
+  public static async getUsersKpis(): Promise<AdminUsersKpis> {
+    const dayMs = 24 * 60 * 60 * 1000
+    const now = Date.now()
+    try {
+      const supabase = createServiceRoleClient()
+      const [totalUsers, activeUsers, signups, completedLessons] = await Promise.all([
+        AdminConsoleService.countUsers(),
+        fetchActiveUsers(supabase, startOfLastDays(30).toISOString(), new Date(now).toISOString()),
+        supabase
+          .from('users')
+          .select('id', { count: 'exact', head: true })
+          .gte('created_at', new Date(now - dayMs).toISOString()),
+        supabase.from('user_lesson_progress').select('user_id', { count: 'exact', head: true }).eq('status', 'completed'),
+      ])
+      for (const { error } of [signups, completedLessons]) {
+        if (error) console.warn('[AdminConsoleService] getUsersKpis count failed:', error.message)
+      }
+
+      const lessons = completedLessons.error ? null : completedLessons.count
+      return {
+        totalUsers,
+        activeLearners30d: activeUsers ? activeUsers.active.size : null,
+        newSignups24h: signups.error ? null : signups.count,
+        avgCourseProgressPct:
+          totalUsers === null || lessons === null ? null : clampPct((lessons / (Math.max(1, totalUsers) * TOTAL_LESSONS)) * 100),
+      }
+    } catch (err) {
+      console.warn('[AdminConsoleService] getUsersKpis failed:', err)
+      return { totalUsers: null, activeLearners30d: null, newSignups24h: null, avgCourseProgressPct: null }
+    }
+  }
+
+  /**
+   * Everything the user drawer shows. `null` means there is no such person; a failed read
+   * throws, so it is never shown as "not found" or as a zero.
+   */
+  public static async getUserDetailData(userId: string): Promise<AdminUserDetail | null> {
     const supabase = createServiceRoleClient()
 
-    const { data: userRow } = await supabase.from('users').select('*').eq('id', userId).maybeSingle()
+    const userRes = await supabase
+      .from('users')
+      .select(
+        'email, name, username, is_admin, is_fellow, total_xp, level, current_streak, is_portfolio_public, goal, timezone, auth_provider, created_at, bio, avatar_url, linkedin_url, github_url, website_url, portfolio_verification_override'
+      )
+      .eq('id', userId)
+      .maybeSingle()
+    const u = unwrapMaybe(userRes, 'users')
 
-    interface AuthUserDetailRecord {
+    let authUser: {
       email?: string
       email_confirmed_at?: string | null
       created_at: string
       user_metadata?: { full_name?: string; name?: string }
-    }
-
-    let authUser: AuthUserDetailRecord | null = null
+    } | null = null
     try {
-      const { data: authData } = await supabase.auth.admin.getUserById(userId)
-      if (authData?.user) authUser = authData.user as unknown as AuthUserDetailRecord
-    } catch {
-      // Fallback
+      authUser = (await supabase.auth.admin.getUserById(userId)).data.user
+    } catch (err) {
+      console.warn('[AdminConsoleService] sign-in lookup failed:', err)
     }
 
-    if (!userRow && !authUser) return null
-
-    const u = userRow as unknown as {
-      id: string
-      email: string
-      name?: string
-      username?: string
-      is_admin?: boolean
-      is_fellow?: boolean
-      total_xp?: number
-      level?: number
-      current_streak?: number
-      is_portfolio_public?: boolean
-      goal?: string
-      timezone?: string
-      auth_provider?: string
-      created_at: string
-      updated_at?: string
-      bio?: string | null
-      avatar_url?: string | null
-      linkedin_url?: string | null
-      github_url?: string | null
-      website_url?: string | null
-      portfolio_verification_override?: string | null
-    } | null
+    if (!u && !authUser) return null
 
     const email = u?.email || authUser?.email || ''
-    const emailConfirmedAt = authUser?.email_confirmed_at || null
-    const isVerified = Boolean(emailConfirmedAt)
-
-    // Curriculum metadata (module bucketing + lesson titles).
-    let curriculum: CurriculumEntry[] = []
-    try {
-      const data = await fetchCurriculumData()
-      curriculum = data?.lessons || []
-    } catch {
-      // Fallback to empty curriculum — module progress degrades gracefully.
-    }
+    const curriculum = (await fetchCurriculumData())?.lessons ?? []
     const lessonTitleById = new Map(curriculum.map((l) => [l.id, l.title]))
+    const lessonTitle = (id: string) => lessonTitleById.get(id) || id
 
     // ── Parallel data fetches for every tab ──────────────────────────────────
     const [
@@ -533,17 +338,20 @@ export class AdminConsoleService {
         .from('user_lesson_progress')
         .select('lesson_id, status, completed_at')
         .eq('user_id', userId),
-      this.fetchAllRows<{ lesson_id: string; is_correct: boolean; attempted_at: string }>((from, to) =>
+      fetchAllRows<{ lesson_id: string; is_correct: boolean; attempted_at: string }>((from, to) =>
         supabase
           .from('quiz_attempts')
           .select('lesson_id, is_correct, attempted_at')
           .eq('user_id', userId)
+          .order('id')
           .range(from, to)
       ),
       supabase
         .from('capstone_submissions')
         .select('id, module_slug, status, is_public, submitted_at')
         .eq('user_id', userId)
+        // Saving a draft also sets `submitted_at`, so the status decides.
+        .neq('status', 'draft')
         .order('submitted_at', { ascending: false }),
       supabase
         .from('certificates')
@@ -581,11 +389,10 @@ export class AdminConsoleService {
       supabase
         .from('contact_messages')
         .select('id, subject, category, status, created_at')
-        .or(`user_id.eq.${userId},email.eq.${email}`)
+        // Quoted: a comma in the address must not start a new condition.
+        .or(`user_id.eq.${userId},email.eq."${email.replace(/[\\"]/g, '\\$&')}"`)
         .order('created_at', { ascending: false })
         .limit(20),
-      // Most recent xp_event — real "Last Active" (the users table has no
-      // updated_at column to fall back on).
       supabase
         .from('xp_events')
         .select('created_at')
@@ -599,48 +406,32 @@ export class AdminConsoleService {
         .eq('referrer_id', userId),
     ])
 
-    const lessonRows = (lessonRes.data || []) as unknown as Array<{
-      lesson_id: string
-      status: string
-      completed_at: string | null
-    }>
-    const completedLessonIds = new Set(
-      lessonRows.filter((l) => l.status === 'completed').map((l) => l.lesson_id)
-    )
+    const flashcardsInReview = readCount(srsCountRes, 'user_flashcard_srs')
+    const referralsCount = readCount(referralsRes, 'referrals')
+    const lessonRows = unwrapRows(lessonRes, 'user_lesson_progress')
+    const capstoneRows = unwrapRows(capstoneRes, 'capstone_submissions')
+    const certRows = unwrapRows(certRes, 'certificates')
+    const badgeRows = unwrapRows(badgeRes, 'user_badges')
+    const reflectionRows = unwrapRows(reflectionRes, 'reflections')
+    const emailRows = unwrapRows(emailRes, 'email_queue')
+    const notificationRows = unwrapRows(notifRes, 'in_app_notifications')
+    const contactRows = unwrapRows(contactRes, 'contact_messages')
+    const lastActiveAt = unwrapMaybe(lastActiveRes, 'xp_events')?.created_at ?? null
+
+    const completedLessonIds = new Set(lessonRows.filter((l) => l.status === 'completed').map((l) => l.lesson_id))
     const completedCount = completedLessonIds.size
-
-    // Badge metadata (names/descriptions for Achievements + timeline).
-    const badgeRows = (badgeRes.data || []) as unknown as Array<{ badge_id: string; earned_at: string }>
-    const badgeIds = badgeRows.map((b) => b.badge_id)
-    let badgeMeta: Array<{ id: string; key: string; name: string; description: string; icon: string }> = []
-    if (badgeIds.length > 0) {
-      const { data: badgeMetaRes } = await supabase
-        .from('badges')
-        .select('id, key, name, description, icon')
-        .in('id', badgeIds)
-      badgeMeta = (badgeMetaRes || []) as unknown as typeof badgeMeta
-    }
+    const badgeMeta =
+      badgeRows.length === 0
+        ? []
+        : unwrapRows(
+            await supabase
+              .from('badges')
+              .select('id, key, name, description, icon')
+              .in('id', badgeRows.map((b) => b.badge_id)),
+            'badges'
+          )
     const badgeMetaById = new Map(badgeMeta.map((b) => [b.id, b]))
-    const hasCompletionBadge = badgeMeta.some((b) => b.key === 'cpo_completion')
-
-    const capstoneRows = (capstoneRes.data || []) as unknown as Array<{
-      id: string
-      module_slug: string
-      status: string
-      is_public: boolean
-      submitted_at: string
-    }>
-    const certRows = (certRes.data || []) as unknown as Array<{
-      id: string
-      certificate_code: string
-      type: string
-      issued_at: string
-    }>
-    const reflectionRows = (reflectionRes.data || []) as unknown as Array<{
-      id: string
-      lesson_id: string
-      created_at: string
-    }>
+    const hasCompletionBadge = badgeMeta.some((b) => COMPLETION_BADGE_KEYS.includes(b.key))
 
     // ── Activity timeline (union across event tables) ────────────────────────
     const activity = buildUserActivityTimeline([
@@ -649,14 +440,14 @@ export class AdminConsoleService {
         .map((l) => ({
           type: 'lesson_completed' as const,
           label: 'Completed lesson',
-          detail: lessonTitleById.get(l.lesson_id) || l.lesson_id,
+          detail: lessonTitle(l.lesson_id),
           timestamp: l.completed_at,
         })),
-      ...quizRows.map((q) => ({
+      ...summarizeQuizzes(quizRows).map((q) => ({
         type: 'quiz_attempted' as const,
-        label: 'Attempted quiz',
-        detail: lessonTitleById.get(q.lesson_id) || q.lesson_id,
-        timestamp: q.attempted_at,
+        label: 'Answered a quiz',
+        detail: `${lessonTitle(q.lessonId)}: ${formatNumber(q.correct)} of ${formatNumber(q.answered)} correct`,
+        timestamp: q.lastAnsweredAt,
       })),
       ...badgeRows.map((b) => ({
         type: 'badge_earned' as const,
@@ -666,14 +457,14 @@ export class AdminConsoleService {
       })),
       ...certRows.map((c) => ({
         type: 'certificate_issued' as const,
-        label: 'Certificate issued',
+        label: isTestCertificateCode(c.certificate_code) ? 'Test certificate issued' : 'Certificate issued',
         detail: c.certificate_code,
         timestamp: c.issued_at,
       })),
       ...reflectionRows.map((r) => ({
         type: 'reflection_created' as const,
         label: 'Created reflection',
-        detail: lessonTitleById.get(r.lesson_id) || r.lesson_id,
+        detail: lessonTitle(r.lesson_id),
         timestamp: r.created_at,
       })),
       ...capstoneRows.map((c) => ({
@@ -686,8 +477,6 @@ export class AdminConsoleService {
 
     const courseProgressPct = computeProgressPct(completedCount, hasCompletionBadge)
     const portfolioUrl = u?.is_portfolio_public && u?.username ? `/p/${u.username}` : null
-    const lastActiveRow = lastActiveRes.data as unknown as { created_at: string } | null
-    const lastActiveAt = lastActiveRow?.created_at || null
 
     // Portfolio Verification — reuses the same eligibility computation as the
     // public portfolio page / Settings, not a duplicate calculation.
@@ -720,8 +509,6 @@ export class AdminConsoleService {
       isFellow: Boolean(u?.is_fellow),
       isPortfolioVerified: portfolioVerification.isVerified,
       portfolioVerificationOverride,
-      isVerified,
-      emailConfirmedAt,
       totalXp: u?.total_xp || 0,
       level: u?.level || 1,
       streakDays: u?.current_streak || 0,
@@ -730,11 +517,10 @@ export class AdminConsoleService {
       createdAt: u?.created_at || authUser?.created_at || new Date().toISOString(),
       lastActiveAt,
       lessonsCompleted: completedCount,
-      quizzesCompleted: quizRows.length,
       capstonesSubmitted: capstoneRows.length,
-      certificatesCount: certRows.length,
-      referralsCount: referralsRes?.count || 0,
-      goal: u?.goal,
+      certificatesCount: certRows.filter((c) => !isTestCertificateCode(c.certificate_code)).length,
+      referralsCount,
+      goal: u?.goal ?? undefined,
       kpis: {
         level: u?.level || 1,
         xp: u?.total_xp || 0,
@@ -744,10 +530,10 @@ export class AdminConsoleService {
       learning: {
         courseProgressPct,
         lessonsCompleted: completedCount,
-        lessonsTotal: curriculum.length || 90,
-        quizAttempts: quizRows.length,
+        lessonsTotal: TOTAL_LESSONS,
+        questionsAnswered: quizRows.length,
         quizAvgScore: computeQuizAvgScore(quizRows),
-        srsReviews: srsCountRes.count || 0,
+        flashcardsInReview,
         modules: buildModuleProgress(completedLessonIds, curriculum),
       },
       activity,
@@ -768,6 +554,7 @@ export class AdminConsoleService {
           code: c.certificate_code,
           type: c.type,
           issuedAt: c.issued_at,
+          isTest: isTestCertificateCode(c.certificate_code),
         })),
         capstone: capstoneRows[0]
           ? {
@@ -794,37 +581,20 @@ export class AdminConsoleService {
         },
       },
       communications: {
-        emails: ((emailRes.data || []) as unknown as Array<{
-          id: string
-          template_key: string
-          status: string
-          created_at: string
-        }>).map((e) => ({
+        emails: emailRows.map((e) => ({
           id: e.id,
           templateKey: e.template_key,
           status: e.status,
           createdAt: e.created_at,
         })),
-        notifications: ((notifRes.data || []) as unknown as Array<{
-          id: string
-          title: string
-          category: string
-          is_read: boolean
-          created_at: string
-        }>).map((n) => ({
+        notifications: notificationRows.map((n) => ({
           id: n.id,
           title: n.title,
           category: n.category,
           isRead: Boolean(n.is_read),
           createdAt: n.created_at,
         })),
-        contacts: ((contactRes.data || []) as unknown as Array<{
-          id: string
-          subject: string
-          category: string
-          status: string
-          created_at: string
-        }>).map((c) => ({
+        contacts: contactRows.map((c) => ({
           id: c.id,
           subject: c.subject,
           category: c.category,
@@ -834,8 +604,8 @@ export class AdminConsoleService {
       },
       account: {
         email,
-        verified: isVerified,
-        emailConfirmedAt,
+        verified: authUser ? Boolean(authUser.email_confirmed_at) : null,
+        emailConfirmedAt: authUser?.email_confirmed_at ?? null,
         createdAt: u?.created_at || authUser?.created_at || new Date().toISOString(),
         lastActiveAt,
         role: u?.is_admin ? 'Admin' : 'Learner',
@@ -844,125 +614,6 @@ export class AdminConsoleService {
         timezone: u?.timezone || null,
         authProvider: u?.auth_provider || null,
       },
-    }
-  }
-
-  /** Fetches every auth user (paginated past the 1,000-row perPage cap). */
-  private static async fetchAllAuthUsers(): Promise<
-    Array<{
-      id: string
-      email?: string
-      email_confirmed_at?: string | null
-      created_at: string
-      user_metadata?: { full_name?: string; name?: string }
-    }>
-  > {
-    const supabase = createServiceRoleClient()
-    const users: Array<{
-      id: string
-      email?: string
-      email_confirmed_at?: string | null
-      created_at: string
-      user_metadata?: { full_name?: string; name?: string }
-    }> = []
-    const perPage = 1000
-    let page = 1
-    try {
-      for (let guard = 0; guard < 20; guard++) {
-        const { data } = await supabase.auth.admin.listUsers({ page, perPage })
-        if (!data?.users || data.users.length === 0) break
-        users.push(...(data.users as typeof users))
-        if (data.users.length < perPage) break
-        page += 1
-      }
-    } catch (err) {
-      console.warn('[AdminConsoleService] Service role listUsers fallback:', err)
-    }
-    return users
-  }
-
-  /** Fetches every row matching a builder, walking Supabase's 1,000-row page limit up to safe bound. */
-  private static async fetchAllRows<T>(
-    buildPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
-  ): Promise<T[]> {
-    const pageSize = 1000
-    const rows: T[] = []
-    let start = 0
-    // Guard against runaway loops with a 50k row limit
-    while (start < 50_000) {
-      let page: { data: T[] | null; error: { message: string } | null }
-      try {
-        page = await buildPage(start, start + pageSize - 1)
-      } catch (err) {
-        // Network-level failures degrade gracefully to empty rows
-        console.warn('[AdminConsoleService] fetchAllRows network failure:', err)
-        break
-      }
-      if (page.error) throw new Error(page.error.message)
-      if (!page.data || page.data.length === 0) break
-      rows.push(...page.data)
-      if (page.data.length < pageSize) break
-      start += pageSize
-    }
-    return rows
-  }
-
-  /**
-   * Resolves the most recent `xp_events.created_at` per user id.
-   *
-   * Walks `xp_events` newest-first and stops early once every known account
-   * has a timestamp, so "Last Active" reflects real learner activity rather
-   * than a profile column. Users with no XP events are absent from the result.
-   * Best-effort: any failure degrades to an empty map.
-   */
-  private static async fetchLastActiveByUser(
-    supabase: ReturnType<typeof createServiceRoleClient>,
-    userIds: Set<string>
-  ): Promise<Map<string, string>> {
-    const lastActive = new Map<string, string>()
-    if (userIds.size === 0) return lastActive
-    const remaining = new Set(userIds)
-    const pageSize = 1000
-    let start = 0
-    try {
-      while (start < 1_000_000 && remaining.size > 0) {
-        const { data, error } = await supabase
-          .from('xp_events')
-          .select('user_id, created_at')
-          .order('created_at', { ascending: false })
-          .range(start, start + pageSize - 1)
-        if (error) throw new Error(error.message)
-        if (!data || data.length === 0) break
-        for (const row of data as unknown as Array<{ user_id: string; created_at: string }>) {
-          if (remaining.has(row.user_id) && !lastActive.has(row.user_id)) {
-            lastActive.set(row.user_id, row.created_at)
-            remaining.delete(row.user_id)
-          }
-        }
-        if (data.length < pageSize) break
-        start += pageSize
-      }
-    } catch (err) {
-      // Best-effort enrichment — never let last-active fail the whole workspace.
-      console.warn('[AdminConsoleService] fetchLastActiveByUser failed:', err)
-    }
-    return lastActive
-  }
-
-  /** Resolves user ids holding the full-curriculum completion badge. */
-  private static async resolveCompletionBadgeUserIds(
-    supabase: ReturnType<typeof createServiceRoleClient>
-  ): Promise<Set<string>> {
-    try {
-      const { data: badgeRows } = await supabase.from('badges').select('id').eq('key', 'cpo_completion')
-      const badgeIds = ((badgeRows || []) as unknown as Array<{ id: string }>).map((b) => b.id)
-      if (badgeIds.length === 0) return new Set()
-      const userRows = await this.fetchAllRows<{ user_id: string }>((from, to) =>
-        supabase.from('user_badges').select('user_id').in('badge_id', badgeIds).range(from, to)
-      )
-      return new Set(userRows.map((r) => r.user_id))
-    } catch {
-      return new Set()
     }
   }
 
@@ -1042,7 +693,7 @@ export class AdminConsoleService {
    * only touches `is_fellow`.
    *
    * A real false → true transition dispatches `fellow.granted` (in-app + email). Every grant
-   * path — the fellow-status route, the user action route and Fellow request approval — runs
+   * path — the fellow-status route and Fellow request approval — runs
    * through here, so this is the single place that announces a grant. The transition is
    * detected atomically by the grant's conditional update (`WHERE is_fellow = false`), not by
    * the earlier read, so concurrent or retried grants announce it exactly once.
@@ -1075,7 +726,7 @@ export class AdminConsoleService {
       return false
     }
 
-    if (isFellow && !userRow.is_portfolio_public) {
+    if (isFellow && !userRow.is_fellow && !userRow.is_portfolio_public) {
       throw new Error('Cannot verify a private portfolio. The user portfolio must be public.')
     }
 
@@ -1196,37 +847,48 @@ export class AdminConsoleService {
    * Automatic eligibility (computed live from profile completeness) remains
    * the default source of truth — this override exists ONLY for admins to
    * force-verify or force-reject a specific portfolio. Passing `null` clears
-   * the override and returns the portfolio to automatic evaluation.
+   * the override and returns the portfolio to automatic evaluation. With `expected`, the
+   * override the admin was looking at, nothing changes when it is no longer that.
    */
   public static async setPortfolioVerificationOverride(
     targetUserId: string,
-    override: 'verified' | 'rejected' | null
-  ): Promise<boolean> {
+    override: PortfolioVerificationOverride,
+    expected?: PortfolioVerificationOverride
+  ): Promise<{ status: 'ok' | 'failed' } | { status: 'conflict'; current: PortfolioVerificationOverride }> {
     const supabase = createServiceRoleClient()
 
     type UserQueryChain = {
       select: (cols: string) => {
         eq: (col: string, val: string) => {
-          maybeSingle: () => Promise<{ data: { id: string; username: string | null } | null; error: unknown }>
+          maybeSingle: () => Promise<{
+            data: { id: string; username: string | null; portfolio_verification_override: PortfolioVerificationOverride } | null
+            error: unknown
+          }>
         }
       }
     }
-    const { data: userRow } = await (supabase.from('users') as unknown as UserQueryChain)
-      .select('id, username')
-      .eq('id', targetUserId)
-      .maybeSingle()
+    const readUser = () =>
+      (supabase.from('users') as unknown as UserQueryChain)
+        .select('id, username, portfolio_verification_override')
+        .eq('id', targetUserId)
+        .maybeSingle()
+    const { data: userRow } = await readUser()
 
     if (!userRow) {
-      return false
+      return { status: 'failed' }
     }
 
-    type DBUpdateChain = { update: (data: Record<string, unknown>) => { eq: (col: string, val: string) => Promise<{ error: unknown }> } }
-    const { error } = await (supabase.from('users') as unknown as DBUpdateChain)
-      .update({ portfolio_verification_override: override })
-      .eq('id', targetUserId)
+    let update = supabase.from('users').update({ portfolio_verification_override: override }).eq('id', targetUserId)
+    if (expected === null) update = update.is('portfolio_verification_override', null)
+    else if (expected) update = update.eq('portfolio_verification_override', expected)
+    const { data: changed, error } = await update.select('id')
 
     if (error) {
-      return false
+      return { status: 'failed' }
+    }
+    if (changed.length === 0) {
+      const { data: latest } = await readUser()
+      return latest ? { status: 'conflict', current: latest.portfolio_verification_override } : { status: 'failed' }
     }
 
     if (userRow.username) {
@@ -1244,72 +906,52 @@ export class AdminConsoleService {
       }
     }
 
-    return true
+    return { status: 'ok' }
   }
 
-  /**
-   * Overview metrics for Curriculum Content.
-   */
-  public static async getContentOverview(): Promise<AdminContentOverview> {
-    const supabase = createServiceRoleClient()
-    const [capstonesRes] = await Promise.all([
-      supabase.from('capstone_submissions').select('id', { count: 'exact', head: true }),
-    ])
-
-    return {
-      totalModules: 9,
-      totalLessons: 90,
-      publishedLessons: 90,
-      draftLessons: 0,
-      archivedLessons: 0,
-      totalQuizzes: 90,
-      totalFlashcards: 450,
-      totalCapstones: capstonesRes.count || 9,
-    }
-  }
-
-  /**
-   * Overview metrics for Email Queue.
-   */
+  /** Email queue counts by status, all time, plus the ten newest rows. */
   public static async getEmailQueueOverview(): Promise<AdminEmailQueueOverview> {
     const supabase = createServiceRoleClient()
+    const countOf = async (status: string) =>
+      readCount(
+        await supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', status),
+        `email_queue ${status}`
+      )
     try {
-      const [pendingRes, processingRes, deliveredRes, failedRes] = await Promise.all([
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'processing'),
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'delivered'),
-        supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
+      const [pendingCount, processingCount, deliveredCount, failedCount, deadLetterCount, logs] = await Promise.all([
+        countOf('pending'),
+        countOf('processing'),
+        countOf('delivered'),
+        countOf('failed'),
+        countOf('dead_letter'),
+        supabase
+          .from('email_queue')
+          .select('id, to_email, template_key, status, created_at')
+          .order('created_at', { ascending: false })
+          .limit(10),
       ])
+      if (logs.error) throw new Error(`email_queue recent rows: ${logs.error.message}`)
 
-      const { data: logsData } = await supabase
-        .from('email_queue')
-        .select('id, to_email, template_key, status, created_at')
-        .order('created_at', { ascending: false })
-        .limit(10)
-
-      const queueRows = (logsData || []) as unknown as Array<{
+      const rows = (logs.data ?? []) as unknown as Array<{
         id: string
         to_email: string
         template_key: string
         status: string
         created_at: string
       }>
-
-      const recentLogs = queueRows.map((row) => ({
-        id: row.id,
-        toEmail: row.to_email,
-        templateKey: row.template_key,
-        status: row.status,
-        createdAt: row.created_at,
-      }))
-
       return {
-        pendingCount: pendingRes.count || 0,
-        processingCount: processingRes.count || 0,
-        deliveredCount: deliveredRes.count || 0,
-        failedCount: failedRes.count || 0,
-        deadLetterCount: 0,
-        recentLogs,
+        pendingCount,
+        processingCount,
+        deliveredCount,
+        failedCount,
+        deadLetterCount,
+        recentLogs: rows.map((row) => ({
+          id: row.id,
+          toEmail: row.to_email,
+          templateKey: row.template_key,
+          status: row.status,
+          createdAt: row.created_at,
+        })),
         failed: false,
       }
     } catch (err) {
@@ -1326,37 +968,8 @@ export class AdminConsoleService {
     }
   }
 
-  /**
-   * Fetches feature flags list for admin controls with database hydration.
-   */
-  public static async getFeatureFlags() {
-    try {
-      const supabase = createServiceRoleClient()
-      const { data } = await supabase
-        .from('system_settings')
-        .select('value')
-        .eq('key', 'feature_flags')
-        .maybeSingle()
-
-      if (data?.value && typeof data.value === 'object') {
-        const flagValues = data.value as Record<string, boolean>
-        const records = Object.entries(flagValues).map(([key, enabled]) => ({
-          key,
-          enabled: Boolean(enabled),
-          updatedAt: new Date().toISOString(),
-        }))
-        globalFeatureFlagService.hydrate(records)
-      }
-    } catch {
-      // Gracefully fall back to in-memory defaults
-    }
-    return globalFeatureFlagService.getAll()
-  }
-
-  /**
-   * Updates feature flag state from admin panel.
-   */
-  public static async toggleFeatureFlag(key: string, enabled: boolean) {
-    return globalFeatureFlagService.setFlag(key, enabled)
+  /** The live feature flags. Throws when they cannot be read, so a default is never shown as live. */
+  public static async getFeatureFlags(): Promise<AdminFeatureFlag[]> {
+    return listFeatureFlags()
   }
 }

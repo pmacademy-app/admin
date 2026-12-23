@@ -1,30 +1,24 @@
-'use client'
-
 import React from 'react'
 import Link from 'next/link'
-import { RotateCcw } from 'lucide-react'
+import { appLabel } from '@/components/admin/system/error-labels'
+import { AdminDetailItem } from '@/components/admin/ui/AdminDetailItem'
 
 /**
- * Full diagnostic context of one `system_errors` row: the stack, the well-known
- * fields of contract A (path, requestId, digest, release, app, runtime, source), the
- * user it is attributed to, a regression badge, and whatever else is in `details`.
- *
- * Every value was redacted by the logger before it was written, so this renders it
- * as text and never as HTML. Shared by the error drawer and the alert list.
+ * What was recorded with one error: where it happened, the stack, and whatever else is in
+ * `details`. The logger redacted every value before it was written.
  */
 
-/** Fields shown in the grid; anything else in `details` goes to the raw JSON block. */
-const KNOWN_FIELDS: Array<{ key: string; label: string }> = [
-  { key: 'path', label: 'Path' },
-  { key: 'requestId', label: 'Request ID' },
-  { key: 'digest', label: 'Digest' },
-  { key: 'release', label: 'Release' },
-  { key: 'app', label: 'App' },
-  { key: 'runtime', label: 'Runtime' },
-  { key: 'source', label: 'Source' },
-]
+const KNOWN_FIELDS: Record<string, string> = {
+  path: 'Page or route',
+  source: 'Source',
+  runtime: 'Ran on',
+  app: 'App',
+  release: 'Release',
+  requestId: 'Request ID',
+  digest: 'Error digest',
+}
 
-const HIDDEN_FROM_REST = new Set(['stack', 'regression', ...KNOWN_FIELDS.map((f) => f.key)])
+const SHOWN_ELSEWHERE = new Set(['stack', 'regression', ...Object.keys(KNOWN_FIELDS)])
 
 function asText(value: unknown): string | null {
   if (typeof value === 'string') return value || null
@@ -32,29 +26,21 @@ function asText(value: unknown): string | null {
   return null
 }
 
-/** Basic UUID shape, so only a real id becomes a link. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export function AdminRegressionBadge() {
+function CodeBlock({ title, children }: { title: string; children: string }) {
   return (
-    <span
-      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-admin-danger-soft text-admin-danger text-[10px] font-bold uppercase tracking-wider"
-      title="This error came back after it was resolved"
-    >
-      <RotateCcw className="w-3 h-3" aria-hidden="true" />
-      Regression
-    </span>
-  )
-}
-
-export function AdminIgnoredBadge() {
-  return (
-    <span
-      className="inline-flex items-center px-2 py-0.5 rounded border border-admin-border bg-admin-surface-raised text-admin-fg-muted text-[10px] font-bold uppercase tracking-wider"
-      title="On the monitoring ignore list: recorded, never alerts"
-    >
-      Ignored
-    </span>
+    <div className="space-y-1">
+      <p className="text-xs font-medium text-admin-fg-subtle">{title}</p>
+      <pre
+        tabIndex={0}
+        role="region"
+        aria-label={title}
+        className="max-h-72 overflow-auto rounded-lg border border-admin-border bg-admin-bg p-3 font-mono text-xs leading-relaxed text-admin-fg"
+      >
+        {children}
+      </pre>
+    </div>
   )
 }
 
@@ -67,75 +53,42 @@ export function AdminIncidentDetails({
 }) {
   const data = details ?? {}
   const stack = asText(data.stack)
-  const regression = data.regression === true || data.regression === 'true'
-  const fields = KNOWN_FIELDS.map((field) => ({ ...field, value: asText(data[field.key]) })).filter(
-    (field): field is { key: string; label: string; value: string } => field.value !== null
-  )
-  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !HIDDEN_FROM_REST.has(key)))
+  const fields = Object.entries(KNOWN_FIELDS).flatMap(([key, label]) => {
+    const value = asText(data[key])
+    return value === null ? [] : [{ key, label, value: key === 'app' ? appLabel(value) : value }]
+  })
+  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !SHOWN_ELSEWHERE.has(key)))
   const hasRest = Object.keys(rest).length > 0
+
+  if (!stack && fields.length === 0 && !userId && !hasRest) {
+    return <p className="text-xs text-admin-fg-muted">Nothing more was recorded with this error.</p>
+  }
 
   return (
     <div className="space-y-3" data-testid="incident-details">
-      {regression && (
-        <div>
-          <AdminRegressionBadge />
-        </div>
-      )}
-
       {(fields.length > 0 || userId) && (
-        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 text-xs text-admin-fg sm:grid-cols-2">
           {fields.map((field) => (
-            <div key={field.key} className="p-2.5 rounded-lg bg-admin-surface-raised border border-admin-border min-w-0">
-              <dt className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider">{field.label}</dt>
-              <dd className="mt-0.5 font-mono text-[11px] text-admin-fg break-all">{field.value}</dd>
-            </div>
+            <AdminDetailItem key={field.key} label={field.label} value={field.value} />
           ))}
           {userId && (
-            <div className="p-2.5 rounded-lg bg-admin-surface-raised border border-admin-border min-w-0">
-              <dt className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider">User</dt>
-              <dd className="mt-0.5 font-mono text-[11px] break-all">
-                {UUID.test(userId) ? (
-                  <Link href={`/admin/users/${userId}`} className="text-admin-accent hover:underline">
-                    {userId}
+            <AdminDetailItem
+              label="User"
+              value={
+                UUID.test(userId) ? (
+                  <Link href={`/admin/users/${userId}`} className="font-medium text-admin-accent hover:underline">
+                    Open user
                   </Link>
                 ) : (
-                  <span className="text-admin-fg">{userId}</span>
-                )}
-              </dd>
-            </div>
+                  userId
+                )
+              }
+            />
           )}
-        </dl>
-      )}
-
-      {stack && (
-        <div>
-          <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider mb-1">Stack</p>
-          <pre
-            className="max-h-72 overflow-auto rounded-lg border border-admin-border bg-admin-bg p-3 font-mono text-[11px] leading-relaxed text-admin-fg whitespace-pre"
-            tabIndex={0}
-            aria-label="Stack trace"
-          >
-            {stack}
-          </pre>
         </div>
       )}
-
-      {hasRest && (
-        <div>
-          <p className="text-[10px] font-bold text-admin-fg-subtle uppercase tracking-wider mb-1">Other details</p>
-          <pre
-            className="max-h-60 overflow-auto rounded-lg border border-admin-border bg-admin-bg p-3 font-mono text-[11px] leading-relaxed text-admin-fg-muted whitespace-pre-wrap break-all"
-            tabIndex={0}
-            aria-label="Other details"
-          >
-            {JSON.stringify(rest, null, 2)}
-          </pre>
-        </div>
-      )}
-
-      {!stack && fields.length === 0 && !userId && !hasRest && (
-        <p className="text-[11px] text-admin-fg-muted">No further details were recorded for this error.</p>
-      )}
+      {stack && <CodeBlock title="Stack trace">{stack}</CodeBlock>}
+      {hasRest && <CodeBlock title="Other details">{JSON.stringify(rest, null, 2)}</CodeBlock>}
     </div>
   )
 }

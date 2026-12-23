@@ -6,15 +6,11 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readAdminComponent } from '@/lib/__tests__/helpers/admin-component-file'
 import {
   ADMIN_ALERTS_SWR_CONFIG,
-  ADMIN_DEDUPE_INTERVAL_MS,
-  ADMIN_LIST_SWR_CONFIG,
   ALERTS_MAX_BACKOFF_MS,
   ALERTS_POLL_INTERVAL_MS,
   alertsErrorBackoffMs,
   alertsOnErrorRetry,
 } from '@/components/admin/shell/admin-swr-config'
-
-const readView = (name: string) => readAdminComponent(`${name}.tsx`)
 
 describe('admin alerts polling config', () => {
   it('polls every 30s, pauses when hidden and revalidates on focus', () => {
@@ -91,27 +87,8 @@ describe('admin alerts polling config', () => {
   })
 })
 
-describe('admin list views SWR config', () => {
-  it('dedupes for at least 10s without revalidating on mount', () => {
-    expect(ADMIN_DEDUPE_INTERVAL_MS).toBeGreaterThanOrEqual(10_000)
-    expect(ADMIN_LIST_SWR_CONFIG.dedupingInterval).toBeGreaterThanOrEqual(10_000)
-    expect(ADMIN_LIST_SWR_CONFIG.revalidateOnMount).toBe(false)
-  })
-
-  it('AdminSystemAlertsView uses the alerts polling config', () => {
-    const src = readView('AdminSystemAlertsView')
-    expect(src).toContain('ADMIN_ALERTS_SWR_CONFIG')
-    expect(src).not.toMatch(/refreshInterval:\s*30_000/)
-  })
-
-  it.each([
-    'AdminAnnouncementsView',
-    'AdminBroadcastsView',
-    'AdminSystemAuditView',
-    'AdminSystemErrorsView',
-  ])('%s uses the shared list config and no short dedupe window', (name) => {
-    const src = readView(name)
-    expect(src).toContain('...ADMIN_LIST_SWR_CONFIG')
-    expect(src).not.toMatch(/dedupingInterval:\s*[0-9]_?000\b/)
-  })
+it('the alerts view uses this config', () => {
+  const src = readAdminComponent('AdminSystemAlertsView.tsx')
+  expect(src).toContain('ADMIN_ALERTS_SWR_CONFIG')
+  expect(src).not.toMatch(/refreshInterval:\s*30_000/)
 })

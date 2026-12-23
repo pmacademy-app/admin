@@ -1,14 +1,33 @@
 import { createServiceRoleClient } from '../supabase'
 import { AdminConsoleService } from './service'
-import { fetchAllRows } from '@/lib/db/pagination'
+import { auditActionLabel, auditActionsLabelled } from './audit-labels'
+import { runCountedPage, type RangeableCountQuery } from './counted-page'
+import { ADMIN_TIME_ZONE, EMPTY_VALUE, formatDateTime, formatNumber } from './format'
+import { buildIlikeOrFilter, escapeIlikeTerm } from './search-filter'
+import { dayBounds, isValidDay } from './security-digest/time'
+import type { CronJobState } from './cron-jobs'
+import {
+  QUEUE_OVERDUE_MINUTES,
+  databaseHealth,
+  emailHealth,
+  loadOpsSignals,
+  notificationsHealth,
+  overallHealth,
+  queueHealth,
+  schedulerHealth,
+  worstStatus,
+  type HealthResult,
+  type OpsSignals,
+} from './ops-signals'
 import { logErrorReport } from '@/lib/monitoring/logger'
-import { readIgnoredFingerprints } from './monitoring-ignore-service'
+import { listErrorGroups, type ErrorGroupFilters } from './error-groups'
+import { fetchAllRows } from '@/lib/db/pagination'
 import type {
   AdminSystemHealthOverview,
   AdminSystemServiceStatus,
   AdminSystemServiceDetail,
+  AdminSystemIntegration,
   AdminSystemRecentError,
-  AdminErrorGroup,
   AdminErrorGroupResult,
   AdminErrorIncident,
   AdminAuditEntry,
@@ -26,184 +45,109 @@ import type {
  * a healthy state when telemetry is unavailable.
  */
 
-/**
- * GitHub Actions cron jobs configured for the platform (no run telemetry). They run on the
- * learner site; POST /api/admin/system/cron/[name] triggers one through lib/admin/cron-trigger.ts.
- */
-const CRON_JOBS = [
-  { name: 'Process Email Queue', path: '/api/cron/process-email-queue' },
-  { name: 'Retry Failed Emails', path: '/api/cron/retry-failed' },
-  { name: 'Daily Reminder', path: '/api/cron/daily-reminder' },
-  { name: 'Weekly Recap', path: '/api/cron/weekly-recap' },
-  { name: 'Cleanup', path: '/api/cron/cleanup' },
-]
+/** Database size included in the Supabase free plan, and the share of it worth a warning. */
+const FREE_PLAN_BYTES = 500 * 1024 * 1024
+const STORAGE_ALERT_SHARE = 0.7
+/** `system_settings` row recording when the storage alert was last sent. */
+const STORAGE_ALERT_KEY = 'database_size_alert'
+const DAY_MS = 86_400_000
+const formatMegabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+const environmentName = () => process.env.VERCEL_ENV || process.env.NODE_ENV || 'development'
 
-interface SystemErrorRow {
-  id: string
-  fingerprint: string
-  severity: string
-  category: string
-  operation: string
-  message: string
-  status: string
-  timestamp: string
-  updated_at: string | null
-  first_seen_at: string | null
-  occurrence_count: number | null
-  app: string | null
-  release: string | null
-  regression: string | null
+const CRON_STATE_LABEL: Record<CronJobState, string> = {
+  ok: 'On time',
+  failed: 'Failed',
+  stale: 'Late',
+  never: 'No run recorded',
+  manual: 'Runs by hand',
 }
+
+/** The `system_errors` categories that belong to each service card. */
+const SERVICE_ERROR_CATEGORIES = {
+  database: ['db', 'system'],
+  auth: ['auth', 'verification'],
+  email: ['email', 'resend', 'brevo'],
+  queue: ['queue'],
+  scheduler: ['cron'],
+} as const
+
+interface AuthErrorRow extends AdminSystemRecentError {
+  details?: Record<string, unknown> | null
+}
+
+/** Newest errors for a service card. `recentErrorsFailed` means unknown, not none. */
+type RecentErrors = Pick<AdminSystemServiceDetail, 'recentErrors' | 'recentErrorsFailed'>
 
 export class SystemService {
   /**
-   * Health overview for the System Health tab: six service cards, overall
-   * status, environment info, external integrations and configured cron jobs.
-   *
-   * Services without a telemetry source are reported as `unknown` (neutral),
-   * never as a false "healthy". The overall status is derived only from the
-   * monitored services (database, auth, email, queue).
+   * Health overview for the System page: one card per service, the overall status, the
+   * scheduled jobs and the external integrations. The statuses come from the shared rules in
+   * ops-signals.ts, so this page, the dashboard and the header always agree. A signal that
+   * could not be read is `unknown`, never healthy.
    */
   public static async getHealthOverview(): Promise<AdminSystemHealthOverview> {
     try {
-      const { health, queue, authAvailable, notificationEvents24h, dbSizeBytes } = await this.getBaseTelemetry()
-
-      const lastChecked = health.lastCheckedAt
-      const dbHealthy = health.status === 'healthy'
-      const queueTelemetryAvailable = !queue.failed
-
-      // B6: Resolve scheduler telemetry from durable system_settings heartbeat
-      let schedulerStatus: 'healthy' | 'degraded' | 'unknown' = 'unknown'
-      let schedulerSummary = `${CRON_JOBS.length} jobs configured`
-      let schedulerDetail = 'GitHub Actions cron: no run telemetry'
-
-      try {
-        const supabase = createServiceRoleClient()
-        const { data: heartbeatRow } = await supabase
-          .from('system_settings')
-          .select('value')
-          .eq('key', 'cron_heartbeat:process-email-queue')
-          .maybeSingle()
-
-        if (heartbeatRow?.value && typeof heartbeatRow.value === 'object') {
-          const hb = heartbeatRow.value as Record<string, unknown>
-          const lastRunAt = typeof hb.last_run_at === 'string' ? new Date(hb.last_run_at).getTime() : 0
-          const lastSuccessAt = typeof hb.last_success_at === 'string' ? new Date(hb.last_success_at).getTime() : 0
-          const status = hb.status === 'healthy' ? 'healthy' : 'failed'
-          const minutesSinceSuccess = lastSuccessAt > 0 ? Math.floor((Date.now() - lastSuccessAt) / 60000) : Infinity
-          const minutesSinceRun = lastRunAt > 0 ? Math.floor((Date.now() - lastRunAt) / 60000) : Infinity
-
-          if (status === 'healthy' && minutesSinceSuccess <= 15) {
-            schedulerStatus = 'healthy'
-            schedulerSummary = `Operational (last run ${minutesSinceRun < 1 ? 'just now' : `${minutesSinceRun}m ago`})`
-            schedulerDetail = 'Queue scheduler active & responsive'
-          } else if (status === 'failed') {
-            schedulerStatus = 'degraded'
-            schedulerSummary = `Last run failed (${minutesSinceRun}m ago)`
-            schedulerDetail = typeof hb.error === 'string' ? hb.error : 'Execution failure detected'
-          } else {
-            schedulerStatus = 'degraded'
-            schedulerSummary = `Stale (last success ${minutesSinceSuccess === Infinity ? 'unknown' : `${minutesSinceSuccess}m ago`})`
-            schedulerDetail = 'Scheduler heartbeat missed expected window (>15m)'
-          }
-        }
-      } catch {
-        // Degrade gracefully to unknown
-      }
-
-      const services: AdminSystemServiceStatus[] = [
-        {
-          id: 'database',
-          label: 'Database',
-          status: health.status,
-          lastChecked,
-          summary:
-            dbSizeBytes !== null
-              ? `${health.databaseLatencyMs} ms latency · ${(dbSizeBytes / (1024 * 1024)).toFixed(1)} MB`
-              : `${health.databaseLatencyMs} ms latency`,
-          detail: 'Supabase PostgreSQL connection (live ping)',
-        },
-        {
-          id: 'auth',
-          label: 'Authentication',
-          status: authAvailable ? 'healthy' : 'degraded',
-          lastChecked,
-          summary: authAvailable ? 'Supabase Auth reachable' : 'Auth API unreachable',
-          detail: 'Supabase Auth & RLS enforcement',
-        },
-        {
-          id: 'email',
-          label: 'Email',
-          status: queueTelemetryAvailable
-            ? (queue.failedCount > 0 ? 'degraded' : 'healthy')
-            : 'unknown',
-          lastChecked,
-          summary: queueTelemetryAvailable
-            ? (queue.failedCount > 0 ? `${queue.failedCount} failed` : 'Operational')
-            : 'No queue telemetry',
-          detail: 'Resend transactional email service — status reflects queue health',
-        },
-        {
-          id: 'queue',
-          label: 'Queue',
-          status: queueTelemetryAvailable
-            ? (queue.failedCount > 0 || queue.processingCount > 0 ? 'degraded' : 'healthy')
-            : 'unknown',
-          lastChecked,
-          summary: queueTelemetryAvailable
-            ? `${queue.pendingCount} pending, ${queue.processingCount} processing`
-            : 'No queue telemetry',
-          detail: 'Email delivery queue',
-        },
-        {
-          id: 'notifications',
-          label: 'Notifications',
-          status: 'unknown',
-          lastChecked,
-          summary: `${notificationEvents24h} events (24h)`,
-          detail: 'In-app notification platform — no health telemetry',
-        },
-        {
-          id: 'scheduler',
-          label: 'Scheduler',
-          status: schedulerStatus,
-          lastChecked,
-          summary: schedulerSummary,
-          detail: schedulerDetail,
-        },
-      ]
-
-      const monitored = services.filter((s) => s.status !== 'unknown')
-      const overallStatus = monitored.some((s) => s.status === 'degraded')
-        ? 'degraded'
-        : 'healthy'
-
+      const { signals, authAvailable, dbSizeBytes } = await this.getBaseTelemetry()
+      const services = this.buildServiceStatuses(signals, authAvailable, dbSizeBytes)
       return {
-        overallStatus,
-        environment: health.environment,
+        overallStatus: authAvailable ? overallHealth(signals) : worstStatus([overallHealth(signals), 'degraded']),
+        environment: environmentName(),
         nextVersion: '',
-        lastCheckedAt: lastChecked,
-        databaseLatencyMs: health.databaseLatencyMs,
+        lastCheckedAt: signals.checkedAt,
+        databaseLatencyMs: signals.databaseLatencyMs,
         services,
-        cronJobs: CRON_JOBS,
-        integrations: this.getIntegrationStatus(dbHealthy),
+        cronJobs: signals.cronJobs ?? [],
+        integrations: this.getIntegrationStatus(signals.databaseReachable),
+        ...(signals.databaseReachable ? {} : { failed: true }),
       }
     } catch (err) {
-      // DB unreachable → honest fallback: no services, overall unknown.
       console.warn('[SystemService] getHealthOverview failed:', err)
       await this.reportFailure('admin.system.health_overview', 'System health overview could not be loaded', err)
       return {
         overallStatus: 'unknown',
-        environment: process.env.NODE_ENV || 'development',
+        environment: environmentName(),
         nextVersion: '',
         lastCheckedAt: new Date().toISOString(),
         databaseLatencyMs: null,
         services: [],
-        cronJobs: CRON_JOBS,
+        cronJobs: [],
         integrations: this.getIntegrationStatus(false),
         failed: true,
       }
     }
+  }
+
+  private static buildServiceStatuses(
+    signals: OpsSignals,
+    authAvailable: boolean,
+    dbSizeBytes: number | null
+  ): AdminSystemServiceStatus[] {
+    const lastChecked = signals.checkedAt
+    const database = databaseHealth(signals)
+    const auth: HealthResult = authAvailable
+      ? { status: 'healthy', summary: 'Reachable' }
+      : { status: 'degraded', summary: 'Not reachable' }
+    return [
+      {
+        id: 'database',
+        label: 'Database',
+        lastChecked,
+        ...database,
+        summary: dbSizeBytes === null ? database.summary : `${database.summary}, ${formatMegabytes(dbSizeBytes)} used`,
+        detail: 'Supabase Postgres',
+      },
+      { id: 'auth', label: 'Sign-in', lastChecked, ...auth, detail: 'Supabase Auth' },
+      { id: 'email', label: 'Email', lastChecked, ...emailHealth(signals), detail: 'Sends in the last 24 hours' },
+      { id: 'queue', label: 'Email queue', lastChecked, ...queueHealth(signals), detail: 'Emails waiting to send' },
+      {
+        id: 'notifications',
+        label: 'In-app notifications',
+        lastChecked,
+        ...notificationsHealth(signals),
+        detail: 'Events from learning activity',
+      },
+      { id: 'scheduler', label: 'Scheduler', lastChecked, ...schedulerHealth(signals), detail: 'Scheduled jobs on the learner site' },
+    ]
   }
 
   /**
@@ -226,249 +170,111 @@ export class SystemService {
         lastChecked,
         summary: 'Unavailable',
         metrics: [],
-        recentErrors: [],
       }
+      const unread: RecentErrors = { recentErrors: [], recentErrorsFailed: true }
       return {
-        database: { ...fallback, id: 'database', label: 'Database' },
-        auth: { ...fallback, id: 'auth', label: 'Authentication' },
-        email: { ...fallback, id: 'email', label: 'Email' },
+        database: { ...fallback, ...unread, id: 'database', label: 'Database' },
+        auth: { ...fallback, ...unread, id: 'auth', label: 'Authentication' },
+        email: { ...fallback, ...unread, id: 'email', label: 'Email' },
         notifications: { ...fallback, id: 'notifications', label: 'Notifications' },
-        queue: { ...fallback, id: 'queue', label: 'Queue' },
-        scheduler: { ...fallback, id: 'scheduler', label: 'Scheduler' },
+        queue: { ...fallback, ...unread, id: 'queue', label: 'Queue' },
+        scheduler: { ...fallback, ...unread, id: 'scheduler', label: 'Scheduler' },
       }
     }
   }
 
   private static async buildServiceDetails(): Promise<Record<string, AdminSystemServiceDetail>> {
-    const { supabase, health, queue, authAvailable, notificationEvents24h, dbSizeBytes } = await this.getBaseTelemetry()
-    const lastChecked = health.lastCheckedAt
-    const queueTelemetryAvailable = !queue.failed
+    const { supabase, signals, authAvailable, dbSizeBytes } = await this.getBaseTelemetry()
 
-    const [dbErrors, authErrors, emailErrors, queueErrors, cronErrors] = await Promise.all([
-      this.fetchRecentErrors(supabase, ['system'], 10),
-      this.fetchRecentErrors(supabase, ['auth'], 10),
-      this.fetchRecentErrors(supabase, ['resend'], 10),
-      this.fetchRecentErrors(supabase, ['queue'], 10),
-      this.fetchRecentErrors(supabase, ['cron'], 10),
+    const [queue, database, auth, email, queueErrors, scheduler] = await Promise.all([
+      AdminConsoleService.getEmailQueueOverview(),
+      this.fetchRecentErrors(supabase, SERVICE_ERROR_CATEGORIES.database),
+      this.fetchRecentErrors(supabase, SERVICE_ERROR_CATEGORIES.auth),
+      this.fetchRecentErrors(supabase, SERVICE_ERROR_CATEGORIES.email),
+      this.fetchRecentErrors(supabase, SERVICE_ERROR_CATEGORIES.queue),
+      this.fetchRecentErrors(supabase, SERVICE_ERROR_CATEGORIES.scheduler),
     ])
 
-    const emailStatus = queueTelemetryAvailable
-      ? (queue.failedCount > 0 ? 'degraded' : 'healthy')
-      : 'unknown'
-    const emailSummary = queueTelemetryAvailable
-      ? (queue.failedCount > 0 ? `${queue.failedCount} failed` : 'Operational')
-      : 'No queue telemetry'
+    const checked = { label: 'Last checked', value: formatDateTime(signals.checkedAt) }
+    const metric = (label: string, value: number | null | undefined) => ({ label, value: formatNumber(value) })
+    const allTime = queue.failed ? null : queue
 
-    const queueStatus = queueTelemetryAvailable
-      ? (queue.failedCount > 0 || queue.processingCount > 0 ? 'degraded' : 'healthy')
-      : 'unknown'
-    const queueSummary = queueTelemetryAvailable
-      ? `${queue.pendingCount} pending, ${queue.processingCount} processing`
-      : 'No queue telemetry'
-
-    return {
+    const extra: Record<AdminSystemServiceStatus['id'], RecentErrors & Pick<AdminSystemServiceDetail, 'metrics' | 'note'>> = {
       database: {
-        id: 'database',
-        label: 'Database',
-        status: health.status,
-        lastChecked,
-        summary:
-          dbSizeBytes !== null
-            ? `${health.databaseLatencyMs} ms latency · ${(dbSizeBytes / (1024 * 1024)).toFixed(1)} MB`
-            : `${health.databaseLatencyMs} ms latency`,
         metrics: [
-          { label: 'Query latency', value: `${health.databaseLatencyMs} ms` },
+          { label: 'Response time', value: signals.databaseLatencyMs === null ? EMPTY_VALUE : `${signals.databaseLatencyMs} ms` },
           {
-            label: 'Database storage',
+            label: 'Storage',
             value:
-              dbSizeBytes !== null
-                ? `${(dbSizeBytes / (1024 * 1024)).toFixed(1)} MB (${((dbSizeBytes / (500 * 1024 * 1024)) * 100).toFixed(1)}% of 500 MB)`
-                : 'Telemetry pending',
+              dbSizeBytes === null
+                ? 'Not available'
+                : `${formatMegabytes(dbSizeBytes)} of 500 MB (${((dbSizeBytes / FREE_PLAN_BYTES) * 100).toFixed(1)}%)`,
           },
-          { label: 'Environment', value: health.environment },
-          { label: 'Last checked', value: new Date(lastChecked).toLocaleString() },
+          { label: 'Environment', value: environmentName() },
+          checked,
         ],
-        recentErrors: dbErrors,
+        ...database,
       },
-      auth: {
-        id: 'auth',
-        label: 'Authentication',
-        status: authAvailable ? 'healthy' : 'degraded',
-        lastChecked,
-        summary: authAvailable ? 'Supabase Auth reachable' : 'Auth API unreachable',
-        metrics: [
-          { label: 'Auth API', value: authAvailable ? 'Reachable' : 'Unreachable' },
-          { label: 'Last checked', value: new Date(lastChecked).toLocaleString() },
-        ],
-        recentErrors: authErrors,
-      },
+      auth: { metrics: [{ label: 'Auth API', value: authAvailable ? 'Reachable' : 'Not reachable' }, checked], ...auth },
       email: {
-        id: 'email',
-        label: 'Email',
-        status: emailStatus,
-        lastChecked,
-        summary: emailSummary,
         metrics: [
-          { label: 'Pending', value: String(queue.pendingCount) },
-          { label: 'Processing', value: String(queue.processingCount) },
-          { label: 'Delivered', value: String(queue.deliveredCount) },
-          { label: 'Failed', value: String(queue.failedCount) },
+          metric('Delivered, 24 hours', signals.email?.delivered24h),
+          metric('Failed, 24 hours', signals.email?.failed24h),
+          metric('Delivered, all time', allTime?.deliveredCount),
+          metric('Failed, all time', allTime ? allTime.failedCount + allTime.deadLetterCount : null),
         ],
-        recentErrors: emailErrors,
-        note: queueTelemetryAvailable
-          ? undefined
-          : 'Queue telemetry unavailable — email service status cannot be determined.',
+        ...email,
+        note: 'Failed counts sends that gave up, including those that ran out of retries. Email needs a look when 5 or more sends fail in 24 hours, or 2 or more and over 10%.',
       },
       queue: {
-        id: 'queue',
-        label: 'Queue',
-        status: queueStatus,
-        lastChecked,
-        summary: queueSummary,
         metrics: [
-          { label: 'Pending', value: String(queue.pendingCount) },
-          { label: 'Processing', value: String(queue.processingCount) },
-          { label: 'Delivered', value: String(queue.deliveredCount) },
-          { label: 'Failed', value: String(queue.failedCount) },
+          metric('Pending', signals.queue?.pending),
+          metric('Retrying', signals.queue?.retrying),
+          metric('Sending now', signals.queue?.processing),
+          metric(`Overdue by ${QUEUE_OVERDUE_MINUTES}+ minutes`, signals.queue?.overdue),
         ],
-        recentErrors: queueErrors,
-        note: queueTelemetryAvailable
-          ? undefined
-          : 'Queue telemetry unavailable — status cannot be determined.',
+        ...queueErrors,
+        note: `The queue needs a look only when an email is still waiting ${QUEUE_OVERDUE_MINUTES} minutes after it was due.`,
       },
       notifications: {
-        id: 'notifications',
-        label: 'Notifications',
-        status: 'unknown',
-        lastChecked,
-        summary: `${notificationEvents24h} events (24h)`,
-        metrics: [{ label: 'Events (24h)', value: String(notificationEvents24h) }],
-        recentErrors: [],
-        note: 'No health telemetry is available for the in-app notification platform. Events are dispatched automatically from learning activity; see Communications → Notifications for the event log.',
+        metrics: [metric('Events, 24 hours', signals.notificationEvents24h)],
+        note: 'In-app notifications are written straight to the database, so they need the database to work. Their errors are not recorded separately, so no errors are listed here. The event log is under Communications, In-app.',
       },
       scheduler: {
-        id: 'scheduler',
-        label: 'Scheduler',
-        status: 'unknown',
-        lastChecked,
-        summary: `${CRON_JOBS.length} jobs configured`,
-        metrics: [{ label: 'Configured jobs', value: String(CRON_JOBS.length) }],
-        recentErrors: cronErrors,
-        note: `No run telemetry is available for the GitHub Actions scheduler. Configured jobs: ${CRON_JOBS.map((j) => j.name).join(', ')}.`,
+        metrics: (signals.cronJobs ?? []).map((job) => ({
+          label: job.name,
+          value: job.lastRunAt ? `${CRON_STATE_LABEL[job.state]}, last run ${formatDateTime(job.lastRunAt)}` : CRON_STATE_LABEL[job.state],
+        })),
+        ...scheduler,
+        note: 'Each job notes when it finishes. A job is late when it has not succeeded for twice its schedule.',
       },
     }
+
+    return Object.fromEntries(
+      this.buildServiceStatuses(signals, authAvailable, dbSizeBytes).map((service) => [
+        service.id,
+        {
+          id: service.id,
+          label: service.label,
+          status: service.status,
+          lastChecked: service.lastChecked,
+          summary: service.summary,
+          ...extra[service.id],
+        },
+      ])
+    )
   }
 
   /**
-   * Grouped operational errors from `system_errors`, aggregated by fingerprint.
-   *
-   * Each row is already a deduplicated incident carrying its own `occurrence_count`
-   * (the logger increments it instead of inserting), so a group's occurrences are
-   * SUM(occurrence_count), its last seen is MAX(updated_at) (the last occurrence, not
-   * the insert time) and its first seen is MIN(first_seen_at). Groups sort by last
-   * seen, newest first. Filtering is applied before grouping so counts stay exact;
-   * grouping and pagination happen in memory (the table stays small because of the
-   * dedup).
-   *
-   * Fingerprints on the monitoring ignore list are hidden unless `showIgnored`. If
-   * the list cannot be read nothing is hidden, and the result says so.
+   * One page of `system_errors` groups for the Errors tab (see error-groups.ts), or
+   * `failed: true` when the rows cannot be read.
    */
-  public static async getErrorGroups(params: {
-    severity?: string
-    category?: string
-    status?: string
-    app?: string
-    release?: string
-    showIgnored?: boolean
-    page?: number
-    pageSize?: number
-  }): Promise<AdminErrorGroupResult> {
-    const supabase = createServiceRoleClient()
-    const page = Math.max(1, Number(params.page) || 1)
-    const pageSize = Math.min(100, Math.max(5, Number(params.pageSize) || 25))
-    const severity = params.severity && params.severity !== 'all' ? params.severity : null
-    const category = params.category && params.category !== 'all' ? params.category : null
-    const status = params.status && params.status !== 'all' ? params.status : null
-    const app = params.app === 'web' || params.app === 'admin' ? params.app : null
-    const release = params.release?.trim() && /^[A-Za-z0-9._-]{1,40}$/.test(params.release.trim())
-      ? params.release.trim()
-      : null
-
+  public static async getErrorGroups(params: ErrorGroupFilters): Promise<AdminErrorGroupResult> {
     try {
-      const [rows, ignoreList] = await Promise.all([
-        fetchAllRows<SystemErrorRow>((from, to) => {
-          let query = supabase
-            .from('system_errors')
-            .select(
-              'id, fingerprint, severity, category, operation, message, status, timestamp, updated_at, first_seen_at, occurrence_count, app:details->>app, release:details->>release, regression:details->>regression'
-            )
-            .order('timestamp', { ascending: false })
-            .order('id')
-            .range(from, to)
-          if (severity) query = query.eq('severity', severity)
-          if (category) query = query.eq('category', category)
-          if (status) query = query.eq('status', status)
-          if (app) query = query.eq('details->>app', app)
-          if (release) query = query.eq('details->>release', release)
-          return query as unknown as PromiseLike<{ data: SystemErrorRow[] | null; error: { message: string } | null }>
-        }),
-        readIgnoredFingerprints(supabase).then(
-          (list) => ({ ok: true as const, set: new Set(list) }),
-          (err: unknown) => {
-            void this.reportFailure('admin.system.ignore_list_read', 'Monitoring ignore list could not be read', err)
-            return { ok: false as const, set: new Set<string>() }
-          }
-        ),
-      ])
-
-      // Rows arrive newest-first, so the first row per fingerprint carries the
-      // current severity, status, app, release and regression flag.
-      const groups = new Map<string, AdminErrorGroup>()
-      for (const row of rows) {
-        const occurrences = Math.max(1, Number(row.occurrence_count) || 1)
-        const firstSeen = row.first_seen_at || row.timestamp
-        const lastSeen = row.updated_at || row.timestamp
-        const existing = groups.get(row.fingerprint)
-        if (existing) {
-          existing.occurrences += occurrences
-          if (firstSeen < existing.firstSeen) existing.firstSeen = firstSeen
-          if (lastSeen > existing.lastSeen) existing.lastSeen = lastSeen
-        } else {
-          groups.set(row.fingerprint, {
-            fingerprint: row.fingerprint,
-            severity: row.severity as AdminErrorGroup['severity'],
-            category: row.category,
-            operation: row.operation,
-            message: row.message,
-            status: row.status as AdminErrorGroup['status'],
-            firstSeen,
-            lastSeen,
-            occurrences,
-            app: row.app ?? null,
-            release: row.release ?? null,
-            regression: row.regression === 'true',
-            ignored: ignoreList.set.has(row.fingerprint),
-          })
-        }
-      }
-
-      const everyGroup = Array.from(groups.values())
-      const visible = params.showIgnored ? everyGroup : everyGroup.filter((g) => !g.ignored)
-      const all = visible.sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0))
-      const total = all.length
-      const start = (page - 1) * pageSize
-      return {
-        groups: all.slice(start, start + pageSize),
-        total,
-        page,
-        pageSize,
-        totalPages: Math.max(1, Math.ceil(total / pageSize)),
-        ignoredHidden: everyGroup.length - visible.length,
-        ...(ignoreList.ok ? {} : { ignoreListUnavailable: true }),
-      }
+      return await listErrorGroups(params)
     } catch (err) {
       await this.reportFailure('admin.system.error_groups', 'System error groups could not be loaded', err)
-      return { groups: [], total: 0, page, pageSize, totalPages: 1, failed: true }
+      return { groups: [], total: 0, page: 1, pageSize: params.pageSize ?? 25, totalPages: 1, failed: true }
     }
   }
 
@@ -526,43 +332,9 @@ export class SystemService {
   }
 
   /**
-   * Update the status of system error rows matching a fingerprint.
-   *
-   * `updated_at` is deliberately left alone: it is the incident's last-seen time,
-   * which drives the dedup window and the Errors tab, and acknowledging an error is
-   * not an occurrence of it.
-   */
-  public static async updateErrorGroupStatus(fingerprint: string, newStatus: 'new' | 'acknowledged' | 'resolved'): Promise<{ success: boolean; updatedCount: number }> {
-    const supabase = createServiceRoleClient()
-    try {
-      const { data, error } = await supabase
-        .from('system_errors')
-        .update({ status: newStatus })
-        .eq('fingerprint', fingerprint)
-        .select('id')
-
-      if (error) {
-        // Fallback: try matching on id
-        const { data: idData, error: idError } = await supabase
-          .from('system_errors')
-          .update({ status: newStatus })
-          .eq('id', fingerprint)
-          .select('id')
-
-        if (idError) throw new Error(idError.message)
-        return { success: true, updatedCount: idData?.length || 0 }
-      }
-
-      return { success: true, updatedCount: data?.length || 0 }
-    } catch (err) {
-      console.error('[SystemService] updateErrorGroupStatus failed:', err)
-      throw err
-    }
-  }
-
-  /**
-   * Paginated audit log from `admin_audit_logs` with admin/action/target/date
-   * filters. Queries persisted administrative actions recorded via `logAdminAction`.
+   * One page of `admin_audit_logs`, newest first. Text filters match part of the value, and
+   * `action` also matches the plain-language label. `from` and `to` are either instants or
+   * calendar days (YYYY-MM-DD, India time, both days included).
    */
   public static async getAuditLog(params: {
     admin?: string
@@ -572,68 +344,41 @@ export class SystemService {
     to?: string
     page?: number
     pageSize?: number
-    cursor?: string
   }): Promise<AdminAuditLogResult> {
     const supabase = createServiceRoleClient()
     const page = Math.max(1, Number(params.page) || 1)
     const pageSize = Math.min(100, Math.max(1, Number(params.pageSize) || 25))
-    const admin = params.admin?.trim() || null
-    const action = params.action?.trim() || null
-    const target = params.target?.trim() || null
-    const from = params.from || null
-    const to = params.to || null
-    const cursor = params.cursor?.trim() || null
+    const admin = params.admin?.trim()
+    const action = params.action?.trim()
+    const target = params.target?.trim()
 
-    try {
+    const build = () => {
       let query = supabase
         .from('admin_audit_logs')
         .select('id, admin_user_id, admin_email, action, target_resource, target_id, metadata, created_at', {
           count: 'exact',
         })
-      if (admin) query = query.ilike('admin_email', `%${admin}%`)
-      if (action) query = query.ilike('action', `%${action}%`)
-      if (target) {
-        // Sanitize target for PostgREST filter syntax to prevent injection.
-        // Escape single quotes and percent signs used in ILIKE patterns.
-        const sanitized = target.replace(/'/g, "''").replace(/%/g, '\\%')
-        query = query.or(`target_resource.ilike.%${sanitized}%,target_id.ilike.%${sanitized}%`)
+      if (admin) query = query.ilike('admin_email', `%${escapeIlikeTerm(admin)}%`)
+      if (action) {
+        const labelled = auditActionsLabelled(action)
+        const byKey = buildIlikeOrFilter(['action'], action)
+        query = query.or(labelled.length > 0 ? `${byKey},action.in.(${labelled.join(',')})` : byKey)
       }
-      if (from) {
-        // Handle ISO string or bare YYYY-MM-DD date safely
-        const fromIso = from.includes('T') ? from : `${from}T00:00:00.000Z`
-        query = query.gte('created_at', fromIso)
+      if (target) query = query.or(buildIlikeOrFilter(['target_resource', 'target_id'], target))
+      if (params.from) {
+        query = query.gte('created_at', isValidDay(params.from) ? dayBounds(params.from, ADMIN_TIME_ZONE).startIso : params.from)
       }
-      if (to) {
-        const toIso = to.includes('T') ? to : `${to}T23:59:59.999Z`
-        query = query.lte('created_at', toIso)
+      if (params.to) {
+        query = isValidDay(params.to)
+          ? query.lt('created_at', dayBounds(params.to, ADMIN_TIME_ZONE).endIso)
+          : query.lte('created_at', params.to)
       }
 
-      // Stable deterministic ordering with unique ID tie-breaker
-      query = query.order('created_at', { ascending: false }).order('id', { ascending: false })
+      return query.order('created_at', { ascending: false }).order('id', { ascending: false })
+    }
 
-      let isKeyset = false
-      if (cursor) {
-        try {
-          const decoded = Buffer.from(cursor, 'base64').toString('utf-8')
-          const [cursorTs, cursorId] = decoded.split('|')
-          if (cursorTs && cursorId) {
-            query = query.or(`created_at.lt.${cursorTs},and(created_at.eq.${cursorTs},id.lt.${cursorId})`)
-            query = query.limit(pageSize + 1)
-            isKeyset = true
-          }
-        } catch {
-          // If cursor decoding fails, fallback to page-based pagination
-        }
-      }
-
-      if (!isKeyset) {
-        query = query.range((page - 1) * pageSize, page * pageSize - 1)
-      }
-
-      const { data, count, error } = await query
-      if (error) throw new Error(error.message)
-
-      const rawRows = (data || []) as Array<{
+    try {
+      const { rows, total } = await runCountedPage<{
         id: string
         admin_user_id: string | null
         admin_email: string
@@ -642,44 +387,20 @@ export class SystemService {
         target_id: string | null
         metadata: Record<string, unknown> | null
         created_at: string
-      }>
-
-      let nextCursor: string | null = null
-      let rowsToReturn = rawRows
-
-      if (isKeyset) {
-        if (rawRows.length > pageSize) {
-          rowsToReturn = rawRows.slice(0, pageSize)
-          const lastItem = rowsToReturn[rowsToReturn.length - 1]
-          nextCursor = Buffer.from(`${lastItem.created_at}|${lastItem.id}`).toString('base64')
-        }
-      } else {
-        if (rawRows.length === pageSize && count && page * pageSize < count) {
-          const lastItem = rawRows[rawRows.length - 1]
-          nextCursor = Buffer.from(`${lastItem.created_at}|${lastItem.id}`).toString('base64')
-        }
-      }
-
-      const entries: AdminAuditEntry[] = rowsToReturn.map((r) => ({
+      }>(() => build() as unknown as RangeableCountQuery, (page - 1) * pageSize, page * pageSize - 1)
+      const entries: AdminAuditEntry[] = rows.map((r) => ({
         id: String(r.id),
         adminId: r.admin_user_id ? String(r.admin_user_id) : null,
         adminEmail: String(r.admin_email),
         action: String(r.action),
+        label: auditActionLabel(String(r.action)),
         targetResource: String(r.target_resource),
         targetId: r.target_id ? String(r.target_id) : null,
         details: r.metadata && typeof r.metadata === 'object' ? r.metadata : null,
         createdAt: String(r.created_at),
       }))
 
-      const total = count || 0
-      return {
-        entries,
-        total,
-        page,
-        pageSize,
-        totalPages: Math.max(1, Math.ceil(total / pageSize)),
-        nextCursor,
-      }
+      return { entries, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) }
     } catch (err) {
       console.warn('[SystemService] getAuditLog failed:', err)
       await this.reportFailure('admin.system.audit_log', 'Admin audit log could not be loaded', err)
@@ -712,71 +433,82 @@ export class SystemService {
     }
   }
 
-  private static lastSizeAlertSentAt = 0
-
   /**
-   * Fetches database size in bytes using the get_database_size_bytes RPC,
-   * with fallback to null if the RPC is unapplied or fails.
+   * Database size from the `get_database_size_bytes` function, or null when it cannot be
+   * read. Sends the storage alert, at most once a day, when the free plan is filling up.
    */
-  public static async getDatabaseSizeBytes(
+  private static async getDatabaseSizeBytes(
     supabase: ReturnType<typeof createServiceRoleClient>
   ): Promise<number | null> {
     try {
       const { data, error } = await supabase.rpc('get_database_size_bytes')
       if (error || typeof data !== 'number') return null
-
-      const sizeBytes = Number(data)
-      const MAX_FREE_TIER_BYTES = 500 * 1024 * 1024
-      const THRESHOLD_BYTES = 0.7 * MAX_FREE_TIER_BYTES
-
-      if (sizeBytes >= THRESHOLD_BYTES) {
-        await this.maybeSendDatabaseSizeAlert(sizeBytes, MAX_FREE_TIER_BYTES)
-      }
-
-      return sizeBytes
+      if (data >= STORAGE_ALERT_SHARE * FREE_PLAN_BYTES) await this.sendStorageAlert(supabase, data)
+      return data
     } catch {
       return null
     }
   }
 
-  private static async maybeSendDatabaseSizeAlert(sizeBytes: number, maxBytes: number): Promise<void> {
-    const now = Date.now()
-    const ONE_DAY_MS = 24 * 60 * 60 * 1000
-    if (now - this.lastSizeAlertSentAt < ONE_DAY_MS) {
-      return
-    }
-
-    this.lastSizeAlertSentAt = now
-    const usedMb = (sizeBytes / (1024 * 1024)).toFixed(1)
-    const pct = ((sizeBytes / maxBytes) * 100).toFixed(1)
-
+  private static async sendStorageAlert(
+    supabase: ReturnType<typeof createServiceRoleClient>,
+    sizeBytes: number
+  ): Promise<void> {
     try {
+      if (!(await this.claimStorageAlert(supabase))) return
       const { deliverOutOfBandAlert } = await import('@/lib/monitoring/out-of-band-alert')
-      await deliverOutOfBandAlert({
-        incidentId: `db-size-alert-${now}`,
+      const used = ((sizeBytes / FREE_PLAN_BYTES) * 100).toFixed(1)
+      const result = await deliverOutOfBandAlert({
+        incidentId: STORAGE_ALERT_KEY,
         severity: 'critical',
         kind: 'db_size_threshold',
         domain: 'db',
         operation: 'system.database_size_monitor',
-        message: `Database storage at ${usedMb} MB (${pct}% of 500 MB free tier limit). Cleanup or tier upgrade required.`,
-        nextAction: 'Run retention cleanup or upgrade database plan',
+        message: `Database storage is at ${formatMegabytes(sizeBytes)}, ${used}% of the 500 MB free plan.`,
+        nextAction: 'Run the cleanup job, or move to a larger plan.',
         fingerprint: 'db-size-70-percent-alert',
       })
-    } catch (alertErr) {
-      console.warn('[SystemService] Failed to send database size alert:', alertErr)
+      // Nobody was told, so the next look at this page may try again.
+      if (!result.delivered && result.reason === 'failed') await this.stampStorageAlert(supabase, new Date(0)).select('key')
+    } catch (err) {
+      console.warn('[SystemService] Storage alert failed:', err)
     }
+  }
+
+  private static stampStorageAlert(supabase: ReturnType<typeof createServiceRoleClient>, at: Date) {
+    const row = { value: { lastSentAt: at.toISOString() }, updated_at: at.toISOString() }
+    return supabase.from('system_settings').update(row).eq('key', STORAGE_ALERT_KEY)
+  }
+
+  /**
+   * Takes today's turn to send the alert. One conditional update decides, so two servers
+   * looking at the same moment cannot both send; it used to be a variable in each server's
+   * memory, and every new server sent its own.
+   */
+  private static async claimStorageAlert(supabase: ReturnType<typeof createServiceRoleClient>): Promise<boolean> {
+    const now = new Date()
+    const { data, error } = await this.stampStorageAlert(supabase, now)
+      .lt('updated_at', new Date(now.getTime() - DAY_MS).toISOString())
+      .select('key')
+    if (error) return false
+    if (data && data.length > 0) return true
+    // No row to update: either it was sent in the last day, or this is the first time ever.
+    const { error: insertError } = await supabase.from('system_settings').insert({
+      key: STORAGE_ALERT_KEY,
+      value: { lastSentAt: now.toISOString() },
+      updated_at: now.toISOString(),
+    })
+    return !insertError
   }
 
   private static async getBaseTelemetry() {
     const supabase = createServiceRoleClient()
-    const [health, queue, authAvailable, notificationEvents24h, dbSizeBytes] = await Promise.all([
-      AdminConsoleService.getSystemHealth(),
-      AdminConsoleService.getEmailQueueOverview(),
+    const [signals, authAvailable, dbSizeBytes] = await Promise.all([
+      loadOpsSignals(),
       this.checkAuthAvailability(supabase),
-      this.countRecentNotificationEvents(supabase),
       this.getDatabaseSizeBytes(supabase),
     ])
-    return { supabase, health, queue, authAvailable, notificationEvents24h, dbSizeBytes }
+    return { supabase, signals, authAvailable, dbSizeBytes }
   }
 
   /** Whether the Supabase Auth admin API is reachable (drives Auth status). */
@@ -784,26 +516,11 @@ export class SystemService {
     supabase: ReturnType<typeof createServiceRoleClient>
   ): Promise<boolean> {
     try {
-      const { data } = await supabase.auth.admin.listUsers({ perPage: 1 })
-      return Boolean(data?.users)
+      // A failed call still returns `data.users` as an empty list; only `error` tells.
+      const { error } = await supabase.auth.admin.listUsers({ perPage: 1 })
+      return !error
     } catch {
       return false
-    }
-  }
-
-  /** Real activity proxy for the notification platform (no health telemetry). */
-  private static async countRecentNotificationEvents(
-    supabase: ReturnType<typeof createServiceRoleClient>
-  ): Promise<number> {
-    try {
-      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-      const { count } = await supabase
-        .from('notification_events')
-        .select('id', { count: 'exact', head: true })
-        .gte('created_at', since)
-      return count || 0
-    } catch {
-      return 0
     }
   }
 
@@ -832,13 +549,18 @@ export class SystemService {
       const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString()
       const fifteenMinsAgo = new Date(now.getTime() - 15 * 60 * 1000).toISOString()
 
-      const [recentErrors, weekErrors, recentSpikeErrors] = await Promise.all([
-        supabase
-          .from('system_errors')
-          .select('id, timestamp, severity, operation, message, details')
-          .eq('category', 'auth')
-          .gte('timestamp', oneDayAgo)
-          .order('timestamp', { ascending: false }),
+      const [rows, weekErrors, recentSpikeErrors] = await Promise.all([
+        fetchAllRows<AuthErrorRow>(
+          (from, to) =>
+            supabase
+              .from('system_errors')
+              .select('id, timestamp, severity, operation, message, details')
+              .eq('category', 'auth')
+              .gte('timestamp', oneDayAgo)
+              .order('timestamp', { ascending: false })
+              .order('id')
+              .range(from, to) as unknown as PromiseLike<{ data: AuthErrorRow[] | null; error: { message: string } | null }>
+        ),
         supabase
           .from('system_errors')
           .select('id', { count: 'exact', head: true })
@@ -853,17 +575,8 @@ export class SystemService {
       ])
 
       // supabase-js returns a failed query instead of throwing it.
-      const queryError = recentErrors.error || weekErrors.error || recentSpikeErrors.error
+      const queryError = weekErrors.error || recentSpikeErrors.error
       if (queryError) throw new Error(queryError.message || 'auth telemetry query failed')
-
-      const rows = (recentErrors.data || []) as unknown as Array<{
-        id: string
-        timestamp: string
-        severity: string
-        operation: string
-        message: string
-        details?: Record<string, unknown>
-      }>
 
       const categoryMap = new Map<string, number>()
       let providerFailures24h = 0
@@ -898,7 +611,7 @@ export class SystemService {
       return {
         status,
         failures24h: rows.length,
-        failures7d: weekErrors.count || rows.length,
+        failures7d: weekErrors.count ?? rows.length,
         providerFailures24h,
         networkFailures24h,
         isSpikeDetected,
@@ -919,96 +632,57 @@ export class SystemService {
     }
   }
 
-  /** Recent `system_errors` rows for a set of categories (service detail). */
+  /** The ten newest `system_errors` rows in the given categories. */
   private static async fetchRecentErrors(
     supabase: ReturnType<typeof createServiceRoleClient>,
-    categories: string[],
-    limit: number
-  ): Promise<AdminSystemRecentError[]> {
-    try {
-      const { data, error } = await supabase
-        .from('system_errors')
-        .select('id, timestamp, severity, operation, message')
-        .in('category', categories)
-        .order('timestamp', { ascending: false })
-        .limit(limit)
-      if (error) throw new Error(error.message)
-      return ((data || []) as unknown as Array<{
-        id: string
-        timestamp: string
-        severity: string
-        operation: string
-        message: string
-      }>).map((r) => ({
-        id: String(r.id),
-        timestamp: String(r.timestamp),
-        severity: String(r.severity),
-        operation: String(r.operation),
-        message: String(r.message),
-      }))
-    } catch {
-      return []
+    categories: readonly string[]
+  ): Promise<RecentErrors> {
+    const { data, error } = await supabase
+      .from('system_errors')
+      .select('id, timestamp, severity, operation, message')
+      .in('category', [...categories])
+      .order('timestamp', { ascending: false })
+      .order('id')
+      .limit(10)
+    if (error) {
+      console.warn('[SystemService] Recent errors could not be read:', error.message)
+      return { recentErrors: [], recentErrorsFailed: true }
     }
+    return { recentErrors: (data ?? []) as unknown as AdminSystemRecentError[] }
   }
 
-  /** External platform integration status from environment key presence and live health. */
-  private static getIntegrationStatus(dbHealthy: boolean) {
+  /** External services the console depends on. Only the database is checked live. */
+  private static getIntegrationStatus(databaseReachable: boolean): AdminSystemIntegration[] {
     const hasResendKey = Boolean(process.env.RESEND_API_KEY)
     // Admin split: run-now calls the learner site's cron routes, which needs both values.
-    const hasCronSecret = Boolean(process.env.CRON_SECRET) && Boolean(process.env.LEARNER_SITE_URL)
-    const hasVercelToken = Boolean(process.env.VERCEL_API_TOKEN)
-    const hasSupabaseMgmt = Boolean(process.env.SUPABASE_MANAGEMENT_API_KEY)
+    const canRunJobs = Boolean(process.env.CRON_SECRET) && Boolean(process.env.LEARNER_SITE_URL)
 
     return [
       {
         id: 'database',
-        name: 'Supabase PostgreSQL Database',
-        description: dbHealthy
-          ? 'Live SQL ping latency query'
-          : 'Database unreachable — live ping failed',
+        name: 'Supabase database',
+        description: databaseReachable ? 'Answered a live check' : 'Did not answer a live check',
         configured: true,
         monitored: true,
-        healthy: dbHealthy,
+        healthy: databaseReachable,
       },
       {
         id: 'resend',
-        name: 'Resend Transactional Email REST API',
-        description: hasResendKey
-          ? 'RESEND_API_KEY present — outbound error logger instrumented'
-          : 'Requires RESEND_API_KEY in environment',
+        name: 'Resend',
+        description: hasResendKey ? 'The API key is set' : 'Set RESEND_API_KEY to send email through Resend',
         configured: hasResendKey,
         monitored: false,
         healthy: hasResendKey,
       },
       {
         id: 'cron',
-        name: 'GitHub Actions Cron Scheduler',
-        description: hasCronSecret
-          ? 'CRON_SECRET and LEARNER_SITE_URL present: run-now can call the learner cron routes'
-          : 'Requires CRON_SECRET and LEARNER_SITE_URL in the admin environment',
-        configured: hasCronSecret,
+        name: 'Scheduled jobs',
+        description: canRunJobs
+          ? 'Jobs can be run by hand from this console'
+          : 'Set CRON_SECRET and LEARNER_SITE_URL to run jobs from this console',
+        configured: canRunJobs,
         monitored: false,
-        healthy: hasCronSecret,
-      },
-      {
-        id: 'vercel',
-        name: 'Vercel Deployment Platform',
-        description: hasVercelToken
-          ? 'VERCEL_API_TOKEN present'
-          : 'Requires VERCEL_API_TOKEN for Vercel REST telemetry',
-        configured: hasVercelToken,
-        monitored: false,
-        healthy: hasVercelToken,
-      },
-      {
-        id: 'supabase-mgmt',
-        name: 'Supabase Management API',
-        description: hasSupabaseMgmt
-          ? 'SUPABASE_MANAGEMENT_API_KEY present'
-          : 'Requires SUPABASE_MANAGEMENT_API_KEY',
-        configured: hasSupabaseMgmt,
-        monitored: false,
-        healthy: hasSupabaseMgmt,
+        healthy: canRunJobs,
       },
     ]
   }

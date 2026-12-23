@@ -37,7 +37,8 @@
   --color-primary-foreground:#FFFFFF;
   --color-accent:            #D98B24;
   --color-accent-foreground: #211204;
-  --color-focus:             #2F80ED;
+  /* One focus colour for the whole console: 5.5:1 on white. */
+  --color-focus:             #017857;
 
   /* Semantic Palette */
   --color-success:           #15803D;
@@ -69,24 +70,12 @@
   --color-skill-leadership:  #D97706;
   --color-skill-technical:   #475569;
 
-  /* Shadows (Sprint 1 §9) */
-  --shadow-xs:               0 1px 2px rgba(23,26,23,.06);
-  --shadow-sm:               0 4px 12px rgba(23,26,23,.08);
-  --shadow-md:               0 12px 32px rgba(23,26,23,.12);
-  --shadow-glow-primary:     0 0 0 4px rgba(31,107,78,.14);
-  --shadow-glow-accent:      0 0 24px rgba(217,139,36,.22);
-
   /* Motion (Sprint 1 §12) */
   --duration-fast:           120ms;
   --duration-standard:       180ms;
   --duration-complex:        240ms;
-  --ease-out:                cubic-bezier(0, 0, 0.2, 1);
+  --ease-out:                cubic-bezier(0.23, 1, 0.32, 1);
 
-  /* Z-Index */
-  --z-nav:     50;
-  --z-popover: 60;
-  --z-dialog:  70;
-  --z-toast:   80;
   --background:        #F8F6F0;
   --foreground:        #171A17;
   --card:              #FFFFFF;
@@ -105,7 +94,7 @@
   --destructive-foreground: #FFFFFF;
   --border:            #DED8CB;
   --input:             #DED8CB;
-  --ring:              #2F80ED;
+  --ring:              #017857;
   --radius:            0.625rem;
   --sidebar:           #F8F6F0;
   --sidebar-foreground:#171A17;
@@ -114,13 +103,19 @@
   --sidebar-accent:    #F2EFE7;
   --sidebar-accent-foreground:#171A17;
   --sidebar-border:    #DED8CB;
-  --sidebar-ring:      #2F80ED;
+  --sidebar-ring:      #017857;
 }
 
 /* ─── Admin Panel Brand Tokens ───────────────────────────────────────────────
    Clean, modern Prodily SaaS palette scoped to the Admin Panel shell (.admin-console).
    Aligns directly with the core Prodily identity: clean light canvas (#F8FAFC / #FFFFFF),
-   crisp neutral borders (#E2E8F0), slate typography (#0F172A), and Prodily green (#019E75).
+   crisp neutral borders (#E2E8F0), slate typography (#0F172A), and Prodily green.
+   Every tone is three tokens: the text colour, an opaque `-soft` fill and a `-border`.
+   Each text colour measures at least 4.7:1 on white and on its own soft fill (WCAG AA).
+   The soft fills are opaque so a warning looks amber on any surface; an alpha tint of the
+   text colour turned grey, more so when a page diluted it again with `/40`.
+   The brand green #019E75 is 3.4:1, so it is `--admin-brand`, for the logo and decoration
+   only; buttons, links and text use the darker `--admin-accent`.
    Also set on :root: this host only serves the admin console, and popups that portal
    to <body> (search, AdminModal) would otherwise lose every --admin-* value and render
    with a transparent background.
@@ -134,27 +129,69 @@
   --admin-surface-raised:   #F1F5F9;
   --admin-border:           #E2E8F0;
   --admin-border-strong:    #CBD5E1;
+  /* Outline of form controls and the off state of a switch need 3:1 on white. */
+  --admin-control:          #8291A7;
+
+  /* Height of the header bar without the notch. Sticky table headers stop under it. */
+  --admin-header-height:    3.5rem;
+
+  /* Sidebar: rows, group headings and the space between groups. */
+  --admin-nav-row:          2.25rem;
+  --admin-nav-heading:      1.75rem;
+  --admin-nav-gap:          0.75rem;
 
   /* Text */
   --admin-fg:               #0F172A;
   --admin-fg-muted:         #475569;
-  --admin-fg-subtle:        #94A3B8;
+  --admin-fg-subtle:        #5B6A80;
 
   /* Accent (Prodily brand green) */
-  --admin-accent:           #019E75;
+  --admin-brand:            #019E75;
+  --admin-accent:           #017857;
   --admin-accent-fg:        #FFFFFF;
-  --admin-accent-soft:      rgba(1, 158, 117, 0.08);
+  --admin-accent-soft:      #E3F3EE;
+  --admin-accent-border:    #A9D8CA;
 
   /* Semantic */
-  --admin-success:          #16A34A;
-  --admin-success-soft:     rgba(22, 163, 74, 0.1);
-  --admin-warning:          #D97706;
-  --admin-warning-soft:     rgba(217, 119, 6, 0.1);
-  --admin-danger:           #DC2626;
-  --admin-danger-soft:      rgba(220, 38, 38, 0.1);
-  --admin-info:             #2563EB;
-  --admin-info-soft:        rgba(37, 99, 235, 0.1);
+  --admin-success:          #137237;
+  --admin-success-soft:     #E4F5EA;
+  --admin-success-border:   #ABDCBC;
+  --admin-warning:          #A34A07;
+  --admin-warning-soft:     #FEF2DC;
+  --admin-warning-border:   #F3CE94;
+  --admin-danger:           #B91C1C;
+  --admin-danger-soft:      #FDEAEA;
+  --admin-danger-border:    #F2B8B8;
+  --admin-info:             #1D4ED8;
+  --admin-info-soft:        #E8EFFE;
+  --admin-info-border:      #B5CBFA;
   --admin-neutral:          #64748B;
+  --admin-neutral-soft:     #EEF2F7;
+  --admin-neutral-border:   #CBD5E1;
+}
+
+@media (min-width: 48rem) {
+  :root,
+  .admin-console {
+    --admin-header-height: 4rem;
+  }
+}
+
+/* A laptop-height window: every section still fits without scrolling. */
+@media (max-height: 51.25rem) {
+  .admin-console {
+    --admin-nav-row: 2.125rem;
+    --admin-nav-heading: 1.5rem;
+    --admin-nav-gap: 0.375rem;
+  }
+}
+
+/* The sidebar on a touch tablet. */
+@media (pointer: coarse) {
+  .admin-console {
+    --admin-nav-row: 2.5rem;
+    --admin-nav-heading: 2rem;
+  }
 }
 
 /* ─── Tailwind v4 Theme ──────────────────────────────────────────────────────
@@ -177,21 +214,30 @@
   --color-admin-surface-raised:  var(--admin-surface-raised);
   --color-admin-border:          var(--admin-border);
   --color-admin-border-strong:   var(--admin-border-strong);
+  --color-admin-control:         var(--admin-control);
   --color-admin-fg:              var(--admin-fg);
   --color-admin-fg-muted:        var(--admin-fg-muted);
   --color-admin-fg-subtle:       var(--admin-fg-subtle);
+  --color-admin-brand:           var(--admin-brand);
   --color-admin-accent:          var(--admin-accent);
   --color-admin-accent-fg:       var(--admin-accent-fg);
   --color-admin-accent-soft:     var(--admin-accent-soft);
+  --color-admin-accent-border:   var(--admin-accent-border);
   --color-admin-success:         var(--admin-success);
   --color-admin-success-soft:    var(--admin-success-soft);
+  --color-admin-success-border:  var(--admin-success-border);
   --color-admin-warning:         var(--admin-warning);
   --color-admin-warning-soft:    var(--admin-warning-soft);
+  --color-admin-warning-border:  var(--admin-warning-border);
   --color-admin-danger:          var(--admin-danger);
   --color-admin-danger-soft:     var(--admin-danger-soft);
+  --color-admin-danger-border:   var(--admin-danger-border);
   --color-admin-info:            var(--admin-info);
   --color-admin-info-soft:       var(--admin-info-soft);
+  --color-admin-info-border:     var(--admin-info-border);
   --color-admin-neutral:         var(--admin-neutral);
+  --color-admin-neutral-soft:    var(--admin-neutral-soft);
+  --color-admin-neutral-border:  var(--admin-neutral-border);
 
   /* Colors — Core */
   --color-background:        var(--color-background);
@@ -230,23 +276,31 @@
   --color-skill-leadership:  var(--color-skill-leadership);
   --color-skill-technical:   var(--color-skill-technical);
 
-  /* Border Radius (Sprint 1 §8) */
+  /* Corner radius: one scale, by role.
+     sm badges and keys, md menu items and inner segments, lg buttons and fields,
+     xl cards and tables, 2xl dialogs, drawers and popovers. */
   --radius-xs:   4px;
   --radius-sm:   6px;
   --radius-md:   8px;
-  --radius-lg:   12px;
-  --radius-xl:   16px;
+  --radius-lg:   10px;
+  --radius-xl:   14px;
+  --radius-2xl:  18px;
   --radius-full: 9999px;
 
-  /* Shadows */
-  --shadow-xs:           var(--shadow-xs);
-  --shadow-sm:           var(--shadow-sm);
-  --shadow-md:           var(--shadow-md);
-  --shadow-glow-primary: var(--shadow-glow-primary);
-  --shadow-glow-accent:  var(--shadow-glow-accent);
-  /* Marketing depth (homepage round 2): primary-tinted, defined per mode below */
-  --shadow-tinted:       var(--shadow-tinted);
-  --shadow-tinted-lg:    var(--shadow-tinted-lg);
+  /* Elevation: three steps. `card` rests on the page, `popover` floats over it (menus,
+     toasts), `overlay` sits above a backdrop (dialogs, drawers). The numbered Tailwind
+     names point at the same three, so older cards written with shadow-xl stay flat too. */
+  --shadow-card:    0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-popover: 0 2px 6px rgb(15 23 42 / 0.06), 0 12px 28px -6px rgb(15 23 42 / 0.16);
+  --shadow-overlay: 0 4px 12px rgb(15 23 42 / 0.08), 0 24px 56px -12px rgb(15 23 42 / 0.28);
+  --shadow-xs:      0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-sm:      0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-md:      0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-lg:      0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-xl:      0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-2xl:     0 4px 12px rgb(15 23 42 / 0.08), 0 24px 56px -12px rgb(15 23 42 / 0.28);
+  /* Used by the shared button component. */
+  --shadow-glow-accent: 0 0 24px rgb(217 139 36 / 0.22);
 
   /* Typography Scale (Sprint 1 §5) */
   --text-display-xl: 3.5rem;    /* 56px */
@@ -303,9 +357,6 @@
   --color-popover:        var(--popover);
   --color-card-foreground:        var(--card-foreground);
   --color-card:        var(--card);
-  --radius-2xl:        calc(var(--radius) * 1.8);
-  --radius-3xl:        calc(var(--radius) * 2.2);
-  --radius-4xl:        calc(var(--radius) * 2.6);
 }
 
 /* ─── Base Styles ────────────────────────────────────────────────────────────
@@ -328,22 +379,39 @@ html {
   }
 }
 
+/* The admin canvas, so the area behind a phone's overscroll matches the page. */
 body {
-  background-color: var(--color-background);
-  color: var(--color-foreground);
+  background-color: var(--admin-bg);
+  color: var(--admin-fg);
   font-family: var(--font-sans, system-ui, sans-serif);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 /* ─── Focus Styles ───────────────────────────────────────────────────────────
-   Visible focus rings using the Sprint 1 focus token.
-   Applied via focus-visible (keyboard only — not on mouse click).
+   Visible focus rings using the focus token, keyboard focus only. Unlayered on purpose:
+   a component cannot switch it off with `outline-none`.
 ---------------------------------------------------------------------------- */
 
 :focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+/* Fields sit close to their label and hint, so their ring hugs the border. */
+:is(input, select, textarea):focus-visible {
+  outline-offset: 0;
+}
+
+/* Rows and tabs fill a box that clips what is outside it, so their ring goes inside. */
+.focus-inset:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A dialog, or the page after "Skip to content", takes focus itself but is not a control.
+   The quick search field always has focus while it is open, and its caret shows it. */
+:is([role='dialog'], [role='alertdialog'], main, .quick-search-field):focus-visible {
+  outline: none;
 }
 
 /* ─── Selection ──────────────────────────────────────────────────────────────*/
@@ -361,56 +429,39 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--color-surface-muted);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border-strong);
+  background: var(--admin-border-strong);
   border-radius: var(--radius-full);
 }
 
-/* ─── Utility: Screen-reader only ────────────────────────────────────────────
-   Elements marked .sr-only are visually hidden but readable by screen readers.
----------------------------------------------------------------------------- */
+/* Fades the end of a scroller that has more to show: sideways, or down with scroll-edges-y.
+   `useScrollEdges` sets the attributes. */
+@utility scroll-edges {
+  --edge-direction: to right;
+  --edge-start: 0px;
+  --edge-end: 0px;
+  mask-image: linear-gradient(
+    var(--edge-direction),
+    transparent,
+    #000 var(--edge-start),
+    #000 calc(100% - var(--edge-end)),
+    transparent
+  );
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border-width: 0;
+  &[data-more-start] {
+    --edge-start: 2.5rem;
+  }
+
+  &[data-more-end] {
+    --edge-end: 2.5rem;
+  }
 }
 
-.sr-only:focus,
-.sr-only:focus-within {
-  position: static;
-  width: auto;
-  height: auto;
-  padding: inherit;
-  margin: inherit;
-  overflow: visible;
-  clip: auto;
-  white-space: normal;
-}
-
-@utility perspective-1000 {
-  perspective: 1000px;
-}
-
-@utility transform-style-3d {
-  transform-style: preserve-3d;
-}
-
-@utility backface-hidden {
-  backface-visibility: hidden;
-}
-
-@utility rotate-y-180 {
-  transform: rotateY(180deg);
+@utility scroll-edges-y {
+  --edge-direction: to bottom;
 }
 
 /*---break---
@@ -425,24 +476,6 @@ body {
   html {
     @apply font-sans;
   }
-}
-/* ── Mermaid Static SVG Rendering ─────────────────────────────────────────── */
-.mermaid-static-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  margin: 0 auto;
-  overflow: visible;
-}
-
-.mermaid-static-svg foreignObject {
-  overflow: visible;
-}
-
-.mermaid-diagram-wrapper {
-  width: 100%;
-  overflow-x: auto;
-  padding: 1rem 0;
 }
 
 /* Prodily Print & PDF Export Styles */
@@ -459,12 +492,12 @@ body {
     print-color-adjust: exact !important;
   }
 
-  /* Hide all page chrome by default — only the certificate prints */
-  body * {
+  /* On a page with a certificate only the certificate prints. Other pages print as they are. */
+  body:has(.certificate-print-container) * {
     visibility: hidden;
   }
-  .certificate-print-container,
-  .certificate-print-container * {
+  body .certificate-print-container,
+  body .certificate-print-container * {
     visibility: visible;
   }
   .certificate-print-container {
@@ -478,12 +511,8 @@ body {
     page-break-inside: avoid;
   }
 
-  .no-print,
-  .no-print-area {
+  .no-print {
     display: none !important;
-  }
-  .print-only {
-    display: block !important;
   }
 }
 
@@ -500,13 +529,13 @@ body {
 }
 
 
-/* Admin console: no motion at all when the user asks for reduced motion.
-   Covers skeleton pulses, spinners, the alert counter and every transition. */
+/* No motion at all when the user asks for reduced motion. This host only serves the admin
+   console, so the rule covers the whole page: dialogs, drawers and toasts render in a portal
+   outside .admin-console and kept animating when it was scoped to that class. */
 @media (prefers-reduced-motion: reduce) {
-  .admin-console,
-  .admin-console *,
-  .admin-console *::before,
-  .admin-console *::after {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
     transition: none !important;
   }
@@ -526,7 +555,7 @@ body {
     max-width: none;
     max-height: 92dvh;
     margin: 0;
-    border-radius: 1.5rem 1.5rem 0 0;
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
     border-bottom-width: 0;
   }
   .admin-sheet-pad {
