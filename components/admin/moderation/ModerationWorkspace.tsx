@@ -21,16 +21,22 @@ import {
 } from '@/components/admin/moderation/moderation-status'
 import { PortfolioKpis } from '@/components/admin/moderation/PortfolioKpis'
 import { PortfoliosView } from '@/components/admin/moderation/PortfoliosView'
+import { useReviewDrafts } from '@/components/admin/moderation/use-review-drafts'
 import { FellowRequestsView } from '@/components/admin/users/FellowRequestsView'
-import type { AdminCapstoneListRow, AdminCapstoneRow, AdminPortfolioRow } from '@/lib/admin/achievements-aggregation'
 import type { TestimonialItem } from '@/lib/admin/feedback-service'
 import type { AdminFellowRequestItem } from '@/lib/admin/fellow-request-service'
-import type { AdminPortfolioCounts, ModerationPage } from '@/lib/admin/moderation-service'
+import type {
+  AdminPortfolioCounts,
+  ModerationCapstoneListRow,
+  ModerationCapstoneRow,
+  ModerationPage,
+  ModerationPortfolioRow,
+} from '@/lib/admin/moderation-service'
 
 /** The capstone the address asks for. The list rows carry no essay, so it is read on its own. */
 export interface OpenCapstone {
   id: string | null
-  capstone: AdminCapstoneRow | null
+  capstone: ModerationCapstoneRow | null
   failed: boolean
 }
 
@@ -38,10 +44,10 @@ export interface OpenCapstone {
 export type ModerationListData =
   | { tab: 'testimonials'; list: ModerationPage<TestimonialItem> }
   | { tab: 'feedback'; list: ModerationPage<AdminFeedbackItem> }
-  | { tab: 'capstones'; list: ModerationPage<AdminCapstoneListRow>; open: OpenCapstone }
+  | { tab: 'capstones'; list: ModerationPage<ModerationCapstoneListRow>; open: OpenCapstone }
   | {
       tab: 'portfolios'
-      list: ModerationPage<AdminPortfolioRow> & { counts: AdminPortfolioCounts }
+      list: ModerationPage<ModerationPortfolioRow> & { counts: AdminPortfolioCounts }
       /** Everyone who signed up, to say how many have no public portfolio. Null when unread. */
       totalUsers: number | null
     }
@@ -90,6 +96,10 @@ export function ModerationWorkspace({ data, waiting }: { data: ModerationListDat
   // Opening a capstone does not change the list, so its rows stay as they are.
   const listIsLoading = isPending && (data.tab !== 'capstones' || data.open.id === openCapstoneId)
   const { list } = data
+  const drafts = useReviewDrafts(
+    openCapstoneId,
+    data.tab === 'capstones' && data.open.id === openCapstoneId ? data.open.capstone : null
+  )
 
   // Each list has its own filters, so a tab starts clean.
   const openTab = (next: ModerationTab) =>
@@ -115,7 +125,12 @@ export function ModerationWorkspace({ data, waiting }: { data: ModerationListDat
           count: waiting[id],
         }))}
         active={tab}
-        onChange={openTab}
+        onChange={(next) =>
+          drafts.askBefore(
+            () => openTab(next),
+            () => next !== tab
+          )
+        }
       />
 
       <AdminTabPanel idBase="moderation" id={tab} className="space-y-4">
@@ -173,6 +188,7 @@ export function ModerationWorkspace({ data, waiting }: { data: ModerationListDat
                 capstones={list.failed ? null : data.list.items}
                 openId={openCapstoneId}
                 open={data.open}
+                drafts={drafts}
                 onOpen={(id) => setParams({ capstone: id })}
                 // The next one takes the place of this one, so Back returns to the list.
                 onNext={(id) => setParams({ capstone: id }, 'replace')}
@@ -194,6 +210,7 @@ export function ModerationWorkspace({ data, waiting }: { data: ModerationListDat
           </>
         )}
       </AdminTabPanel>
+      {drafts.question}
     </AdminPageShell>
   )
 }

@@ -117,14 +117,19 @@ const FEEDBACK_SOURCES: Record<string, string> = {
 /** Where the learner was when they were asked. */
 export const feedbackSource = (key: string) => FEEDBACK_SOURCES[key] ?? humanizeKey(key)
 
+/** In place of a name, an email or an account that could not be read. It says nothing about them. */
+export const NAME_UNKNOWN = 'Name could not be loaded'
+export const EMAIL_UNKNOWN = 'Email could not be loaded'
+
+/** The learner replaced the version a review was written for. */
+export const newerVersionText = (submittedAt: string) => ({
+  title: 'The learner sent a newer version',
+  description: `It arrived on ${formatDate(submittedAt)} and is shown here now. Read it, then decide. What you filled in is still here. It was not sent.`,
+})
+
 /** Why a review was not saved, from what the server says the capstone is now. */
 export function capstoneConflictText(current: CapstoneNow | undefined): { title: string; description: string } {
-  if (current?.status === 'submitted') {
-    return {
-      title: 'The learner sent a newer version',
-      description: `It arrived on ${formatDate(current.submittedAt)} and is shown here now. Read it, then decide. Your review was not saved.`,
-    }
-  }
+  if (current?.status === 'submitted') return newerVersionText(current.submittedAt)
   if (current?.status === 'reviewed') {
     const when = current.reviewedAt ? ` on ${formatDate(current.reviewedAt)}` : ''
     return {

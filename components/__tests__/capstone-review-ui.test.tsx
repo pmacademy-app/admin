@@ -12,12 +12,14 @@ const toast = vi.fn()
 const apiPost = vi.fn()
 const handlers = { onOpen: vi.fn(), onNext: vi.fn(), onClose: vi.fn(), refresh: vi.fn() }
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 vi.mock('@/components/admin/shell/admin-toast', () => ({ useAdminToast: () => ({ toast }) }))
 vi.mock('@/lib/api/client', () => ({ apiPost: (...args: unknown[]) => apiPost(...args) }))
 
 import { capstoneStatus } from '@/components/admin/moderation/moderation-status'
 import { CapstonesView } from '@/components/admin/moderation/CapstonesView'
+import { useReviewDrafts } from '@/components/admin/moderation/use-review-drafts'
 import { getCapstoneDefinition } from '@/config/capstones'
 import type { AdminCapstoneRow } from '@/lib/admin/achievements-aggregation'
 
@@ -28,10 +30,16 @@ const saved = (over = {}) => ({
   data: { success: true, isPublic: true, feedbackStored: true, learnerCachePurged: true, ...over },
 })
 
+/** The moderation page keeps the reviews that are not sent yet. */
+function View(props: Omit<React.ComponentProps<typeof CapstonesView>, 'drafts'>) {
+  const drafts = useReviewDrafts(props.openId, props.open.capstone)
+  return <CapstonesView {...props} drafts={drafts} />
+}
+
 /** The list with one capstone open, as the server answers for `?capstone=<id>`. */
 const show = (list: AdminCapstoneRow[], opened: AdminCapstoneRow | null, over = {}) =>
   render(
-    <CapstonesView
+    <View
       capstones={list}
       status="submitted"
       openId={opened?.id ?? null}
@@ -77,7 +85,7 @@ describe('capstone review', () => {
 
   it('says what is missing instead of sending a half review', async () => {
     await show([capstone('a')], capstone('a'))
-    await click(button('Approve and publish'))
+    await click(button('Approve'))
     expect(apiPost).not.toHaveBeenCalled()
     expect(all('fieldset').every((el) => el.textContent?.includes('Choose a score.'))).toBe(true)
     expect((document.activeElement as HTMLInputElement).name).toBe(`score-${requirements[0].id}`)
@@ -93,7 +101,7 @@ describe('capstone review', () => {
     const list = [capstone('a'), capstone('done', { status: 'reviewed' }), capstone('b')]
     await show(list, list[0])
     await scoreEverything(3)
-    await click(button('Approve and publish'))
+    await click(button('Approve'))
 
     expect(apiPost).toHaveBeenCalledWith('/api/admin/capstones/a/review', {
       action: 'approve',
@@ -115,7 +123,7 @@ describe('capstone review', () => {
   it('stays on the last one and shows the outcome, with nothing left to review', async () => {
     await show([capstone('a')], capstone('a'))
     await scoreEverything()
-    await click(button('Approve and publish'))
+    await click(button('Approve'))
     expect(handlers.onNext).not.toHaveBeenCalled()
     expect(handlers.refresh).toHaveBeenCalledTimes(1)
 
@@ -124,7 +132,7 @@ describe('capstone review', () => {
     expect(drawer().textContent).toContain('Reviewed on 1 Feb 2026')
     // Approved, but no public page: the learner's portfolio is private.
     expect(drawer().textContent).toContain('their portfolio is private')
-    expect(all('button').map((el) => el.textContent)).not.toContain('Approve and publish')
+    expect(all('button').map((el) => el.textContent)).not.toContain('Approve')
   })
 
   it('says when the scores and feedback were not stored, without calling it a failure', async () => {
@@ -132,7 +140,7 @@ describe('capstone review', () => {
     const list = [capstone('a'), capstone('b')]
     await show(list, list[0])
     await scoreEverything()
-    await click(button('Approve and publish'))
+    await click(button('Approve'))
     await show([list[1]], list[1])
 
     // Still readable while the next capstone is on screen.
@@ -165,7 +173,7 @@ describe('capstone review', () => {
     await show([capstone('a')], capstone('a'))
     await scoreEverything()
     await writeFeedback('Good start.')
-    await click(button('Approve and publish'))
+    await click(button('Approve'))
     expect(toast).not.toHaveBeenCalled()
     expect(handlers.refresh).toHaveBeenCalledTimes(1)
 
@@ -175,7 +183,7 @@ describe('capstone review', () => {
     expect(one<HTMLTextAreaElement>('textarea').value).toBe('Good start.')
 
     apiPost.mockResolvedValue(saved())
-    await click(button('Approve and publish'))
+    await click(button('Approve'))
     expect(apiPost.mock.calls[1][1].expectedSubmittedAt).toBe('2026-01-05T00:00:00Z')
   })
 
@@ -197,7 +205,7 @@ describe('capstone review', () => {
     })
     await show([capstone('a'), capstone('b')], capstone('a'))
     await scoreEverything()
-    await click(button('Approve and publish'))
+    await click(button('Approve'))
     expect(one('[role="alert"]').textContent).toContain('This was already reviewed on 3 Jan 2026')
     expect(one('[role="alert"]').textContent).toContain('kept private')
 

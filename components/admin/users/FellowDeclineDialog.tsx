@@ -4,6 +4,7 @@ import React, { useState } from 'react'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminTextarea } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
+import { isOutOfDate } from '@/components/admin/moderation/use-row-action'
 import type { ApiResult } from '@/lib/api/client'
 import type { AdminFellowRequestItem } from '@/lib/admin/fellow-request-service'
 
@@ -37,8 +38,7 @@ export function FellowDeclineDialog({ request, onClose, onDecline }: FellowDecli
         if (!request) return
         const result = await onDecline(request, reason.trim())
         // Someone else decided first, or the request is gone: the list shows how it stands now.
-        const isSettled = !result.ok && (result.error.status === 404 || result.error.status === 409)
-        return isSettled ? undefined : result
+        return isOutOfDate(result) ? undefined : result
       }}
     >
       <AdminField label="Reason" hint="Optional. They read this in their notification.">

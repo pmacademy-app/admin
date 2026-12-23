@@ -19,12 +19,14 @@ interface FeedbackDrawerProps {
 }
 
 export function FeedbackDrawer({ item, isSaving, onSetStatus, onClose }: FeedbackDrawerProps) {
+  // After a failed lookup the account can still be there.
+  const mayHaveAccount = item && item.userId && (item.userExists || item.authorLookupFailed)
   return (
     <AdminDrawer
       open={item !== null}
       onOpenChange={(open) => !open && onClose()}
-      title={item ? `Feedback from ${item.authorName}` : 'Feedback'}
-      description={item && feedbackSender(item)}
+      title={item && !item.authorLookupFailed ? `Feedback from ${item.authorName}` : 'Feedback'}
+      description={item && (item.authorLookupFailed ? 'Name and email could not be loaded' : feedbackSender(item))}
     >
       {item && (
         <>
@@ -59,9 +61,9 @@ export function FeedbackDrawer({ item, isSaving, onSetStatus, onClose }: Feedbac
             </FactList>
           </section>
 
-          {(item.authorEmail || (item.userId && item.userExists)) && (
+          {(item.authorEmail || mayHaveAccount) && (
             <div className="flex flex-wrap gap-2 border-t border-admin-border pt-4">
-              {item.userId && item.userExists && (
+              {item.userId && mayHaveAccount && (
                 <Link
                   href={`/admin/users?userId=${encodeURIComponent(item.userId)}`}
                   className={adminButtonClass({ size: 'sm' })}

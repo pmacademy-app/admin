@@ -5,20 +5,23 @@ import { ExternalLink } from 'lucide-react'
 import { adminButtonClass } from '@/components/admin/ui/AdminButton'
 import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import { capstoneReach } from '@/components/admin/moderation/capstone-visibility'
 import { CapstoneReviewDrawer } from '@/components/admin/moderation/CapstoneReviewDrawer'
 import type { OpenCapstone } from '@/components/admin/moderation/ModerationWorkspace'
-import { capstoneStatus, capstoneWait } from '@/components/admin/moderation/moderation-status'
-import type { AdminCapstoneListRow } from '@/lib/admin/achievements-aggregation'
+import { capstoneStatus, capstoneWait, NAME_UNKNOWN } from '@/components/admin/moderation/moderation-status'
+import type { ReviewDrafts } from '@/components/admin/moderation/use-review-drafts'
 import { formatDate, formatNumber } from '@/lib/admin/format'
+import type { ModerationCapstoneListRow } from '@/lib/admin/moderation-service'
 import { learnerUrl } from '@/lib/learner-url'
 
 interface CapstonesViewProps {
   /** One page, the longest wait first. Null when the list could not be read. */
-  capstones: AdminCapstoneListRow[] | null
+  capstones: ModerationCapstoneListRow[] | null
   status: string
   /** The capstone in the address, which the server may still be reading. */
   openId: string | null
   open: OpenCapstone
+  drafts: ReviewDrafts
   onOpen: (id: string) => void
   onNext: (id: string) => void
   onClose: () => void
@@ -26,7 +29,7 @@ interface CapstonesViewProps {
   refresh: () => void
 }
 
-const COLUMNS: Column<AdminCapstoneListRow>[] = [
+const COLUMNS: Column<ModerationCapstoneListRow>[] = [
   {
     header: 'Capstone',
     cell: (c) => (
@@ -36,10 +39,25 @@ const COLUMNS: Column<AdminCapstoneListRow>[] = [
       </div>
     ),
   },
-  { header: 'Learner', cell: (c) => <span className="text-admin-fg">{c.learnerName}</span> },
+  {
+    header: 'Learner',
+    cell: (c) =>
+      c.learnerLookupFailed ? (
+        <span className="text-admin-fg-muted">{NAME_UNKNOWN}</span>
+      ) : (
+        <span className="text-admin-fg">{c.learnerName}</span>
+      ),
+  },
   {
     header: 'Status',
-    cell: (c) => <AdminStatusBadge status={c.status} {...capstoneStatus(c)} />,
+    cell: (c) => (
+      <>
+        <AdminStatusBadge status={c.status} {...capstoneStatus(c)} />
+        {c.status === 'submitted' && capstoneReach(c).isLive && (
+          <p className="mt-1 text-xs text-admin-fg-muted">Public now</p>
+        )}
+      </>
+    ),
   },
   {
     header: 'Sent',
@@ -62,7 +80,7 @@ const COLUMNS: Column<AdminCapstoneListRow>[] = [
 ]
 
 /** Shown only when the page has a capstone that anyone can open. */
-const PUBLIC_PAGE: Column<AdminCapstoneListRow> = {
+const PUBLIC_PAGE: Column<ModerationCapstoneListRow> = {
   header: 'Public page',
   cell: (c) =>
     c.publicPath ? (
@@ -77,13 +95,13 @@ const PUBLIC_PAGE: Column<AdminCapstoneListRow> = {
         Open
       </a>
     ) : (
-      <span className="text-admin-fg-muted">None</span>
+      <span className="text-admin-fg-muted">{c.isPublic && c.learnerLookupFailed ? 'Not known' : 'None'}</span>
     ),
 }
 
 /** The capstone to review after this one: the next in the list that waits, or the first. */
-function nextWaiting(capstones: AdminCapstoneListRow[], currentId: string | null): AdminCapstoneListRow | null {
-  const waits = (c: AdminCapstoneListRow) => c.status === 'submitted' && c.id !== currentId
+function nextWaiting(capstones: ModerationCapstoneListRow[], currentId: string | null): ModerationCapstoneListRow | null {
+  const waits = (c: ModerationCapstoneListRow) => c.status === 'submitted' && c.id !== currentId
   const position = capstones.findIndex((c) => c.id === currentId)
   return capstones.slice(position + 1).find(waits) ?? capstones.find(waits) ?? null
 }
@@ -93,6 +111,7 @@ export function CapstonesView({
   status,
   openId,
   open,
+  drafts,
   onOpen,
   onNext,
   onClose,
@@ -113,6 +132,11 @@ export function CapstonesView({
     if (hasDecided.current) refresh()
     hasDecided.current = false
   }
+  const openInstead = (id: string, open: (id: string) => void) =>
+    drafts.askBefore(
+      () => open(id),
+      (draft) => draft.capstoneId !== id
+    )
 
   return (
     <>
@@ -123,7 +147,7 @@ export function CapstonesView({
           keyExtractor={(c) => c.id}
           label="Capstones"
           loading={isLoading}
-          onRowClick={(c) => onOpen(c.id)}
+          onRowClick={(c) => openInstead(c.id, onOpen)}
           rowAriaLabel={(c) => `Open ${c.learnerName}’s capstone`}
           emptyTitle={status === 'submitted' ? 'Nothing is waiting for review' : 'No capstones here'}
           emptyDescription={
@@ -134,8 +158,9 @@ export function CapstonesView({
       <CapstoneReviewDrawer
         capstoneId={openId}
         opened={open}
-        next={next && { learnerName: next.learnerName, open: () => onNext(next.id) }}
-        onClose={close}
+        drafts={drafts}
+        next={next && { learnerName: next.learnerName, open: () => openInstead(next.id, onNext) }}
+        onClose={() => drafts.askBefore(close, (draft) => draft.capstoneId === openId)}
         onDecided={decided}
         refresh={refresh}
       />

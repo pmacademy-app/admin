@@ -8,12 +8,12 @@ import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTabl
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { PersonCell } from '@/components/admin/moderation/PersonCell'
 import { FellowTitleDialog, type FellowCandidate } from '@/components/admin/users/FellowTitleDialog'
-import type { AdminPortfolioRow } from '@/lib/admin/achievements-aggregation'
-import { formatNumber } from '@/lib/admin/format'
+import { EMPTY_VALUE, formatNumber } from '@/lib/admin/format'
+import type { ModerationPortfolioRow } from '@/lib/admin/moderation-service'
 import { learnerUrl } from '@/lib/learner-url'
 
 interface PortfoliosViewProps {
-  portfolios: AdminPortfolioRow[]
+  portfolios: ModerationPortfolioRow[]
   status: string
   isSearching: boolean
   isLoading: boolean
@@ -29,7 +29,7 @@ const EMPTY_TEXT: Record<string, { title: string; description: string }> = {
   all: { title: 'No public portfolios yet', description: 'A portfolio appears here once its owner makes it public.' },
 }
 
-const COLUMNS: Column<AdminPortfolioRow>[] = [
+const COLUMNS: Column<ModerationPortfolioRow>[] = [
   {
     header: 'Person',
     cell: (p) => (
@@ -51,7 +51,15 @@ const COLUMNS: Column<AdminPortfolioRow>[] = [
   {
     header: 'Capstones',
     className: 'tabular-nums',
-    cell: (p) => formatNumber(p.capstoneCount),
+    cell: (p) =>
+      p.capstoneCountFailed ? (
+        <>
+          {EMPTY_VALUE}
+          <p className="text-admin-fg-muted">Could not be counted</p>
+        </>
+      ) : (
+        formatNumber(p.capstoneCount)
+      ),
   },
   {
     header: 'Title',

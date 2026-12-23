@@ -6,7 +6,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { all, button, cleanup, click, deferred, one, render } from './helpers/dom'
-import { feedback, fellowRequest, portfolio, testimonial } from './helpers/moderation-fixtures'
+import { capstone, feedback, fellowRequest, portfolio, testimonial } from './helpers/moderation-fixtures'
 
 // Every decision says what happened, reads the list again after a success, and also when the
 // server answers that the row is gone (404) or was decided by someone else (409).
@@ -16,6 +16,7 @@ const apiPatch = vi.fn()
 const apiPost = vi.fn()
 const refresh = vi.fn()
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 vi.mock('@/components/admin/shell/admin-toast', () => ({ useAdminToast: () => ({ toast }) }))
 vi.mock('@/lib/api/client', () => ({
@@ -23,9 +24,11 @@ vi.mock('@/lib/api/client', () => ({
   apiPost: (...args: unknown[]) => apiPost(...args),
 }))
 
+import { CapstonesView } from '@/components/admin/moderation/CapstonesView'
 import { FeedbackListView } from '@/components/admin/moderation/FeedbackListView'
 import { FeedbackModerationView } from '@/components/admin/moderation/FeedbackModerationView'
 import { PortfoliosView } from '@/components/admin/moderation/PortfoliosView'
+import { useReviewDrafts } from '@/components/admin/moderation/use-review-drafts'
 import { FellowRequestsView } from '@/components/admin/users/FellowRequestsView'
 
 const saved = { ok: true, status: 200, data: { success: true } }
@@ -142,6 +145,109 @@ describe('testimonials', () => {
   })
 })
 
+describe('the website after a testimonial decision', () => {
+  const onSite = testimonial('t1', { status: 'approved', isPublished: true })
+  const answer = (learnerCachePurged: boolean) => ({ ...saved, data: { success: true, learnerCachePurged } })
+  const lastToast = () => String(toast.mock.lastCall?.[0])
+
+  it('says at once that it is off when the website was told', async () => {
+    apiPatch.mockResolvedValue(answer(true))
+    await render(<FeedbackModerationView testimonials={[onSite]} {...view} status="approved" />)
+    await click(button('Take down'))
+    expect(lastToast()).toBe('Author t1’s testimonial is off the website')
+    await click(button('Reject'))
+    expect(lastToast()).toBe('Author t1’s testimonial is rejected and off the website')
+  })
+
+  it.each(['Take down', 'Reject'])('%s does not say it is off while the website can still show it', async (name) => {
+    apiPatch.mockResolvedValue(answer(false))
+    await render(<FeedbackModerationView testimonials={[onSite]} {...view} status="approved" />)
+    await click(button(name))
+    expect(lastToast()).not.toContain('off the website')
+    expect(lastToast()).toContain('The website can still show it for up to an hour.')
+  })
+
+  it('says that a new one, or a new text, can take up to an hour', async () => {
+    apiPatch.mockResolvedValue(answer(false))
+    await render(<FeedbackModerationView testimonials={[testimonial('t1')]} {...view} />)
+    await click(button('Publish'))
+    expect(lastToast()).not.toContain('is on the website')
+    expect(lastToast()).toContain('up to an hour')
+
+    await render(<FeedbackModerationView testimonials={[onSite]} {...view} />)
+    await click(button('Edit testimonial from Author t1'))
+    await write('Fixed text')
+    await click(button('Save'))
+    expect(lastToast()).toContain('The website can show the old text for up to an hour.')
+  })
+
+  it('says nothing about the website when the decision has nothing to do with it', async () => {
+    apiPatch.mockResolvedValue(answer(false))
+    await render(<FeedbackModerationView testimonials={[testimonial('t1')]} {...view} />)
+    for (const name of ['Approve', 'Reject']) {
+      await click(button(name))
+      expect(lastToast()).not.toContain('hour')
+    }
+  })
+})
+
+describe('what could not be read', () => {
+  it('does not say that a sender has no email or no account', async () => {
+    const unread = feedback('f1', { authorName: 'Learner', authorEmail: null, userExists: false, authorLookupFailed: true })
+    await render(<FeedbackListView feedback={[unread]} {...view} status="new" />)
+    const text = () => document.body.textContent
+    expect(text()).toContain('Name could not be loaded')
+    expect(text()).toContain('Email could not be loaded')
+    await click(one('tbody tr'))
+    expect(dialog().textContent).toContain('could not be loaded')
+    expect(text()).not.toContain('No email')
+    expect(text()).not.toContain('Deleted account')
+    // The account can still be there, so it can be opened.
+    expect(one<HTMLAnchorElement>('[role="dialog"] a').href).toContain('userId=u-f1')
+  })
+
+  it('still says that someone has no email, or deleted the account', async () => {
+    const list = [feedback('f1', { authorEmail: null }), feedback('f2', { authorEmail: null, userExists: false })]
+    await render(<FeedbackListView feedback={list} {...view} status="new" />)
+    const rows = all('tbody tr').map((el) => el.textContent)
+    expect(rows[0]).toContain('No email')
+    expect(rows[1]).toContain('Deleted account')
+  })
+
+  it('does not give the stand-in name of a testimonial as a name', async () => {
+    const unread = testimonial('t1', { authorName: 'Learner', authorLookupFailed: true })
+    await render(<FeedbackModerationView testimonials={[unread]} {...view} />)
+    expect(one('tbody tr').textContent).toContain('Name could not be loaded')
+  })
+
+  it('does not give the stand-in name of a capstone learner as a name', async () => {
+    const unread = capstone('c1', { learnerName: 'Learner', learnerLookupFailed: true })
+    const Capstones = () => (
+      <CapstonesView
+        capstones={[unread]}
+        openId="c1"
+        open={{ id: 'c1', capstone: unread, failed: false }}
+        drafts={useReviewDrafts('c1', unread)}
+        onOpen={vi.fn()}
+        onNext={vi.fn()}
+        onClose={vi.fn()}
+        {...view}
+      />
+    )
+    await render(<Capstones />)
+    expect(one('tbody tr').textContent).toContain('Name could not be loaded')
+    expect(dialog().textContent).toContain('Name could not be loaded')
+  })
+
+  it('does not count zero capstones when they could not be counted', async () => {
+    const list = [portfolio('1', { capstoneCount: 0, capstoneCountFailed: true }), portfolio('2', { capstoneCount: 0 })]
+    await render(<PortfoliosView portfolios={list} isSearching={false} {...view} />)
+    const cells = all('tbody tr').map((row) => row.querySelectorAll('td')[2].textContent)
+    expect(cells[0]).toBe('-Could not be counted')
+    expect(cells[1]).toBe('0')
+  })
+})
+
 describe('feedback', () => {
   const open = () => click(one('[aria-label="Open feedback from Author f1"]'))
 
@@ -197,12 +303,92 @@ describe('feedback', () => {
 })
 
 describe('Fellow requests', () => {
-  it('approves and reads the list again', async () => {
+  const confirm = () => click(all<HTMLButtonElement>('[role="alertdialog"] button').at(-1)!)
+
+  it('says what an approval does before it does it, then reads the list again', async () => {
     await render(<FellowRequestsView requests={[fellowRequest('r1')]} {...view} />)
     await click(button('Approve'))
+    expect(apiPatch).not.toHaveBeenCalled()
+    expect(dialog().textContent).toContain('Make Learner r1 a Fellow?')
+    expect(dialog().textContent).toContain('“Product Management Fellow at Prodily”')
+    expect(dialog().textContent).toContain('anyone can see it')
+    expect(dialog().textContent).toContain('email')
+    expect(dialog().textContent).not.toContain('requirements')
+
+    await confirm()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(apiPost).not.toHaveBeenCalled()
     expect(apiPatch).toHaveBeenCalledWith('/api/admin/fellow-requests/r1', { decision: 'approved' })
     expect(toast).toHaveBeenCalledWith('Learner r1 is now a Fellow', 'success')
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('says how many requirements are missing before an approval', async () => {
+    const early = fellowRequest('r1', { isEligible: false, readinessCompletedCount: 2 })
+    await render(<FellowRequestsView requests={[early]} {...view} />)
+    await click(button('Approve'))
+    expect(dialog().textContent).toContain('Only 2 of 4 requirements are met')
+  })
+
+  it('shows who is a Fellow already, and only offers to close the request', async () => {
+    // The server approves a Fellow without a public portfolio too: nothing changes for them.
+    const fellow = fellowRequest('r1', { isFellow: true, isPortfolioPublic: false })
+    await render(<FellowRequestsView requests={[fellow, fellowRequest('r2')]} {...view} />)
+    const rows = all('tbody tr')
+    expect(rows[0].textContent).toContain('Already a Fellow')
+    expect(rows[0].textContent).not.toContain('Decline')
+    expect(rows[1].textContent).not.toContain('Already a Fellow')
+    expect(rows[1].textContent).toContain('Decline')
+
+    await click(button('Approve'))
+    expect(dialog().textContent).toContain('no email')
+    expect(dialog().textContent).not.toContain('from now on')
+    await confirm()
+    expect(apiPatch).toHaveBeenCalledWith('/api/admin/fellow-requests/r1', { decision: 'approved' })
+    expect(toast).toHaveBeenCalledWith('The request is closed. Learner r1 was a Fellow already.', 'success')
+  })
+
+  it('shows why a Fellow cannot be declined, and reads the list again', async () => {
+    const message = 'This person is already a PM Fellow, so the request cannot be declined.'
+    apiPatch.mockResolvedValue({ ok: false, error: { status: 409, code: 'ALREADY_FELLOW', message } })
+    await render(<FellowRequestsView requests={[fellowRequest('r1')]} {...view} />)
+    await click(button('Decline'))
+    await confirm()
+    expect(toast).toHaveBeenCalledWith(message, 'error')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  })
+
+  it('does not take unknown for no, and leaves the decision to the server', async () => {
+    const unread = fellowRequest('r1', {
+      userName: 'Learner',
+      username: null,
+      email: null,
+      isPortfolioPublic: null,
+      isEligible: null,
+      isFellow: null,
+      readinessCompletedCount: null,
+      lookupFailed: true,
+    })
+    await render(<FellowRequestsView requests={[unread]} {...view} />)
+    const row = one('tbody tr').textContent
+    expect(row).toContain('Name could not be loaded')
+    expect(row).toContain('Requirements, portfolio and Fellow title could not be checked')
+    expect(row).not.toContain('private')
+    expect(row).not.toContain('No longer')
+    expect(row).not.toContain('of 4')
+    expect(button('Decline').disabled).toBe(false)
+
+    expect(button('Approve').disabled).toBe(false)
+    await click(button('Approve'))
+    expect(dialog().textContent).toContain('could not be checked')
+  })
+
+  it('names only what could not be checked', async () => {
+    const unread = fellowRequest('r1', { isEligible: null, readinessCompletedCount: null, lookupFailed: true })
+    await render(<FellowRequestsView requests={[unread]} {...view} />)
+    expect(one('tbody tr').textContent).toContain('Learner r1')
+    expect(one('tbody tr').textContent).toContain('Requirements could not be checked')
   })
 
   it('cannot approve without a public portfolio, and says why', async () => {
@@ -230,6 +416,8 @@ describe('Fellow requests', () => {
     apiPatch.mockResolvedValue(refused(409, 'This request was already approved. Refresh the list.'))
     await render(<FellowRequestsView requests={[fellowRequest('r1')]} {...view} />)
     await click(button('Approve'))
+    await confirm()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
     expect(toast).toHaveBeenCalledWith('This request was already approved. Refresh the list.', 'error')
     expect(refresh).toHaveBeenCalledTimes(1)
   })
@@ -249,6 +437,7 @@ describe('portfolios', () => {
     await click(button('Make Fellow'))
     expect(apiPost).not.toHaveBeenCalled()
     expect(dialog().textContent).toContain('Make Person 1 a Fellow?')
+    expect(dialog().textContent).toContain('email')
 
     await click(all<HTMLButtonElement>('[role="alertdialog"] button').at(-1)!)
     expect(apiPost).toHaveBeenCalledWith('/api/admin/users/1/fellow-status', { isFellow: true })

@@ -4,7 +4,13 @@ import React, { useState } from 'react'
 import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { FeedbackDrawer } from '@/components/admin/moderation/FeedbackDrawer'
-import { FEEDBACK_STATUS, feedbackSource, statusText } from '@/components/admin/moderation/moderation-status'
+import {
+  EMAIL_UNKNOWN,
+  FEEDBACK_STATUS,
+  feedbackSource,
+  NAME_UNKNOWN,
+  statusText,
+} from '@/components/admin/moderation/moderation-status'
 import { useRowAction } from '@/components/admin/moderation/use-row-action'
 import { apiPatch } from '@/lib/api/client'
 import { formatDate, humanizeKey } from '@/lib/admin/format'
@@ -15,6 +21,8 @@ export interface AdminFeedbackItem {
   authorName: string
   authorEmail: string | null
   userExists: boolean
+  /** The sender could not be read, so the name, email and `userExists` above say nothing. */
+  authorLookupFailed?: boolean
   category: string
   sourceEvent: string
   content: string
@@ -31,7 +39,8 @@ interface FeedbackListViewProps {
 }
 
 /** Who sent it, in one line. Feedback stays when its sender signs out or deletes the account. */
-export function feedbackSender({ userId, userExists, authorEmail }: AdminFeedbackItem): string {
+export function feedbackSender({ userId, userExists, authorEmail, authorLookupFailed }: AdminFeedbackItem): string {
+  if (authorLookupFailed) return EMAIL_UNKNOWN
   if (!userId) return 'Not signed in'
   return userExists ? (authorEmail ?? 'No email') : 'Deleted account'
 }
@@ -65,7 +74,7 @@ export function FeedbackListView({ feedback, status, isLoading, refresh }: Feedb
       header: 'From',
       cell: (item) => (
         <div className="min-w-0 max-w-56 [overflow-wrap:anywhere]">
-          <p className="font-semibold text-admin-fg">{item.authorName}</p>
+          <p className="font-semibold text-admin-fg">{item.authorLookupFailed ? NAME_UNKNOWN : item.authorName}</p>
           <p className="text-xs text-admin-fg-muted">{feedbackSender(item)}</p>
         </div>
       ),

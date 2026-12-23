@@ -2,7 +2,7 @@ import React from 'react'
 import { AdminProgressBar } from '@/components/admin/ui/AdminProgressBar'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { Fact, FactList } from '@/components/admin/users/detail-rows'
-import { UserDangerButton } from '@/components/admin/users/UserDangerButton'
+import { isPartialReset, UserDangerButton } from '@/components/admin/users/UserDangerButton'
 import { formatNumber } from '@/lib/admin/format'
 import type { AdminUserDetail } from '@/lib/admin/types'
 import { apiPost } from '@/lib/api/client'
@@ -10,6 +10,19 @@ import { getModuleTitle } from '@/lib/curriculum/module-meta'
 
 export function UserLearningTab({ user, onChanged }: { user: AdminUserDetail; onChanged: () => void }) {
   const { learning } = user
+  // A reset clears the lessons first. When it stops after that, it still has to be run again.
+  const [unfinished, setUnfinished] = React.useState<string[]>([])
+
+  const reset = async (moduleSlug: string) => {
+    const result = await apiPost(`/api/admin/users/${user.id}`, {
+      action: 'reset_module',
+      moduleSlug,
+      confirmEmail: user.email,
+    })
+    if (result.ok) setUnfinished((slugs) => slugs.filter((slug) => slug !== moduleSlug))
+    else if (isPartialReset(result)) setUnfinished((slugs) => [...slugs, moduleSlug])
+    return result
+  }
 
   return (
     <>
@@ -40,8 +53,11 @@ export function UserLearningTab({ user, onChanged }: { user: AdminUserDetail; on
                       </p>
                     </div>
                     <AdminProgressBar value={module.completedPct} showValue={false} />
+                    {unfinished.includes(module.slug) && (
+                      <p className="text-xs text-admin-warning">The last reset did not finish.</p>
+                    )}
                   </div>
-                  {module.lessonsCompleted > 0 && (
+                  {(module.lessonsCompleted > 0 || unfinished.includes(module.slug)) && (
                     <UserDangerButton
                       label="Reset"
                       aria-label={`Reset ${title}`}
@@ -51,13 +67,7 @@ export function UserLearningTab({ user, onChanged }: { user: AdminUserDetail; on
                       description="This deletes their lesson progress, quiz answers, flashcards, reflections and capstone for this module, and the badges that depended on them. XP, streak and certificates stay. It cannot be undone."
                       confirmLabel="Reset module"
                       doneMessage={`${title} was reset for ${user.email}`}
-                      run={() =>
-                        apiPost(`/api/admin/users/${user.id}`, {
-                          action: 'reset_module',
-                          moduleSlug: module.slug,
-                          confirmEmail: user.email,
-                        })
-                      }
+                      run={() => reset(module.slug)}
                       onDone={onChanged}
                     />
                   )}

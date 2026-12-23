@@ -14,7 +14,7 @@ import { NotificationSettingsSection } from '@/components/admin/settings/Notific
 import { OnboardingSettingsSection } from '@/components/admin/settings/OnboardingSettingsSection'
 import { ProductSettingsSection } from '@/components/admin/settings/ProductSettingsSection'
 import { accessQuestion, type AccessQuestion } from '@/components/admin/settings/access-question'
-import { useLeaveGuard } from '@/components/admin/settings/use-leave-guard'
+import { useLeaveGuard } from '@/components/admin/ui/use-leave-guard'
 import {
   useSettingsForms,
   type FormSection,

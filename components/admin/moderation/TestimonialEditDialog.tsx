@@ -5,6 +5,7 @@ import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminTextarea } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminModal } from '@/components/admin/ui/AdminModal'
+import { NAME_UNKNOWN } from '@/components/admin/moderation/moderation-status'
 import type { ApiResult } from '@/lib/api/client'
 import type { TestimonialItem } from '@/lib/admin/feedback-service'
 
@@ -48,7 +49,7 @@ export function TestimonialEditDialog({ testimonial, onClose, onSave }: Testimon
       open={testimonial !== null}
       onClose={onClose}
       title="Edit testimonial"
-      description={testimonial ? `From ${testimonial.authorName}` : undefined}
+      description={testimonial && (testimonial.authorLookupFailed ? NAME_UNKNOWN : `From ${testimonial.authorName}`)}
       busy={busy}
       footer={
         <>

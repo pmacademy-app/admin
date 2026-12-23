@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { ExternalLink, FileCheck2 } from 'lucide-react'
+import { ExternalLink, FileCheck2, Globe, Lock } from 'lucide-react'
 import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminButton, adminButtonClass } from '@/components/admin/ui/AdminButton'
 import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
@@ -13,26 +13,36 @@ import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminSkeleton } from '@/components/admin/ui/AdminSkeleton'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
+import {
+  approveLabel,
+  capstoneReach,
+  decisionEffect,
+  decisionQuestion,
+  DECISION_LABEL,
+  reachText,
+  type CapstoneDecision,
+} from '@/components/admin/moderation/capstone-visibility'
 import { CapstoneRubric } from '@/components/admin/moderation/CapstoneRubric'
 import type { OpenCapstone } from '@/components/admin/moderation/ModerationWorkspace'
-import { capstoneStatus, capstoneWait } from '@/components/admin/moderation/moderation-status'
-import {
-  FEEDBACK_ID,
-  useCapstoneReview,
-  type CapstoneDecision,
-} from '@/components/admin/moderation/use-capstone-review'
-import type { AdminCapstoneRow } from '@/lib/admin/achievements-aggregation'
+import { capstoneStatus, capstoneWait, NAME_UNKNOWN } from '@/components/admin/moderation/moderation-status'
+import { FEEDBACK_ID, useCapstoneReview } from '@/components/admin/moderation/use-capstone-review'
+import type { ReviewDrafts } from '@/components/admin/moderation/use-review-drafts'
 import { formatDate, formatNumber } from '@/lib/admin/format'
+import type { ModerationCapstoneRow } from '@/lib/admin/moderation-service'
 import { learnerUrl } from '@/lib/learner-url'
 
 /** The longest feedback the server accepts. */
 const MAX_FEEDBACK = 4000
+
+const DECISIONS: CapstoneDecision[] = ['approve', 'request_changes', 'reject']
+const effectId = (decision: CapstoneDecision) => `capstone-effect-${decision}`
 
 interface CapstoneReviewDrawerProps {
   /** The drawer is open while there is one. */
   capstoneId: string | null
   /** What the server has read, which may still be the capstone before this one. */
   opened: OpenCapstone
+  drafts: ReviewDrafts
   /** Another capstone that waits. It opens by itself once this one is decided. */
   next: { learnerName: string; open: () => void } | null
   onClose: () => void
@@ -43,6 +53,7 @@ interface CapstoneReviewDrawerProps {
 export function CapstoneReviewDrawer({
   capstoneId,
   opened,
+  drafts,
   next,
   onClose,
   onDecided,
@@ -50,14 +61,17 @@ export function CapstoneReviewDrawer({
 }: CapstoneReviewDrawerProps) {
   const isLoaded = opened.id === capstoneId
   const capstone = isLoaded ? opened.capstone : null
-  const review = useCapstoneReview({ capstoneId, capstone, onDecided, refresh })
-  const [confirming, setConfirming] = useState<Exclude<CapstoneDecision, 'approve'> | null>(null)
+  const review = useCapstoneReview({ capstone, drafts, onDecided, refresh })
+  const [confirming, setConfirming] = useState<CapstoneDecision | null>(null)
   const canDecide = capstone?.status === 'submitted'
+  const reach = capstone && capstoneReach(capstone)
+  const labels = { approve: reach ? approveLabel(reach) : 'Approve', ...DECISION_LABEL }
+  const question = confirming && reach && decisionQuestion(confirming, reach)
 
   const decide = (decision: CapstoneDecision) => {
-    if (!review.check(decision)) return
-    if (decision === 'approve') void review.save(decision)
-    else setConfirming(decision)
+    if (!reach || !review.check(decision)) return
+    if (decisionQuestion(decision, reach)) setConfirming(decision)
+    else void review.save(decision)
   }
 
   return (
@@ -66,21 +80,39 @@ export function CapstoneReviewDrawer({
         open={capstoneId !== null}
         onOpenChange={(open) => !open && onClose()}
         title={capstone?.capstoneTitle ?? 'Capstone'}
-        description={capstone && `${capstone.learnerName}, ${capstone.moduleTitle}`}
+        description={
+          capstone &&
+          `${capstone.learnerLookupFailed ? NAME_UNKNOWN : capstone.learnerName}, ${capstone.moduleTitle}`
+        }
         size="lg"
         className="lg:max-w-5xl"
         busy={review.saving !== null}
         footer={
           canDecide ? (
             <>
-              <AdminButton variant="ghost" disabled={review.saving !== null} onClick={() => decide('reject')}>
-                Reject
+              <AdminButton
+                variant="ghost"
+                disabled={review.saving !== null}
+                aria-describedby={effectId('reject')}
+                onClick={() => decide('reject')}
+              >
+                {labels.reject}
               </AdminButton>
-              <AdminButton disabled={review.saving !== null} onClick={() => decide('request_changes')}>
-                Ask for changes
+              <AdminButton
+                disabled={review.saving !== null}
+                aria-describedby={effectId('request_changes')}
+                onClick={() => decide('request_changes')}
+              >
+                {labels.request_changes}
               </AdminButton>
-              <AdminButton variant="primary" busy={review.saving === 'approve'} onClick={() => decide('approve')}>
-                Approve and publish
+              <AdminButton
+                variant="primary"
+                busy={review.saving === 'approve'}
+                disabled={review.saving !== null}
+                aria-describedby={effectId('approve')}
+                onClick={() => decide('approve')}
+              >
+                {labels.approve}
               </AdminButton>
             </>
           ) : capstone && next ? (
@@ -112,7 +144,7 @@ export function CapstoneReviewDrawer({
             <div className="min-w-0 space-y-6 max-lg:border-t max-lg:border-admin-border max-lg:pt-5 lg:overflow-y-auto lg:pl-6 lg:pr-1">
               {review.lastSaved && <AdminAlert announce {...review.lastSaved} />}
               {review.notice && <AdminAlert announce {...review.notice} />}
-              {canDecide ? (
+              {canDecide && reach ? (
                 <>
                   {review.requirements.length > 0 && (
                     <CapstoneRubric
@@ -134,11 +166,28 @@ export function CapstoneReviewDrawer({
                       maxLength={MAX_FEEDBACK}
                       value={review.feedback}
                       onChange={(event) => review.setFeedback(event.target.value)}
+                      readOnly={review.saving !== null}
                     />
                   </AdminField>
+                  <section aria-labelledby="capstone-effects" className="space-y-2">
+                    <h3 id="capstone-effects" className="text-sm font-semibold text-admin-fg">
+                      What each decision does
+                    </h3>
+                    <ul className="space-y-1.5 text-xs leading-relaxed text-admin-fg-muted">
+                      {DECISIONS.map((decision) => (
+                        <li key={decision} id={effectId(decision)}>
+                          <strong className="font-semibold text-admin-fg">{labels[decision]}</strong>{' '}
+                          {decisionEffect(decision, reach)}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
                 </>
               ) : (
-                <Outcome capstone={capstone} />
+                <>
+                  <Outcome capstone={capstone} />
+                  {review.feedback.trim() && <UnsentFeedback feedback={review.feedback} />}
+                </>
               )}
             </div>
           </div>
@@ -148,13 +197,9 @@ export function CapstoneReviewDrawer({
       <AdminConfirmDialog
         open={confirming !== null}
         onOpenChange={(open) => !open && setConfirming(null)}
-        title={confirming === 'reject' ? 'Reject this capstone?' : 'Ask for changes?'}
-        description={
-          confirming === 'reject'
-            ? 'It stays private. The learner gets your feedback.'
-            : 'It stays private until they send a new version. The learner gets your feedback.'
-        }
-        confirmLabel={confirming === 'reject' ? 'Reject' : 'Ask for changes'}
+        title={question?.title ?? ''}
+        description={question?.description}
+        confirmLabel={confirming ? labels[confirming] : undefined}
         tone={confirming === 'reject' ? 'danger' : 'default'}
         onConfirm={() => confirming && review.save(confirming)}
       />
@@ -162,8 +207,10 @@ export function CapstoneReviewDrawer({
   )
 }
 
-function LearnerWork({ capstone }: { capstone: AdminCapstoneRow }) {
+function LearnerWork({ capstone }: { capstone: ModerationCapstoneRow }) {
   const ref = useRef<HTMLElement>(null)
+  const reach = capstoneReach(capstone)
+  const ReachIcon = reach.isLive === false ? Lock : Globe
   // The buttons of the capstone before this one are gone, and the focus with them.
   useEffect(() => {
     if (document.activeElement === document.body) ref.current?.focus()
@@ -185,12 +232,23 @@ function LearnerWork({ capstone }: { capstone: AdminCapstoneRow }) {
         {capstone.userId && (
           <Link
             href={`/admin/users?userId=${encodeURIComponent(capstone.userId)}`}
-            className="font-semibold text-admin-accent underline-offset-2 hover:underline"
+            // In a new tab, so a review that is not sent stays where it is.
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-semibold text-admin-accent underline-offset-2 hover:underline"
           >
             Open their account
+            <ExternalLink aria-hidden="true" className="size-3" />
+            <span className="sr-only">, opens in a new tab</span>
           </Link>
         )}
       </div>
+      {capstone.status === 'submitted' && (
+        <p className="flex items-start gap-2 text-sm font-medium text-admin-fg">
+          <ReachIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-admin-fg-muted" />
+          {reachText(reach)}
+        </p>
+      )}
       {capstone.content.trim() ? (
         <p className="max-w-prose whitespace-pre-wrap text-sm leading-relaxed text-admin-fg [overflow-wrap:anywhere]">
           {capstone.content}
@@ -203,7 +261,7 @@ function LearnerWork({ capstone }: { capstone: AdminCapstoneRow }) {
 }
 
 /** What was decided, and who can see the capstone now. */
-function Outcome({ capstone }: { capstone: AdminCapstoneRow }) {
+function Outcome({ capstone }: { capstone: ModerationCapstoneRow }) {
   if (capstone.status === 'draft') {
     return <p className="text-sm text-admin-fg-muted">The learner is still writing. You can review it once they send it.</p>
   }
@@ -217,7 +275,9 @@ function Outcome({ capstone }: { capstone: AdminCapstoneRow }) {
           ? 'It is private. Only the learner can see it.'
           : capstone.publicPath
             ? 'It is published on their portfolio.'
-            : 'It is approved, but their portfolio is private, so nobody else can open it yet.'}
+            : capstone.learnerLookupFailed
+              ? 'It is approved. Whether their portfolio shows it could not be checked.'
+              : 'It is approved, but their portfolio is private, so nobody else can open it yet.'}
       </p>
       {capstone.publicPath && (
         <a
@@ -230,6 +290,20 @@ function Outcome({ capstone }: { capstone: AdminCapstoneRow }) {
           Open the public page
         </a>
       )}
+    </section>
+  )
+}
+
+/** Someone else decided first. What was written can still be copied. */
+function UnsentFeedback({ feedback }: { feedback: string }) {
+  return (
+    <section aria-labelledby="capstone-unsent" className="space-y-2">
+      <h3 id="capstone-unsent" className="text-sm font-semibold text-admin-fg">
+        Your feedback, not sent
+      </h3>
+      <p className="whitespace-pre-wrap text-sm leading-relaxed text-admin-fg-muted [overflow-wrap:anywhere]">
+        {feedback}
+      </p>
     </section>
   )
 }

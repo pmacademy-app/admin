@@ -7,6 +7,7 @@ import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTabl
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import {
   feedbackSource,
+  NAME_UNKNOWN,
   statusText,
   TESTIMONIAL_STATUS,
   type StatusText,
@@ -36,11 +37,28 @@ const DECISION_LABEL: Record<Decision, string> = {
   reject: 'Reject',
 }
 
-const DONE: Record<Decision, (name: string) => string> = {
-  publish: (name) => `${name}’s testimonial is on the website`,
-  approve: (name) => `${name}’s testimonial is approved, not published`,
-  unpublish: (name) => `${name}’s testimonial is off the website`,
-  reject: (name) => `${name}’s testimonial is rejected`,
+/** False when the website was not told. It then shows the old state until it reads again by itself. */
+interface ChangeAnswer {
+  learnerCachePurged?: boolean
+}
+
+function doneText(action: Decision, { authorName, isPublished }: TestimonialItem, answer: ChangeAnswer): string {
+  const testimonial = `${authorName}’s testimonial is`
+  const isStale = answer.learnerCachePurged === false
+  const stillThere = 'The website can still show it for up to an hour.'
+  switch (action) {
+    case 'publish':
+      return isStale
+        ? `${testimonial} published. The website can take up to an hour to show it.`
+        : `${testimonial} on the website`
+    case 'approve':
+      return `${testimonial} approved, not published`
+    case 'unpublish':
+      return isStale ? `${testimonial} taken down. ${stillThere}` : `${testimonial} off the website`
+    case 'reject':
+      if (!isPublished) return `${testimonial} rejected`
+      return isStale ? `${testimonial} rejected. ${stillThere}` : `${testimonial} rejected and off the website`
+  }
 }
 
 function decisionsFor({ status, isPublished }: TestimonialItem): Decision[] {
@@ -55,17 +73,21 @@ export function FeedbackModerationView({ testimonials, status, isLoading, refres
 
   /** The server refuses when the testimonial is no longer what is on screen. */
   const change = (item: TestimonialItem, body: { action: TestimonialAction; updatedContent?: string }) =>
-    apiPatch(`/api/admin/feedback/${item.id}`, {
+    apiPatch<ChangeAnswer>(`/api/admin/feedback/${item.id}`, {
       ...body,
       expectedStatus: item.status,
       expectedIsPublished: item.isPublished,
     })
 
   const decide = (item: TestimonialItem, action: Decision) =>
-    run(item.id, change(item, { action }), DONE[action](item.authorName))
+    run(item.id, change(item, { action }), (answer) => doneText(action, item, answer))
 
   const saveText = async (item: TestimonialItem, updatedContent: string) => {
-    const result = await run(item.id, change(item, { action: 'edit', updatedContent }), 'Testimonial saved')
+    const result = await run(item.id, change(item, { action: 'edit', updatedContent }), (answer) =>
+      item.isPublished && answer.learnerCachePurged === false
+        ? 'Testimonial saved. The website can show the old text for up to an hour.'
+        : 'Testimonial saved'
+    )
     // The text stays in the dialog, and saving again is a decision about how it stands now.
     if (!result.ok && result.error.status === 409) {
       setEditing((open) => open && { ...open, ...(result.error.extra?.current as Partial<TestimonialItem> | undefined) })
@@ -76,7 +98,13 @@ export function FeedbackModerationView({ testimonials, status, isLoading, refres
   const columns: Column<TestimonialItem>[] = [
     {
       header: 'Person',
-      cell: (item) => <PersonCell userId={item.userId} name={item.authorName} detail={item.authorRole} />,
+      cell: (item) => (
+        <PersonCell
+          userId={item.userId}
+          name={item.authorLookupFailed ? NAME_UNKNOWN : item.authorName}
+          detail={item.authorRole}
+        />
+      ),
     },
     {
       header: 'Testimonial',

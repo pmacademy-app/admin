@@ -256,6 +256,70 @@ describe('the user drawer', () => {
     expect(toast).not.toHaveBeenCalled()
   })
 
+  describe('after a module reset', () => {
+    const resetStrategy = async () => {
+      await click(all('button').find((el) => el.getAttribute('aria-label')?.startsWith('Reset '))!)
+      await type(one<HTMLInputElement>('[role="alertdialog"] input'), 'ada@example.test')
+      await click(one('[role="alertdialog"] button[type="submit"]'))
+    }
+    const withLessons = (lessonsCompleted: number) => {
+      const user = detail()
+      user.learning.modules[0].lessonsCompleted = lessonsCompleted
+      return user
+    }
+    beforeEach(async () => {
+      await open({ detail: detail() })
+      await click(button('Learning'))
+    })
+
+    it('warns when the public pages can still show the old progress', async () => {
+      apiPost.mockResolvedValue({ ok: true, data: { success: true, learnerCachePurged: false } })
+      await resetStrategy()
+      expect(toast.mock.lastCall?.[0]).toContain('was reset for ada@example.test')
+      expect(toast.mock.lastCall?.[0]).toContain('up to an hour')
+      expect(toast.mock.lastCall?.[1]).toBe('info')
+
+      apiPost.mockResolvedValue({ ok: true, data: { success: true, learnerCachePurged: true } })
+      await resetStrategy()
+      expect(toast.mock.lastCall?.[0]).not.toContain('hour')
+      expect(toast.mock.lastCall?.[1]).toBe('success')
+    })
+
+    it('says how far it got, and can run again', async () => {
+      apiPost.mockResolvedValue({
+        ok: false,
+        error: {
+          status: 500,
+          code: 'RESET_INCOMPLETE',
+          message: 'The reset stopped before it finished.',
+          extra: { cleared: ['lesson progress', 'quiz attempts'], notCleared: ['capstones', 'badges'] },
+        },
+      })
+      await resetStrategy()
+      const text = one('[role="alertdialog"]').textContent
+      expect(text).toContain('Reset: lesson progress, quiz attempts')
+      expect(text).toContain('Not reset: capstones, badges')
+      expect(text).toContain('It is safe to run it again.')
+      expect(toast).not.toHaveBeenCalled()
+      // Reading the person again now could take the message away.
+      expect(router.refresh).not.toHaveBeenCalled()
+
+      // Again from the same dialog, with the address still typed.
+      await click(one('[role="alertdialog"] button[type="submit"]'))
+      expect(apiPost).toHaveBeenCalledTimes(2)
+      await click(button('Cancel'))
+      expect(router.refresh).toHaveBeenCalledTimes(1)
+
+      // Their lessons are gone, the rest is not: the button has to stay.
+      await open({ detail: withLessons(0) })
+      expect(dialog().textContent).toContain('The last reset did not finish.')
+      apiPost.mockResolvedValue({ ok: true, data: { success: true, learnerCachePurged: true } })
+      await resetStrategy()
+      expect(router.refresh).toHaveBeenCalledTimes(2)
+      expect(all('button').some((el) => el.getAttribute('aria-label')?.startsWith('Reset '))).toBe(false)
+    })
+  })
+
   it('does not claim that a reset clears XP or the streak', async () => {
     await open({ detail: detail() })
     await click(button('Account'))

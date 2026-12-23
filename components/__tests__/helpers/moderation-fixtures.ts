@@ -1,11 +1,11 @@
 import type { AdminFeedbackItem } from '@/components/admin/moderation/FeedbackListView'
-import type { AdminCapstoneRow, AdminPortfolioRow } from '@/lib/admin/achievements-aggregation'
 import type { TestimonialItem } from '@/lib/admin/feedback-service'
 import type { AdminFellowRequestItem } from '@/lib/admin/fellow-request-service'
+import type { ModerationCapstoneRow, ModerationPortfolioRow } from '@/lib/admin/moderation-service'
 
 /** One row of every moderation list, with only what a test cares about spelled out. */
 
-export const capstone = (id: string, over: Partial<AdminCapstoneRow> = {}): AdminCapstoneRow => ({
+export const capstone = (id: string, over: Partial<ModerationCapstoneRow> = {}): ModerationCapstoneRow => ({
   id,
   userId: `u-${id}`,
   learnerName: `Learner ${id}`,
@@ -24,7 +24,7 @@ export const capstone = (id: string, over: Partial<AdminCapstoneRow> = {}): Admi
   ...over,
 })
 
-export const portfolio = (id: string, over: Partial<AdminPortfolioRow> = {}): AdminPortfolioRow => ({
+export const portfolio = (id: string, over: Partial<ModerationPortfolioRow> = {}): ModerationPortfolioRow => ({
   userId: id,
   learnerName: `Person ${id}`,
   username: `p${id}`,
