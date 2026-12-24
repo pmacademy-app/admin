@@ -46,7 +46,7 @@ const foundations: CapstoneBrief = {
     {
       id: 'req_jtbd',
       label: 'Jobs to Be Done',
-      description: 'One job in the form "When..., I want to..., so that...", tied to a quote. The outcome is about the owner, not about Kursi.',
+      description: 'One job in the form "When..., I want to..., so that..." (or "so I can..."), tied to a quote. The outcome is about the owner, not about Kursi.',
     },
     {
       id: 'req_metrics',
@@ -57,13 +57,13 @@ const foundations: CapstoneBrief = {
   minWordCount: 250,
   dataPack: `${ABOUT_KURSI}
 
-### Owners who signed up in the last 30 days
+### Owners who signed up in one month, each counted for 14 days
 | Step | Owners | Of the step before |
 |---|---|---|
 | Signed up | 4,000 | |
 | Added a service and opening hours | 2,600 | 65% |
 | Shared the booking link | 1,040 | 40% |
-| Got a first booking | 780 | 75% |
+| Got a first booking within 14 days | 780 | 75% |
 | Still using Kursi 14 days after signing up | 546 | 70% |
 
 ### The same month by type of business
@@ -94,7 +94,7 @@ const foundations: CapstoneBrief = {
       note: 'No number, no named user and no evidence. "Confusing" is a guess, and the second sentence is already a solution.',
     },
     strong: {
-      text: 'Some owners get bookings at times they are closed. Nine tickets said so last month, out of 2,600 owners who had set their hours. It looks rare, but each one means calling a customer to cancel. The evidence is thin: I have tickets, not a count. I would compare booking times with opening hours before calling this a priority.',
+      text: 'Some owners get bookings at times they are closed. Nine tickets said so last month, out of 2,600 owners who had set their hours. It looks rare, but each one may mean moving or cancelling a booking, which is my assumption. The evidence is thin: I have tickets, not a count. I would compare booking times with opening hours before calling this a priority.',
       note: 'It says who, how many and what it costs them. It shows where the number comes from, admits what is missing, and does not propose a feature.',
     },
   },
@@ -133,7 +133,7 @@ const discovery: CapstoneBrief = {
   instructions: [
     'Read all five interviews before you write anything. Mark what comes up more than once.',
     'Write three insights. Each needs quotes from at least two owners, or one quote and a survey number.',
-    'Draw an opportunity solution tree under the goal. Opportunities are needs, not features.',
+    'Draw an opportunity solution tree under the goal. Add at least two opportunities, written as needs, not features, and two different solutions under the one you choose.',
     'Pick one branch, name its riskiest assumption and plan a cheap test for it.',
     'Write five questions for the next round of interviews, to fill the biggest gap you found.',
   ],
@@ -204,8 +204,8 @@ const discovery: CapstoneBrief = {
       note: 'The insight is a feature request and the opportunity is the same feature again. Asking people if they would like something almost always gets a yes.',
     },
     strong: {
-      text: 'Insight: owners who work alone treat a no-show as lost income, so a booking they did not hear in person feels risky. Owner E said "an empty slot costs me the evening" and went back to phone calls. In the survey, 19 of 212 owners gave no-shows as the main reason, so this is real but not the biggest blocker.',
-      note: 'It explains why the owner acted that way, uses a quote and a number, and is honest about how much it matters.',
+      text: 'Insight: parents plan tutoring around school, so a time agreed in chat often changes twice. Tutor 2 and Tutor 5 each described redoing their week by hand, and 14 of 60 tutors in the survey called this their main problem. It explains why they keep every booking in chat. I have not heard it from salons, so it may not apply to them.',
+      note: 'This one is about a different made-up study, so you can see the shape without copying it. It explains why, gives evidence from two places and says where it may not apply.',
     },
   },
   selfCheck: [
@@ -411,7 +411,7 @@ const metrics: CapstoneBrief = {
   competencyCluster: 'growth',
   deliverableType: 'Experiment Plan',
   scenario:
-    'Preview and share has been live for a month and sign-ups have grown. The founders want to know what to fix next. You have last month\'s funnel split by device. Find the drop-off that matters most, then plan one experiment to improve it.',
+    'Preview and share has been live for three months and sign-ups have grown. The founders want to know what to fix next. You have one month\'s funnel split by device. Find the drop-off that matters most, then plan one experiment to improve it.',
   instructions: [
     'Choose a North Star Metric for Kursi and draw the two or three numbers that feed it.',
     'Read the funnel two ways: the share lost at each step and the number of owners lost. Then compare phone and computer.',
@@ -449,7 +449,7 @@ const metrics: CapstoneBrief = {
   minWordCount: 300,
   dataPack: `${ABOUT_KURSI}
 
-### Owners who signed up last month
+### Owners who signed up in one month, two months ago
 | Step | All | On a phone | On a computer |
 |---|---|---|---|
 | Signed up | 5,000 | 3,500 | 1,500 |
@@ -520,7 +520,7 @@ const leadership: CapstoneBrief = {
     {
       id: 'req_stakeholder_map',
       label: 'Stakeholder Map',
-      description: 'For all four people: what they asked for, what they need behind it, and how much say they have. Based on the pack, not on job titles.',
+      description: 'For all four people: what they asked for, what they need behind it, and how much say they have in this decision. Points to the words in the pack, and marks any guess as a guess.',
     },
     {
       id: 'req_resolution',
@@ -737,7 +737,7 @@ const strategy: CapstoneBrief = {
 Many customers still call. Owners want calls answered and turned into bookings while they work.
 | Option | Cost | Notes |
 |---|---|---|
-| Build | Two engineers for six months, then half an engineer to look after it | Full control. Kursi has five engineers. |
+| Build | Two engineers for six months, then half an engineer to look after it | Full control. Kursi now has five engineers. |
 | Buy | $0.10 for each minute of calls | Live in about four weeks. A busy salon has about 200 minutes a month. |
 | Partner | The partner keeps 30% of what owners pay for it | The partner also sells to the small rival. |`,
   starterTemplate: `# Product Strategy Memo: Kursi, the Next 12 Months
@@ -763,7 +763,7 @@ const capstone: CapstoneBrief = {
   competencyCluster: 'strategy',
   deliverableType: 'Portfolio Case Study',
   scenario:
-    'This is your last capstone. Turn your Kursi work into one story a hiring manager can read in five minutes. You can use a product of your own instead, as long as you cover the same sections. Nothing here has shipped, so write what you expect to happen and be clear about what is real.',
+    'This is your last capstone. Turn your earlier work into one story a hiring manager can read in five minutes. Use Kursi or a product of your own, and cover the same sections either way. Say clearly what is real, what comes from a Kursi pack and what you only expect.',
   instructions: [
     'Reuse your earlier capstones. Choose the parts that show your judgement and cut the rest.',
     'Tell it in order: the problem, what you learned, what you chose, what you turned down and what you expect.',
