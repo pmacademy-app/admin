@@ -41,6 +41,8 @@ export interface AdminCapstoneRow {
   userId: string | null
   learnerName: string
   moduleSlug: string
+  /** The edition of the brief it was written against. */
+  briefVersion: number
   moduleTitle: string
   capstoneTitle: string
   content: string

@@ -23,7 +23,7 @@ import { useReviewDrafts } from '@/components/admin/moderation/use-review-drafts
 import { getCapstoneDefinition } from '@/config/capstones'
 import type { AdminCapstoneRow } from '@/lib/admin/achievements-aggregation'
 
-const requirements = getCapstoneDefinition('foundations')!.requirements
+const requirements = getCapstoneDefinition('foundations', 1)!.requirements
 const saved = (over = {}) => ({
   ok: true,
   status: 200,
@@ -104,6 +104,23 @@ describe('capstone review', () => {
     expect(drawer().textContent).toContain('Say what to change')
     expect(document.activeElement).toBe(one('textarea'))
     expect(apiPost).not.toHaveBeenCalled()
+  })
+
+  it('does not approve below 2, and names the parts', async () => {
+    await show([capstone('a')], capstone('a'))
+    await scoreEverything()
+    await click(one(`input[name="score-${requirements[0].id}"][value="1"]`))
+    await click(button('Approve'))
+    expect(apiPost).not.toHaveBeenCalled()
+    expect(drawer().textContent).toContain(`Below that now: ${requirements[0].label}.`)
+  })
+
+  it('shows the parts and the facts of the edition the work was written against', async () => {
+    const current = capstone('a', { briefVersion: 2 })
+    await show([current], current)
+    const parts = getCapstoneDefinition('foundations', 2)!.requirements.map(({ label }) => label)
+    expect(all('fieldset legend').map((el) => el.textContent)).toEqual(parts)
+    expect(one('article details table')).toBeTruthy()
   })
 
   it('sends the version that was read, then opens the next one that waits', async () => {

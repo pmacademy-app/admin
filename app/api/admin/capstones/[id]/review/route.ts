@@ -6,7 +6,7 @@ import { ModerationService } from '@/lib/admin/moderation-service'
 import { requireUuidParam } from '@/lib/admin/route-params'
 import { requireAdmin } from '@/lib/api/actor'
 import { RouteError, withRoute } from '@/lib/api/with-route'
-import { capstoneReviewSchema, validateRubricScores } from '@/lib/capstones/rubric'
+import { CAPSTONE_PASS_SCORE, capstoneReviewSchema, requirementsBelowPass, validateRubricScores } from '@/lib/capstones/rubric'
 import { createServiceRoleClient } from '@/lib/supabase'
 
 const reviewBodySchema = capstoneReviewSchema.and(
@@ -38,15 +38,24 @@ export const POST = withRoute(
     // The rubric depends on the module, so the module is read before the scores can be checked.
     const { data: submission, error } = await createServiceRoleClient()
       .from('capstone_submissions')
-      .select('id, module_slug')
+      .select('id, module_slug, brief_version')
       .eq('id', id)
       .maybeSingle()
     if (error) throw new Error('Failed to read capstone submission.')
     if (!submission) throw new RouteError(404, 'NOT_FOUND', GONE)
 
-    const rubric = validateRubricScores(submission.module_slug, body.scores)
+    const rubric = validateRubricScores(submission.module_slug, body.scores, submission.brief_version)
     if (!rubric.valid) {
       throw new RouteError(400, 'INVALID_RUBRIC_SCORES', rubric.error ?? 'Invalid rubric scores.')
+    }
+
+    const below = requirementsBelowPass(submission.module_slug, body.scores, submission.brief_version)
+    if (body.action === 'approve' && below.length > 0) {
+      throw new RouteError(
+        400,
+        'BELOW_PASS_SCORE',
+        `To approve, score at least ${CAPSTONE_PASS_SCORE} on every part. Below that now: ${below.join(', ')}.`
+      )
     }
 
     const outcome = await ModerationService.reviewCapstone(admin.userId, admin.email, id, body)

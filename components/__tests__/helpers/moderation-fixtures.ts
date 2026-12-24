@@ -10,6 +10,7 @@ export const capstone = (id: string, over: Partial<ModerationCapstoneRow> = {}):
   userId: `u-${id}`,
   learnerName: `Learner ${id}`,
   moduleSlug: 'foundations',
+  briefVersion: 1,
   moduleTitle: 'Foundations',
   capstoneTitle: `Capstone ${id}`,
   content: `Work ${id}`,

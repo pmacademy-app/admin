@@ -25,7 +25,7 @@ const certificate = (id: string, user_id: string, certificate_code: string, issu
   issued_at,
   learner_name: `Person ${user_id}`,
 })
-const capstone = (id: string, user_id: string, status: string, submitted_at: string, module_slug = 'discovery'): FakeRow => ({ id, user_id, status, submitted_at, module_slug })
+const capstone = (id: string, user_id: string, status: string, submitted_at: string, module_slug = 'discovery'): FakeRow => ({ id, user_id, status, submitted_at, module_slug, brief_version: 1 })
 
 const seed = (tables: Record<string, FakeRow[]> = {}) => {
   db = new CappedDb({

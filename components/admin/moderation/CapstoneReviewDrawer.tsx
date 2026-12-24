@@ -27,6 +27,7 @@ import type { OpenCapstone } from '@/components/admin/moderation/ModerationWorks
 import { capstoneStatus, capstoneWait, NAME_UNKNOWN } from '@/components/admin/moderation/moderation-status'
 import { FEEDBACK_ID, useCapstoneReview } from '@/components/admin/moderation/use-capstone-review'
 import type { ReviewDrafts, ReviewNotice } from '@/components/admin/moderation/use-review-drafts'
+import { getCapstoneDefinition } from '@/config/capstones'
 import { formatDate, formatNumber } from '@/lib/admin/format'
 import type { ModerationCapstoneRow } from '@/lib/admin/moderation-service'
 import { learnerUrl } from '@/lib/learner-url'
@@ -239,6 +240,7 @@ function ReviewMessage({ variant, title, description }: ReviewNotice) {
 function LearnerWork({ capstone }: { capstone: ModerationCapstoneRow }) {
   const ref = useRef<HTMLElement>(null)
   const reach = capstoneReach(capstone)
+  const brief = getCapstoneDefinition(capstone.moduleSlug, capstone.briefVersion)
   const ReachIcon = reach.isLive === false ? Lock : Globe
   // The buttons of the capstone before this one are gone, so the focus is on the dialog or the page,
   // or still in the question about that one, which takes a moment to fade out.
@@ -281,6 +283,16 @@ function LearnerWork({ capstone }: { capstone: ModerationCapstoneRow }) {
           <ReachIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-admin-fg-muted" />
           {reachText(reach)}
         </p>
+      )}
+      {brief && (
+        <details className="rounded-md border border-admin-border p-3">
+          <summary className="cursor-pointer rounded text-sm font-medium text-admin-fg">
+            The brief they worked from
+          </summary>
+          <div className="mt-3">
+            <CapstoneText text={[brief.scenario, brief.dataPack].filter(Boolean).join('\n\n')} />
+          </div>
+        </details>
       )}
       {capstone.content.trim() ? (
         <CapstoneText text={capstone.content} />

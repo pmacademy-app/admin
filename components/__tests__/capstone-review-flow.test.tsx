@@ -28,7 +28,7 @@ import { ModerationWorkspace } from '@/components/admin/moderation/ModerationWor
 import { getCapstoneDefinition } from '@/config/capstones'
 import type { ModerationCapstoneRow } from '@/lib/admin/moderation-service'
 
-const requirements = getCapstoneDefinition('foundations')!.requirements
+const requirements = getCapstoneDefinition('foundations', 1)!.requirements
 
 /** Sent by someone with a public portfolio: the learner site shows it before anyone reviews it. */
 const LIVE = { isPublic: true, portfolioPublic: true, username: 'ada' }

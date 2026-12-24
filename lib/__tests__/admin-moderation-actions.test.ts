@@ -84,6 +84,7 @@ describe('capstone review', () => {
         id: ID,
         user_id: 'learner-1',
         module_slug: MODULE,
+        brief_version: 1,
         status: 'submitted',
         is_public: true,
         submitted_at: SUBMITTED,
@@ -95,6 +96,29 @@ describe('capstone review', () => {
         review_feedback: null,
       },
     ]
+  })
+
+  describe('the pass rule', () => {
+    const [first] = Object.keys(scores)
+    const low = { ...scores, [first]: 1 }
+
+    it('refuses an approval below 2 on any part, names the part and changes nothing', async () => {
+      const result = await call(reviewCapstone, 'POST', ID, { action: 'approve', scores: low })
+      expect(result).toMatchObject({ status: 400, body: { code: 'BELOW_PASS_SCORE' } })
+      expect(JSON.stringify(result.body)).toContain(getCapstoneForModule(MODULE)!.requirements[0].label)
+      expect(row().status).toBe('submitted')
+    })
+
+    it('takes the same scores when changes are asked for', async () => {
+      const result = await call(reviewCapstone, 'POST', ID, { action: 'request_changes', scores: low, feedback: 'More.' })
+      expect(result.status).toBe(200)
+    })
+
+    it('tells the learner again when improved work is approved', async () => {
+      Object.assign(row(), { revision_count: 1, review_history: [{ action: 'approve', was_public: true }] })
+      await call(reviewCapstone, 'POST', ID, approve)
+      expect(dispatch.mock.calls.at(-1)?.[0]).toMatchObject({ id: `capstone-reviewed-${ID}-r1`, payload: { briefVersion: 1 } })
+    })
   })
 
   describe('and what the learner chose to show', () => {
