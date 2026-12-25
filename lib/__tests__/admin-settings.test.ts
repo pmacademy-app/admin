@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { NextRequest } from 'next/server'
-import { SettingsReadError, SettingsService } from '../admin/settings-service'
-import { resolveReferralRewardXp } from '../referral/referral-service'
 import { REFERRAL_REWARD_XP } from '../referral/reward'
+import { SettingsReadError, SettingsService } from '../admin/settings-service'
 import type {
   ProductSettings,
   LearningSettings,
@@ -473,7 +472,7 @@ describe('settings when the database fails', () => {
       expect(product.maintenanceMode).toBe(false)
       // Owner decision: verification stays off, so an outage must not switch it on.
       await expect(SettingsService.isEmailVerificationRequired()).resolves.toBe(false)
-      await expect(resolveReferralRewardXp()).resolves.toBe(REFERRAL_REWARD_XP)
+      await expect(SettingsService.getLearningSettings()).resolves.toMatchObject({ xpReferralReward: REFERRAL_REWARD_XP })
       await expect(SettingsService.getEmailSettings()).resolves.toMatchObject({ fromName: 'Prodily' })
       await expect(SettingsService.getOnboardingSettings()).resolves.toMatchObject({ enabled: true })
     })
