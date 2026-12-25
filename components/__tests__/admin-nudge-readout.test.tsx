@@ -17,7 +17,7 @@ vi.mock('@/lib/api/client', () => ({
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 
-import { AdminNudgeReadoutCard, formatLift } from '@/components/admin/dashboard/AdminNudgeReadoutCard'
+import { AdminNudgeReadoutCard } from '@/components/admin/dashboard/AdminNudgeReadoutCard'
 import { AdminLifecyclePreviewButton } from '@/components/admin/communications/AdminLifecyclePreviewButton'
 
 let container: HTMLDivElement
@@ -39,12 +39,8 @@ const readout = (over: Partial<AdminNudgeReadout>): AdminNudgeReadout => ({
   key: 'nudge.portfolio_ready',
   name: 'Portfolio ready',
   sent: 0,
-  heldOut: 0,
   reminded: 0,
   treatedRate: 0,
-  holdoutRate: 0,
-  lift: 0,
-  ready: false,
   ...over,
 })
 
@@ -57,82 +53,30 @@ const cells = (name: string) => {
 }
 
 describe('AdminNudgeReadoutCard', () => {
-  it('shows who got the email, who did not, and how both groups did', () => {
+  it('shows who got each email and how many did what it asks', () => {
     act(() =>
       root.render(
         <AdminNudgeReadoutCard
-          retireReady={false}
           nudges={[
-            readout({ sent: 240, heldOut: 100, reminded: 80, treatedRate: 0.25, holdoutRate: 0.1, lift: 0.15, ready: true }),
-            readout({
-              key: 'nudge.fellow_eligible',
-              name: 'Fellow eligible',
-              sent: 50,
-              heldOut: 20,
-              reminded: 5,
-              treatedRate: 0.1,
-              holdoutRate: 0.15,
-              lift: -0.05,
-            }),
+            readout({ sent: 240, reminded: 80, treatedRate: 0.25 }),
+            readout({ key: 'nudge.fellow_eligible', name: 'Fellow eligible' }),
           ]}
         />,
       ),
     )
 
-    expect(cells('Portfolio ready')).toEqual(['240', '80', '100', '25.0%', '10.0%', '+15.0 points'])
-    expect(cells('Fellow eligible')).toEqual(['50', '5', '20', '10.0%', '15.0%', '−5.0 points'])
+    expect(cells('Portfolio ready')).toEqual(['240', '80', '25.0%'])
+    // Nobody got it: 0% would claim that nobody did it.
+    expect(cells('Fellow eligible')).toEqual(['0', '0', 'Nobody got it yet'])
     expect(container.textContent).toContain('Counts people whose portfolio is public now.')
     expect(container.textContent).toContain('Counts people who asked for the Fellow title within 14 days.')
-  })
-
-  it('never shows 0% for a group with nobody in it', () => {
-    act(() =>
-      root.render(
-        <AdminNudgeReadoutCard
-          retireReady={false}
-          nudges={[
-            readout({ sent: 40, heldOut: 0, treatedRate: 0.25, holdoutRate: 0, lift: 0, liftAvailable: false }),
-            readout({
-              key: 'nudge.fellow_eligible',
-              name: 'Fellow eligible',
-              sent: 50,
-              heldOut: 20,
-              treatedRate: 0.1,
-              holdoutRate: 0.1,
-              lift: 0,
-              liftAvailable: true,
-            }),
-          ]}
-        />,
-      ),
-    )
-
-    expect(cells('Portfolio ready').slice(-2)).toEqual(['No group yet', 'Nothing to compare yet'])
-    // A measured difference of zero is still a number.
-    expect(cells('Fellow eligible').slice(-1)).toEqual(['0.0 points'])
-  })
-
-  it('says when the campaigns sent by hand can stop, and never that the comparison can', () => {
-    act(() => root.render(<AdminNudgeReadoutCard retireReady={false} nudges={[readout({})]} />))
-    expect(container.textContent).toContain('Keep sending these campaigns by hand for now.')
-    expect(container.textContent).toContain('200 people')
-
-    act(() => root.render(<AdminNudgeReadoutCard retireReady nudges={[readout({ ready: true })]} />))
-    expect(container.textContent).toContain('You can stop sending these campaigns by hand.')
-    expect(container.textContent).not.toMatch(/holdout|treated|retire/i)
+    expect(container.textContent).not.toMatch(/on purpose|holdout|difference|by hand/i)
   })
 
   it('shows a warning instead of a zero table when the numbers could not be read', () => {
-    act(() => root.render(<AdminNudgeReadoutCard retireReady={false} failed nudges={[readout({})]} />))
+    act(() => root.render(<AdminNudgeReadoutCard failed nudges={[readout({})]} />))
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('could not be loaded')
     expect(container.querySelector('table')).toBeNull()
-    expect(container.textContent).not.toContain('by hand')
-  })
-
-  it('formats a difference in signed percentage points', () => {
-    expect(formatLift(0.123)).toBe('+12.3 points')
-    expect(formatLift(-0.02)).toBe('−2.0 points')
-    expect(formatLift(0)).toBe('0.0 points')
   })
 })
 
@@ -147,7 +91,7 @@ describe('AdminLifecyclePreviewButton', () => {
     })
   }
 
-  it('POSTs a forced dry run and shows the counts', async () => {
+  const answer = (over: Record<string, unknown> = {}) =>
     apiPost.mockResolvedValue({
       ok: true,
       status: 200,
@@ -155,34 +99,41 @@ describe('AdminLifecyclePreviewButton', () => {
         success: true,
         dryRun: true,
         force: true,
-        paused: false,
-        lifecycleQueued: 7,
-        queuedBySequence: { 'lifecycle.inactive_3d': 4, 'lifecycle.inactive_7d': 3 },
-        heldOut: 2,
-        skippedTimezone: 0,
-        skippedNoSegment: 11,
-        nudges: { 'nudge.portfolio_ready': 5, 'nudge.fellow_eligible': 1 },
-        nudgesHeldOut: 3,
-        nudgePagesSkipped: 0,
+        queuedBySequence: { 'lifecycle.d1_never_started': 4, 'lifecycle.streak_at_risk': 9 },
+        nudges: { 'nudge.portfolio_ready': 5 },
+        switchedOff: ['lifecycle.streak_at_risk'],
+        complete: true,
+        skippedFrequencyCapped: 0,
+        pagesSkipped: 0,
+        ...over,
       },
     })
 
-    act(() => root.render(<AdminLifecyclePreviewButton names={{ 'nudge.portfolio_ready': 'Portfolio ready' }} />))
+  const resultText = async () => {
+    act(() => root.render(<AdminLifecyclePreviewButton />))
     await clickPreview()
+    return container.querySelector('[data-testid="lifecycle-preview-result"]')!.textContent ?? ''
+  }
 
-    expect(apiPost).toHaveBeenCalledTimes(1)
+  it('POSTs a forced dry run and shows the count per email in plain words', async () => {
+    answer()
+    const text = await resultText()
+
     expect(apiPost.mock.calls[0][0]).toBe('/api/admin/automations/lifecycle-preview?force=true')
-
-    const result = container.querySelector('[data-testid="lifecycle-preview-result"]')!
-    expect(result).toBeTruthy()
-    const text = result.textContent ?? ''
-    expect(text).toContain('Come-back emails7')
-    expect(text).toContain('Come-back emails left out on purpose2')
-    expect(text).toContain('Next-step emails left out on purpose3')
     expect(text).toContain('Nothing was sent or saved.')
-    expect(text).toContain('lifecycle.inactive_3d4')
+    expect(text).toContain('Not started after 1 day4')
+    expect(text).toContain('Streak at riskoff now, would reach 9')
     expect(text).toContain('Portfolio ready5')
-    expect(text).toContain('nudge.fellow_eligible1')
+    expect(text).not.toContain('not complete')
+    expect(text).not.toContain('email limit')
+  })
+
+  it('says when the count is not complete and who was left out by the email limit', async () => {
+    answer({ complete: false, skippedFrequencyCapped: 2 })
+    const text = await resultText()
+
+    expect(text).toContain('This count is not complete')
+    expect(text).toContain('Left out because of the email limit: 2 learners.')
   })
 
   it('shows the error when the preview fails', async () => {

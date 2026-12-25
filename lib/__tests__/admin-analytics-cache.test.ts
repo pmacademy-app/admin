@@ -120,8 +120,8 @@ describe('AnalyticsService.getAnalyticsWorkspaceData cache', () => {
     expect(compute).toHaveBeenCalledTimes(4)
   })
 
-  it('shares one entry across the non-growth tabs and still echoes the requested tab', async () => {
-    const tabs = ['overview', 'learners', 'learning', 'engagement', 'outcomes'] as const
+  it('shares one entry across the tabs without data of their own and still echoes the requested tab', async () => {
+    const tabs = ['overview', 'learning', 'engagement', 'outcomes'] as const
     for (const tab of tabs) {
       const data = await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '30d', tab })
       expect(data.tab).toBe(tab)
@@ -129,9 +129,11 @@ describe('AnalyticsService.getAnalyticsWorkspaceData cache', () => {
     expect(compute).toHaveBeenCalledTimes(1)
     expect(cacheState.store.size).toBe(1)
 
-    // Growth carries extra data, so it has its own entry and its own tab echo.
+    // Growth and learners carry extra data, so each has its own entry and its own tab echo.
     expect((await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '30d', tab: 'growth' })).tab).toBe('growth')
     expect(compute).toHaveBeenCalledTimes(2)
+    expect((await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '30d', tab: 'learners' })).tab).toBe('learners')
+    expect(compute).toHaveBeenCalledTimes(3)
   })
 
   it('echoes the requested tab on a failed, uncached result too', async () => {

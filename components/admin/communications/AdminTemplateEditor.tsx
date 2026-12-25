@@ -21,6 +21,7 @@ import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { useShowProblem } from '@/components/admin/ui/use-show-problem'
+import { CAMPAIGN_TEMPLATE } from '@/lib/admin/campaign'
 import { apiPatch, type ApiResult } from '@/lib/api/client'
 import type { AdminTemplateDetail } from '@/lib/admin/communications-service'
 
@@ -68,7 +69,8 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
   const { formRef, showProblem } = useShowProblem()
   const htmlRef = React.useRef<HTMLTextAreaElement>(null)
 
-  const isLocked = detail.isCritical
+  const isCampaign = detail.key === CAMPAIGN_TEMPLATE
+  const isLocked = detail.isCritical || isCampaign
   const isEdited = text.subject !== base.subject || text.html !== base.html
   const isOutdated = latest.version > base.version
   const unknown = unknownNames(text)
@@ -175,7 +177,11 @@ export function AdminTemplateEditor({ detail }: { detail: AdminTemplateDetail })
         <AdminAlert
           variant="info"
           title="Read only"
-          description="People need this email to get into their account, so it cannot be changed or paused here."
+          description={
+            isCampaign
+              ? 'The text of a campaign is written in the broadcast itself. To pause every campaign, use its switch under Automations.'
+              : 'People need this email to get into their account, so it cannot be changed or paused here.'
+          }
         />
       )}
       {!detail.sendable && !isLocked && (

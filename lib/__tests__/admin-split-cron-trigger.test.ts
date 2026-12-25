@@ -50,6 +50,19 @@ describe('triggerLearnerCron', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer cron-secret-for-tests')
   })
 
+  it('adds a query only for a dry run', async () => {
+    fetchMock.mockImplementation(async () => new Response('{}', { status: 200 }))
+    const { triggerLearnerCron } = await import('@/lib/admin/cron-trigger')
+
+    await triggerLearnerCron('lifecycle', { query: { dryRun: true } })
+    await triggerLearnerCron('lifecycle', { query: { dryRun: true, force: true } })
+
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
+      'https://learner.example.com/api/cron/lifecycle?dryRun=true',
+      'https://learner.example.com/api/cron/lifecycle?dryRun=true&force=true',
+    ])
+  })
+
   it('refuses a job that is not on the allowlist without calling out', async () => {
     const { triggerLearnerCron } = await import('@/lib/admin/cron-trigger')
     expect(await triggerLearnerCron('../internal/revalidate')).toEqual({ ok: false, reason: 'unknown_job' })

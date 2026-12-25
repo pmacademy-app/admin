@@ -94,23 +94,22 @@ export interface AdminUsersQueryResponse {
   error?: string
 }
 
-/** POST /api/admin/automations/lifecycle-preview: what a lifecycle run would do, with nothing written. */
+/** POST /api/admin/automations/lifecycle-preview: what a lifecycle run would do, with nothing sent or saved. */
 export interface AdminLifecyclePreviewResponse {
   success: boolean
   dryRun: true
   force: boolean
-  paused: boolean
-  lifecycleQueued: number
+  /** Learners per come-back email, switched-off ones included. */
   queuedBySequence: Record<string, number>
-  heldOut: number
-  skippedTimezone: number
-  skippedNoSegment: number
-  /** Pages of learners skipped entirely (lifecycle emails and nudges) by a failed progress or preferences read. */
-  pagesSkipped: number
+  /** Learners per next-step email, switched-off ones included. */
   nudges: Record<string, number>
-  nudgesHeldOut: number
-  /** Pages whose nudges were not evaluated: every page in `pagesSkipped`, plus nudge-only failures. */
-  nudgePagesSkipped: number
+  switchedOff: string[]
+  /** False when the run stopped before the last learner. */
+  complete: boolean
+  /** Left out because they already had their share of email. */
+  skippedFrequencyCapped: number
+  /** Groups of learners that could not be read. */
+  pagesSkipped: number
   error?: string
 }
 

@@ -60,8 +60,8 @@ export async function press(el: Element, key: string, init: KeyboardEventInit = 
   return notPrevented
 }
 
-export async function type(input: HTMLInputElement, value: string) {
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+export async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set
   await act(async () => {
     setValue?.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))

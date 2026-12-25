@@ -9,8 +9,14 @@
  *   has, so a batch that starts anyway finds nobody. The real one moves to `audienceIds`.
  * - `sendingFrom`: this app is sending. The status is stored as `paused`, which the learner site
  *   leaves alone.
+ * - `content`: the text of a campaign. Every write has to carry it.
+ * - `repeat`: the learner site adds the next one when this one is done. Cancelling, or sending
+ *   from here, drops it.
+ *
+ * When the learner site adds the next one of a series, it has `sourceFilters` but no `userIds`.
  */
 import type { Json } from '@/types/database'
+import type { CampaignContent, Repeat } from './campaign'
 import type { AdminUserFilters } from './types'
 
 export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'paused' | 'completed' | 'failed' | 'cancelled'
@@ -24,6 +30,8 @@ interface StoredFilters extends Partial<FixedAudience> {
   cancelledAt?: string
   audienceIds?: string[]
   sendingFrom?: 'admin'
+  content?: CampaignContent
+  repeat?: Repeat
 }
 
 /** An empty list would mean everyone to the learner site. */
@@ -37,6 +45,23 @@ export function fixedAudience(filters: unknown): FixedAudience | null {
   const { userIds, sourceFilters } = read(filters)
   return sourceFilters && Array.isArray(userIds) ? { userIds, sourceFilters } : null
 }
+
+/** The text of a campaign and how often it repeats. Neither is part of the audience. */
+export function campaignOf(filters: unknown): { content: CampaignContent | null; repeat: Repeat | null } {
+  const { content, repeat } = read(filters)
+  return { content: content ?? null, repeat: repeat ?? null }
+}
+
+/** The filters the admin chose, without any mark. This is what may be queried and shown. */
+export function chosenFilters(filters: unknown): AdminUserFilters {
+  const stored = read(filters) as StoredFilters & AdminUserFilters
+  if (stored.sourceFilters) return stored.sourceFilters
+  const chosen: Record<string, unknown> = { ...stored }
+  for (const mark of ['cancelledAt', 'audienceIds', 'sendingFrom', 'content', 'repeat']) delete chosen[mark]
+  return chosen as AdminUserFilters
+}
+
+const carried = (content: CampaignContent | null) => (content ? { content } : {})
 
 /** The people a broadcast was for before it was cancelled, or null when it only ever had filters. */
 export const audienceBeforeCancel = (filters: unknown): string[] | null => {
@@ -52,11 +77,15 @@ export function statusOf(row: { status: string; recipient_filters: unknown }): B
   return row.status as BroadcastStatus
 }
 
-/** The columns for a broadcast this app is working on, or has just stopped working on. */
-export function storedProgress(status: BroadcastStatus, audience: FixedAudience) {
+/**
+ * The columns for a broadcast this app is working on, or has just stopped working on. It never
+ * writes `repeat`: once this app sends a broadcast, the series is over.
+ */
+export function storedProgress(status: BroadcastStatus, audience: FixedAudience, content: CampaignContent | null = null) {
+  const stored = { ...audience, ...carried(content) }
   return status === 'sending'
-    ? { status: 'paused', recipient_filters: toJson({ ...audience, sendingFrom: 'admin' }) }
-    : { status, recipient_filters: toJson(audience) }
+    ? { status: 'paused', recipient_filters: toJson({ ...stored, sendingFrom: 'admin' }) }
+    : { status, recipient_filters: toJson(stored) }
 }
 
 /** The columns for a cancelled broadcast. Cancelling again keeps what the first time stored. */
@@ -67,9 +96,10 @@ export function storedCancel(filters: unknown, cancelledAt: string) {
     status: 'cancelled',
     recipient_filters: toJson({
       userIds: [NOBODY],
-      sourceFilters: fixedAudience(filters)?.sourceFilters ?? ((filters ?? {}) as AdminUserFilters),
+      sourceFilters: chosenFilters(filters),
       cancelledAt,
       ...(audienceIds && { audienceIds }),
+      ...carried(campaignOf(filters).content),
     }),
   }
 }

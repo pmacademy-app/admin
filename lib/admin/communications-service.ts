@@ -10,11 +10,11 @@
 import { createServiceRoleClient } from '@/lib/supabase'
 import { EMAIL_TEMPLATE_MAP, renderEmailTemplate } from '@/emails'
 import { AUTOMATION_METADATA, EmailAutomationsService } from '@/lib/notifications/automations/service'
-import { DEFAULT_LIFECYCLE_HOLDOUT_PERCENT } from '@/lib/notifications/lifecycle/holdout'
 import type { AdminAttentionItem } from './types'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { formatDateKey } from './format'
 import { readNumberedPage } from './numbered-page'
+import { loadEmailResults, type EmailResultCounts } from './email-results'
 import { buildAttentionItems, FAILED_EMAIL_STATUSES, loadOpsSignals } from './ops-signals'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
@@ -30,7 +30,7 @@ import {
 import type { ProofNudgeKey } from '@/lib/growth/proof-nudges'
 import { canBroadcastTemplate, notSendableReason, requirementsOf, type PublishedVersion } from './template-gate'
 import {
-  TEMPLATE_SAMPLE_VARIABLES,
+  sampleVariablesFor,
   TEMPLATE_VARIABLE_CATALOG,
   type AdminTemplateVariable,
 } from './template-variables'
@@ -137,37 +137,23 @@ export interface AdminNotificationEventItem {
 }
 
 /** Per-sequence operational counts for a Phase 1 lifecycle reactivation automation. */
-export interface AdminLifecycleSequenceMetric {
+export interface AdminLifecycleSequenceMetric extends EmailResultCounts {
   key: string
   name: string
-  /** Treatment sends that entered the email queue (any status) for this sequence. */
-  treated: number
-  /** Delivered treatment sends. */
-  delivered: number
-  /** Failed + dead-lettered treatment sends. */
-  failed: number
-  /** Recorded holdout assignments (notification_events, reason `lifecycle_holdout:<key>`). */
-  holdout: number
 }
 
 export interface AdminLifecycleMetrics {
-  /** Configured holdout share (read-only; code-controlled, not editable from Admin). */
-  holdoutPercent: number
+  /** One row per email, last 30 days: every come-back email, plus any other that went out. */
   sequences: AdminLifecycleSequenceMetric[]
   /** True when the counts could not be read. `sequences` is empty then, not zero. */
   sequencesFailed: boolean
   /**
-   * Proof-nudge readout (treated vs holdout, distinct users). portfolio_ready's outcome is
-   * "currently public" (not time-bound); fellow_eligible's is a request within 14 days.
+   * Proof-nudge readout (distinct users). portfolio_ready's outcome is "currently public"
+   * (not time-bound); fellow_eligible's is a request within 14 days.
    */
   nudges: AdminNudgeReadout[]
   /**
-   * Both nudges have ≥ NUDGE_RETIRE_MIN_TREATED treated users and positive lift, i.e.
-   * the manual campaign scripts are ready to retire. The holdout stays either way.
-   */
-  retireReady: boolean
-  /**
-   * True when the nudge readout failed to load and `nudges` / `retireReady` are the zeroed
+   * True when the nudge readout failed to load and `nudges` is the zeroed
    * fallback, so the UI must not present them as real data.
    */
   nudgesFailed: boolean
@@ -497,7 +483,7 @@ export class CommunicationsService {
   /** The built-in text with sample data. Null when it does not render, so the editor still opens. */
   private static async renderBuiltIn(templateKey: string): Promise<{ html: string; text: string } | null> {
     try {
-      return await renderEmailTemplate(templateKey, TEMPLATE_SAMPLE_VARIABLES)
+      return await renderEmailTemplate(templateKey, sampleVariablesFor(templateKey))
     } catch (err) {
       console.warn('[CommunicationsService] Template does not render:', { templateKey, err })
       return null
@@ -541,24 +527,13 @@ export class CommunicationsService {
   }
 
   /**
-   * Read-only operational metrics for the Phase 1 lifecycle reactivation sequences.
+   * What each email did in the last 30 days (see `email-results.ts`). Every `lifecycle.*`
+   * automation is listed, plus any other template that went out.
    *
-   * Every number is derived directly from existing production data — no analytics
-   * are invented:
-   *   - treated / delivered / failed come from `email_queue` filtered by the
-   *     sequence's `template_key` (treatment sends that entered the queue).
-   *   - holdout comes from the `notification_events` rows the lifecycle cron writes
-   *     with `skipped_reason = 'lifecycle_holdout:<key>'`.
-   *
-   * The `holdoutPercent` is the code-controlled constant, surfaced read-only so an
-   * admin can see the experiment design without being able to alter it here.
-   *
-   * It also carries the proof-nudge readout (see `nudge-readout.ts`): sent / held out /
-   * reminded per nudge, treated vs holdout outcome rates and lift, cached 120s under the
+   * It also carries the proof-nudge readout (see `nudge-readout.ts`), cached 120s under the
    * `admin-automations` tag.
    */
   public static async getLifecycleMetrics(): Promise<AdminLifecycleMetrics> {
-    const supabase = createServiceRoleClient()
     const sequencesMeta = AUTOMATION_METADATA.filter((a) => a.key.startsWith('lifecycle.'))
     const nudgeNames: Partial<Record<ProofNudgeKey, string>> = {}
     for (const meta of AUTOMATION_METADATA) {
@@ -639,36 +614,30 @@ export class CommunicationsService {
       }
     })()
 
-    const count = async (query: PromiseLike<{ count: number | null; error: { message: string } | null }>) => {
-      const { count: total, error } = await query
-      if (error || total === null) throw new Error(error?.message ?? 'no count returned')
-      return total
-    }
-    const emails = (key: string) =>
-      supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('template_key', key)
-    const sequencesPromise = Promise.all(
-      sequencesMeta.map(async ({ key, name }): Promise<AdminLifecycleSequenceMetric> => {
-        const [treated, delivered, failed, holdout] = await Promise.all([
-          count(emails(key)),
-          count(emails(key).eq('status', 'delivered')),
-          count(emails(key).in('status', [...FAILED_EMAIL_STATUSES])),
-          count(
-            supabase
-              .from('notification_events')
-              .select('id', { count: 'exact', head: true })
-              .eq('skipped_reason', `lifecycle_holdout:${key}`)
-          ),
-        ])
-        return { key, name, treated, delivered, failed, holdout }
+    const sequencesPromise = cacheWithMaxAge(
+      // As an array: a Map does not survive the cache.
+      async () => [...(await loadEmailResults(createServiceRoleClient(), FAILED_EMAIL_STATUSES))],
+      ['admin-email-results'],
+      { revalidate: 120, tags: [ADMIN_CACHE_TAGS.automations] }
+    )()
+      .then((rows) => new Map(rows))
+      .then((results): AdminLifecycleSequenceMetric[] => {
+        const names = new Map(AUTOMATION_METADATA.map((a) => [a.key as string, a.name]))
+        const keys = new Set<string>([...sequencesMeta.map((a) => a.key), ...[...results.keys()].sort()])
+        const nothing = [...results.values()].some((row) => row.clicked !== null) ? 0 : null
+        return [...keys].map((key) => ({
+          key,
+          name: names.get(key) ?? templateDisplayName(key),
+          ...(results.get(key) ?? { delivered: 0, failed: 0, clicked: nothing, unsubscribed: 0, judged: 0, cameBack: 0 }),
+        }))
       })
-    ).catch((err) => {
-      console.warn('[CommunicationsService] lifecycle counts failed:', err)
-      return null
-    })
+      .catch((err) => {
+        console.warn('[CommunicationsService] email results failed:', err)
+        return null
+      })
 
     const [sequences, readout] = await Promise.all([sequencesPromise, nudgeReadoutPromise])
     return {
-      holdoutPercent: DEFAULT_LIFECYCLE_HOLDOUT_PERCENT,
       sequences: sequences ?? [],
       sequencesFailed: sequences === null,
       ...readout,

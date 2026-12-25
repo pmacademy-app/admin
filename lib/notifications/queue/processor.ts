@@ -18,6 +18,7 @@ import { sanitizeStructuredPayload, maskEmailAddress } from '@/lib/monitoring/re
 import { createServiceRoleClient } from '@/lib/supabase'
 import { EmailAutomationsService } from '../automations/service'
 import type { EmailAutomationKey } from '../automations/types'
+import { regularPriority } from '../email-lanes'
 import { log } from '@/lib/monitoring/log'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -274,7 +275,8 @@ export async function enqueueNotificationItem(
         template_variables: (templateVariables as unknown as import('@/lib/supabase').Json),
         event_id: toStoredEventId(params.eventId),
         event_type: params.eventType,
-        priority: priorityDef.numericValue,
+        // The learner site sends by this number, so regular email needs the same one here.
+        priority: regularPriority(params.templateKey, params.broadcastId) ?? priorityDef.numericValue,
         status: 'pending',
         attempt_count: 0,
         max_attempts: priorityDef.maxRetries,

@@ -1,7 +1,7 @@
 import type { EmailAutomationKey } from '@/lib/notifications/automations/types'
 import { humanizeKey } from '@/lib/admin/format'
 
-export type AutomationGroupId = 'account' | 'milestones' | 'comeback' | 'nudges' | 'digests'
+export type AutomationGroupId = 'account' | 'milestones' | 'comeback' | 'nudges' | 'digests' | 'internal'
 
 interface EmailCopy {
   name: string
@@ -38,6 +38,11 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     name: 'Capstone reviewed',
     who: 'A learner whose capstone was approved but is private, or needs changes.',
     group: 'milestones',
+  },
+  'contact.auto_reply': {
+    name: 'Contact form reply',
+    who: 'Anyone who writes to you with the contact form. At most 1 a day per address and 15 a day in total.',
+    group: 'account',
   },
   'achievement.badge_earned': { name: 'Badge earned', who: 'A learner who earns a badge.', group: 'milestones' },
   'achievement.level_up': { name: 'Level up', who: 'A learner who reaches a new level.', group: 'milestones' },
@@ -82,12 +87,72 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     who: 'Learners who once had a streak of 2 days or more and have been away for 3 days.',
     group: 'comeback',
   },
+  'lifecycle.d7_never_started': {
+    name: 'Not started after 7 days',
+    who: 'Learners who joined a week ago and have not started. Once.',
+    group: 'comeback',
+  },
+  'lifecycle.d14_never_started': {
+    name: 'Not started after 14 days',
+    who: 'Learners who joined two weeks ago and have not started. Once.',
+    group: 'comeback',
+  },
+  'lifecycle.d30_never_started': {
+    name: 'Not started after 30 days',
+    who: 'Learners who joined a month ago and have not started. Once, and it says it is the last one.',
+    group: 'comeback',
+  },
+  'lifecycle.streak_at_risk': {
+    name: 'Streak at risk',
+    who: 'Learners with a streak of 3 days or more who have not studied today and have no freeze left. At 8 PM in their own time zone. They get no morning reminder while this is on.',
+    group: 'comeback',
+  },
+  'lifecycle.freeze_used': {
+    name: 'Streak freeze',
+    who: 'Learners who missed yesterday and can still save a streak of 3 days or more with a freeze. At 8 PM in their own time zone, with a note in the app the same day.',
+    group: 'comeback',
+  },
+  'lifecycle.d60_quiet': {
+    name: 'Quiet for 60 days',
+    who: 'Learners who have not studied for 60 days, with the newest blog posts. Once.',
+    group: 'comeback',
+  },
+  'lifecycle.d90_quiet': {
+    name: 'Quiet for 90 days',
+    who: 'Learners who have not studied for 90 days. Once, and it says it is the last one.',
+    group: 'comeback',
+  },
   'inactive.resume_learning': {
     name: 'Resume learning',
     who: 'Nobody yet. Nothing on the learner site sends it.',
     group: 'comeback',
   },
 
+  'lifecycle.lesson_below_70': {
+    name: 'Lesson under 70 percent',
+    who: 'Learners who tried a quiz, stayed under 70 percent and did not try again for 2 days. Once per lesson.',
+    group: 'nudges',
+  },
+  'lifecycle.capstone_draft': {
+    name: 'Capstone draft waiting',
+    who: 'Learners who have not touched a capstone draft for 5 days. Once per draft.',
+    group: 'nudges',
+  },
+  'lifecycle.capstone_changes': {
+    name: 'Capstone changes waiting',
+    who: 'Learners who were asked for changes 5 days ago and have not sent the capstone back. Once per review.',
+    group: 'nudges',
+  },
+  'lifecycle.next_module': {
+    name: 'Next module',
+    who: 'Learners who finished a module 3 days ago and have not opened the next one. Once per module.',
+    group: 'nudges',
+  },
+  'lifecycle.certificate_followup': {
+    name: 'Certificate follow-up',
+    who: 'Learners who got a certificate 3 days ago: LinkedIn, inviting a friend, a review. Once per certificate.',
+    group: 'nudges',
+  },
   'nudge.portfolio_ready': {
     name: 'Portfolio ready',
     who: 'Learners whose portfolio is ready but still private. Once, and once more after 7 days.',
@@ -108,6 +173,22 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     name: 'Daily reminder',
     who: 'Learners with flashcards to review who have not studied that day. From 9 AM in their own time zone, or the hour they picked. It stops 30 days after their last visit.',
     group: 'digests',
+  },
+
+  'lifecycle.weekly_digest': {
+    name: 'Weekly email to quiet learners',
+    who: 'Learners who have been quiet for 30 days or more, once a week, in a week with a new blog post and only when there is room. After 8 without a click it goes every 3 weeks.',
+    group: 'digests',
+  },
+  'marketing.campaign': {
+    name: 'Campaigns',
+    who: 'The people you choose, when you send or schedule a campaign under Broadcasts. Switching this off pauses every campaign.',
+    group: 'digests',
+  },
+  'owner.daily_summary': {
+    name: 'Daily summary',
+    who: 'You, once a day at 9 AM India time, when something is waiting or wrong. Every Monday with the numbers of the week.',
+    group: 'internal',
   },
 }
 

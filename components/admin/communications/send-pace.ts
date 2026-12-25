@@ -1,10 +1,10 @@
 import { pluralize } from '@/lib/admin/format'
 
 /**
- * How the learner site spreads out bulk email (broadcasts, reminders, recaps). These are the
- * defaults in the web repo's lib/notifications/email-lanes.ts. Change both together.
+ * How the learner site spreads out broadcasts: they may use 280 of the 350 regular emails a day.
+ * These are the defaults in lib/notifications/email-lanes.ts, the same file as in the web repo.
  */
-const BULK_PER_RUN = 6
+const BULK_PER_RUN = 12
 const RUN_MINUTES = 5
 const BULK_PER_DAY = 280
 

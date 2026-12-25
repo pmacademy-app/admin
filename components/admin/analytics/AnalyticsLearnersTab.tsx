@@ -3,6 +3,7 @@
 import React from 'react'
 import { Activity, Flame, Shield, Users } from 'lucide-react'
 import { AnalyticsLead } from '@/components/admin/analytics/AnalyticsLead'
+import { LearnerStates } from '@/components/admin/analytics/LearnerStates'
 import type { TabContext } from '@/components/admin/analytics/tab-data'
 import { BarList, toLargest } from '@/components/admin/dashboard/BarList'
 import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
@@ -84,6 +85,8 @@ export function AnalyticsLearnersTab({ data, range, read }: { data: AdminLearner
       />
 
       <AdminLearnerActivityChart data={data.growthSeries} />
+
+      <LearnerStates weeks={data.stateWeeks ?? null} />
 
       <section aria-labelledby="active-now" className="space-y-3">
         <div>

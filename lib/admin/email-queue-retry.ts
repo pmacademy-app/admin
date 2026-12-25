@@ -10,6 +10,7 @@ import { getBatchUserNotificationPreferences, isChannelEnabledByPreferences } fr
 import { AUTH_EMAIL_EXPIRED_RETRY_MESSAGE, isExpiredAuthQueueRow } from '@/lib/notifications/queue/helpers'
 import type { NotificationCategory } from '@/lib/notifications/types'
 import { createServiceRoleClient } from '@/lib/supabase'
+import { CAMPAIGN_TEMPLATE } from './campaign'
 import { statusOf } from './broadcast-state'
 import type { RecordAudit } from './comms-route'
 import { pluralize } from './format'
@@ -84,7 +85,7 @@ async function readSuppressed(items: QueueItem[]): Promise<Set<string>> {
 /** The switches an email obeys. They are the ones its sender checked when it was first queued. */
 function categoriesOf({ template_key: key, event_type }: QueueItem): NotificationCategory[] {
   if (event_type === 'admin.broadcast') {
-    return ['learning', 'product_updates', ...(key.startsWith('marketing.') ? (['marketing'] as const) : [])]
+    return ['learning', 'product_updates', ...(key.startsWith('marketing.') && key !== CAMPAIGN_TEMPLATE ? (['marketing'] as const) : [])]
   }
   if (event_type === 'admin.manual_trigger') return ['learning']
   if (key.startsWith('auth.')) return ['security']

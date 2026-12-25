@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { audienceFiltersSchema } from '@/lib/admin/audience-filter-schema'
+import { campaignContentSchema } from '@/lib/admin/campaign'
 import { auditFirst } from '@/lib/admin/comms-route'
 import { logAdminAction } from '@/lib/admin/guard'
 import { requireUuidParam } from '@/lib/admin/route-params'
@@ -20,6 +21,7 @@ const updateSchema = z.object({
     .transform((value) => (value === null ? '' : value)),
   batch_size: z.number().int().min(1).max(500).optional(),
   recipient_filters: audienceFiltersSchema.optional(),
+  content: campaignContentSchema.optional(),
 })
 
 /** GET /api/admin/emails/broadcasts/[id]: get broadcast detail */

@@ -14,10 +14,27 @@ import { FellowGranted } from './templates/achievement/FellowGranted'
 import { CapstonePublished } from './templates/achievement/CapstonePublished'
 import { ProofNudgeEmail } from './templates/nudges/ProofNudge'
 import { LifecycleEmail } from './templates/lifecycle/LifecycleEmail'
+import { LifecycleFollowUpEmail } from './templates/lifecycle/LifecycleFollowUpEmail'
+import { CampaignEmail } from './templates/marketing/CampaignEmail'
+import { ContactAutoReply } from './templates/contact/ContactAutoReply'
 import { DirectMessageEmail } from './templates/admin/DirectMessage'
+import { OwnerDailySummaryEmail } from './templates/admin/OwnerDailySummary'
 import { BRAND } from '@/lib/brand'
 
-export const EMAIL_TEMPLATE_MAP: Record<string, { component: React.ComponentType<Record<string, unknown>>; subjectLine: string }> = {
+type TemplateEntry = {
+  component: React.ComponentType<Record<string, unknown>>
+  subjectLine: string
+  /** Variables the template works out for itself; they win over what the caller passed. */
+  derive?: (variables: Record<string, unknown>) => Record<string, unknown>
+}
+
+const followUp = (sequence: string, subjectLine: string): TemplateEntry => ({
+  component: LifecycleFollowUpEmail as unknown as React.ComponentType<Record<string, unknown>>,
+  subjectLine,
+  derive: () => ({ sequence }),
+})
+
+export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   // Critical Auth (Always On - Direct / Hook)
   'auth.verify_email': {
     component: VerifyEmail,
@@ -110,6 +127,10 @@ export const EMAIL_TEMPLATE_MAP: Record<string, { component: React.ComponentType
     component: LifecycleEmail,
     subjectLine: `Ready to start your first lesson on ${BRAND.shortName}?`,
   },
+  'lifecycle.d3_never_started': {
+    component: LifecycleEmail,
+    subjectLine: `Your first lesson is waiting on ${BRAND.shortName}`,
+  },
   'lifecycle.d3_started_not_finished': {
     component: LifecycleEmail,
     subjectLine: `Pick up where you left off on ${BRAND.shortName}`,
@@ -117,6 +138,55 @@ export const EMAIL_TEMPLATE_MAP: Record<string, { component: React.ComponentType
   'lifecycle.streak_broken': {
     component: LifecycleEmail,
     subjectLine: `Your learning streak is waiting on ${BRAND.shortName}`,
+  },
+  'lifecycle.streak_at_risk': {
+    component: LifecycleEmail,
+    subjectLine: 'One lesson today keeps your streak',
+  },
+  'lifecycle.d7_never_started': {
+    component: LifecycleEmail,
+    subjectLine: 'Start with just one lesson',
+  },
+  'lifecycle.d14_never_started': {
+    component: LifecycleEmail,
+    subjectLine: 'Build product work you can show',
+  },
+  'lifecycle.d30_never_started': {
+    component: LifecycleEmail,
+    subjectLine: 'One last note about your first lesson',
+  },
+
+  'lifecycle.freeze_used': followUp('lifecycle.freeze_used', 'Your streak freeze has you covered'),
+  'lifecycle.d60_quiet': followUp('lifecycle.d60_quiet', `What is new on ${BRAND.shortName}`),
+  'lifecycle.d90_quiet': followUp('lifecycle.d90_quiet', `One last update from ${BRAND.shortName}`),
+  'lifecycle.lesson_below_70': followUp('lifecycle.lesson_below_70', 'Give that quiz another try'),
+  'lifecycle.capstone_draft': followUp('lifecycle.capstone_draft', 'Your capstone draft is waiting'),
+  'lifecycle.capstone_changes': followUp('lifecycle.capstone_changes', 'Your capstone review asks for changes'),
+  'lifecycle.next_module': followUp('lifecycle.next_module', 'Your next module is ready'),
+  'lifecycle.certificate_followup': followUp('lifecycle.certificate_followup', 'Add your certificate to LinkedIn'),
+  'lifecycle.weekly_digest': {
+    ...followUp('lifecycle.weekly_digest', '{{newestPostTitle}}'),
+    derive: ({ posts }) => ({
+      sequence: 'lifecycle.weekly_digest',
+      newestPostTitle: (Array.isArray(posts) && posts[0]?.title) || `This week on ${BRAND.shortName}`,
+    }),
+  },
+
+  'marketing.campaign': {
+    component: CampaignEmail as unknown as React.ComponentType<Record<string, unknown>>,
+    subjectLine: '{{subject}}',
+    derive: ({ subject, heading }) => ({ subject: subject || heading || `A note from ${BRAND.shortName}` }),
+  },
+
+  'contact.auto_reply': {
+    component: ContactAutoReply as React.ComponentType<Record<string, unknown>>,
+    subjectLine: 'We got your message',
+  },
+
+  // Internal mail to the owner, never to learners.
+  'owner.daily_summary': {
+    component: OwnerDailySummaryEmail as unknown as React.ComponentType<Record<string, unknown>>,
+    subjectLine: `${BRAND.company} daily summary`,
   },
 }
 
@@ -198,6 +268,7 @@ export async function renderEmailTemplate(
   variables: Record<string, unknown>
 ): Promise<{ html: string; text: string; subject: string }> {
   const entry = EMAIL_TEMPLATE_MAP[templateKey]
+  if (entry?.derive) variables = { ...variables, ...entry.derive(variables) }
 
   // 1. Check for a published custom version in the database. Checked BEFORE
   // requiring a static entry so admin-created templates (which only ever exist

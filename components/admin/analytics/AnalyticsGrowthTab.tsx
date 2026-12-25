@@ -3,6 +3,7 @@
 import React from 'react'
 import { Globe, PartyPopper, Sparkles, UserPlus } from 'lucide-react'
 import { AnalyticsLead } from '@/components/admin/analytics/AnalyticsLead'
+import { SignupSources } from '@/components/admin/analytics/SignupSources'
 import type { TabContext } from '@/components/admin/analytics/tab-data'
 import { BarList, toLargest, type BarRow } from '@/components/admin/dashboard/BarList'
 import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
@@ -53,6 +54,8 @@ export function AnalyticsGrowthTab({ data, range, read }: { data?: AdminAnalytic
         <AdminKpiCard title="Celebrations" value={read(celebrations.created)} subtitle={`Prepared for learners, ${range.window}`} icon={PartyPopper} />
         <AdminKpiCard title="Public capstone pages" value={read(publicCapstonePages)} subtitle="Public now, whatever the period" icon={Globe} />
       </div>
+
+      <SignupSources sources={data.signupSources ?? null} dates={range.dates} />
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
         <AdminSection title="Invites" description="People who signed up with a learner's invite link." icon={UserPlus}>

@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { Plus, Send } from 'lucide-react'
-import { AdminCreateBroadcastModal } from '@/components/admin/communications/AdminCreateBroadcastModal'
+import { AdminCreateBroadcastModal, formFrom } from '@/components/admin/communications/AdminCreateBroadcastModal'
 import {
   BROADCAST_ROUTE,
   BroadcastSendDialog,
@@ -10,6 +10,7 @@ import {
   type BroadcastTarget,
 } from '@/components/admin/communications/BroadcastSendDialog'
 import { emailName } from '@/components/admin/communications/automation-copy'
+import type { BroadcastForm } from '@/components/admin/communications/BroadcastSteps'
 import { SendResultDialog } from '@/components/admin/communications/SendResultDialog'
 import { broadcastStanding, emailOutcome, type SendOutcome } from '@/components/admin/communications/send-outcome'
 import { bulkSendDays, isProbablySending } from '@/components/admin/communications/send-pace'
@@ -33,6 +34,7 @@ import { AdminSection } from '@/components/admin/ui/AdminSection'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { useUrlParams } from '@/components/admin/ui/use-url-params'
 import { apiDelete, apiPost } from '@/lib/api/client'
+import { REPEAT_TEXT } from '@/lib/admin/campaign'
 import type {
   BroadcastListResult,
   BroadcastRecord,
@@ -45,9 +47,12 @@ import { formatDateTime, pluralize } from '@/lib/admin/format'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const STOPPABLE: readonly BroadcastStatus[] = ['scheduled', 'sending', 'paused', 'failed']
+const OVER: readonly BroadcastStatus[] = ['completed', 'failed', 'cancelled']
 
 /** What the button does that sends it, or `null` when there is nothing to send. */
-function sendLabelOf(message: StartedMessage, now: number): string | null {
+function sendLabelOf(message: StartedMessage, now: number, isRepeating: boolean): string | null {
+  // Sending a waiting one of a series by hand would end the series.
+  if (message.status === 'scheduled' && isRepeating) return null
   if (message.status === 'draft' || message.status === 'scheduled') return 'Send now'
   // Paused here means that the email itself was paused while it was being sent.
   if (message.status === 'paused' || canContinue(message, now)) return continueLabel(message.status)
@@ -101,7 +106,9 @@ function stopQuestionFor(broadcast: BroadcastRecord): StopQuestion {
     return {
       broadcast,
       title: 'Cancel this broadcast?',
-      description: `“${broadcast.name}” has not started, so nobody gets this email. A cancelled broadcast cannot be scheduled again.`,
+      description: `“${broadcast.name}” has not started, so nobody gets this email. A cancelled broadcast cannot be scheduled again.${
+        broadcast.repeat ? ' This also ends the series.' : ''
+      }`,
       confirmLabel: 'Cancel broadcast',
       isDelete: false,
     }
@@ -111,7 +118,13 @@ function stopQuestionFor(broadcast: BroadcastRecord): StopQuestion {
     title: 'Stop this broadcast?',
     description: `Emails that are still waiting in the queue will not go out, and nobody else is added. ${queued} ${
       broadcast.sent_count === 1 ? 'was' : 'were'
-    } queued so far. Those that already went out, or are being sent at this moment, cannot be taken back.`,
+    } queued so far. Those that already went out, or are being sent at this moment, cannot be taken back.${
+      !broadcast.repeat
+        ? ''
+        : broadcast.status === 'completed'
+          ? ' The next one in the series is already scheduled: cancel that one too if it should not go out.'
+          : ' It will not repeat.'
+    }`,
     confirmLabel: 'Stop broadcast',
     isDelete: false,
   }
@@ -167,6 +180,7 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
   const { toast } = useAdminToast()
   const { isPending, setPage, refresh } = useUrlParams()
   const [isCreating, setIsCreating] = React.useState(false)
+  const [initial, setInitial] = React.useState<BroadcastForm>()
   /** A new number gives the next broadcast an empty form. */
   const [formKey, setFormKey] = React.useState(0)
   const [target, setTarget] = React.useState<BroadcastTarget | null>(null)
@@ -187,7 +201,8 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
     isCutOff: cutOff.includes(broadcast.id),
   })
 
-  const startNew = () => {
+  const startNew = (from?: BroadcastRecord) => {
+    setInitial(from && formFrom(from))
     setFormKey((key) => key + 1)
     setIsCreating(true)
   }
@@ -198,6 +213,8 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
     templateKey: broadcast.template_key,
     templateName: emailName(broadcast.template_key),
     filters: broadcast.recipient_filters,
+    content: broadcast.content ?? undefined,
+    repeat: broadcast.repeat,
     fixedCount: broadcast.status === 'draft' ? null : broadcast.total_recipients,
     alreadyQueued: ['draft', 'scheduled'].includes(broadcast.status) ? null : broadcast.sent_count,
     seen: {
@@ -257,7 +274,7 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
     STOPPABLE.includes(broadcast.status) || mayStillWait(broadcast, now) || halfStopped.includes(broadcast.id)
 
   const newButton = (
-    <AdminButton variant="primary" size="sm" icon={Plus} onClick={startNew} disabled={!templates}>
+    <AdminButton variant="primary" size="sm" icon={Plus} onClick={() => startNew()} disabled={!templates}>
       New broadcast
     </AdminButton>
   )
@@ -283,6 +300,9 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
             {...statusBadgeOf(broadcast, startedOf(broadcast), now)}
           />
           <p className="text-admin-fg-muted">{whenOf(broadcast)}</p>
+          {broadcast.repeat && !OVER.includes(broadcast.status) && (
+            <p className="text-admin-fg-muted">Repeats {REPEAT_TEXT[broadcast.repeat]}</p>
+          )}
         </div>
       ),
     },
@@ -292,7 +312,9 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
         broadcast.total_recipients ? (
           <span className="tabular-nums text-admin-fg">{people(broadcast.total_recipients)}</span>
         ) : (
-          <span className="text-admin-fg-muted">Counted when you send</span>
+          <span className="text-admin-fg-muted">
+            {broadcast.status === 'scheduled' ? 'Counted when it is sent' : 'Counted when you send'}
+          </span>
         ),
     },
     { header: 'Progress', cell: (broadcast) => <Progress broadcast={broadcast} /> },
@@ -302,15 +324,21 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
       headerClassName: 'text-right',
       className: 'text-right',
       cell: (broadcast) => {
-        const sendLabel = sendLabelOf(startedOf(broadcast), now)
+        const sendLabel = sendLabelOf(startedOf(broadcast), now, Boolean(broadcast.repeat))
+        const canReuse = OVER.includes(broadcast.status) && Boolean(templates)
         const canStop = broadcast.status === 'draft' || isStoppable(broadcast)
         // Nothing at all, so the card on a phone drops its footer too.
-        if (!sendLabel && !canStop) return null
+        if (!sendLabel && !canStop && !canReuse) return null
         return (
           <div className="flex flex-wrap justify-end gap-2">
             {sendLabel && (
               <AdminButton size="sm" icon={Send} onClick={() => setTarget(targetOf(broadcast))}>
                 {sendLabel}
+              </AdminButton>
+            )}
+            {canReuse && (
+              <AdminButton size="sm" variant="ghost" onClick={() => startNew(broadcast)}>
+                Use again
               </AdminButton>
             )}
             {canStop && (
@@ -365,6 +393,7 @@ export function AdminBroadcastsView({ list, templates, loadedAt }: AdminBroadcas
         open={isCreating}
         onClose={() => setIsCreating(false)}
         templates={templates ?? []}
+        initial={initial}
         onSent={showResult}
         onMoved={showStanding}
         onUnsure={(message) => toast(message, 'error')}

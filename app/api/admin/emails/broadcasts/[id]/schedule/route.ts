@@ -11,6 +11,7 @@ export const runtime = 'nodejs'
 const bodySchema = z.object({
   scheduledAt: z.iso.datetime({ offset: true, error: 'Pick a date and time in the future.' }),
   expectedCount: z.number().int().min(0).optional(),
+  repeat: z.enum(['weekly', 'monthly']).nullish(),
   ...seenVersions,
 })
 

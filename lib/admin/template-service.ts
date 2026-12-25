@@ -12,6 +12,7 @@ import type { EmailAutomationKey } from '@/lib/notifications/automations/types'
 import { createServiceRoleClient } from '@/lib/supabase'
 import type { RecordAudit } from './comms-route'
 import { sanitizeEmailHtml } from './sanitize-email-html'
+import { CAMPAIGN_TEMPLATE } from './campaign'
 import { isSendableTemplate, notSendableReason } from './template-gate'
 
 const UNIQUE_VIOLATION = '23505'
@@ -105,6 +106,10 @@ export async function createTemplate(input: { key: string; category: string; con
 async function findEditableTemplate(key: string) {
   if (isAlwaysOn(key)) {
     throw new RouteError(403, 'TEMPLATE_LOCKED', 'Sign-in and verification emails cannot be edited here.')
+  }
+  // A saved version would replace the text written for each campaign.
+  if (key === CAMPAIGN_TEMPLATE) {
+    throw new RouteError(403, 'TEMPLATE_LOCKED', 'The text of a campaign is written in the broadcast itself.')
   }
   const template = await findTemplate(key)
   if (!template && !(key in EMAIL_TEMPLATE_MAP)) {

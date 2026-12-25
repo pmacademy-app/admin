@@ -28,6 +28,20 @@ export function isValidTimezone(timezone?: string | null): boolean {
   }
 }
 
+/** Where a learner is taken to be when no timezone was ever captured. */
+export const DEFAULT_LEARNER_TIMEZONE = 'Asia/Kolkata'
+
+/**
+ * The zone to reach a learner in: `users.timezone` (the one kept fresh), then the preference,
+ * then India. Both columns default to 'UTC', so 'UTC' means "never captured". Not for
+ * streak-day maths: `last_streak_date` is written in the raw `users.timezone`.
+ */
+export function resolveLearnerTimezone(userTimezone?: string | null, prefTimezone?: string | null): string {
+  return (
+    [userTimezone, prefTimezone].find((tz) => tz !== 'UTC' && isValidTimezone(tz)) || DEFAULT_LEARNER_TIMEZONE
+  )
+}
+
 /**
  * Resolves a date into the user's local date, hour, and day of week.
  * Safely falls back to UTC if the timezone is invalid or unrecognized.

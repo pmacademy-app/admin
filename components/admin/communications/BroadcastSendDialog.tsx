@@ -8,6 +8,7 @@ import { describeSendPace } from '@/components/admin/communications/send-pace'
 import { useAudienceCount } from '@/components/admin/communications/use-audience'
 import { apiGet, apiPost, type ApiResult } from '@/lib/api/client'
 import type { BroadcastRecord, ExecuteBroadcastResult } from '@/lib/admin/broadcast-service'
+import { REPEAT_TEXT, type CampaignContent, type Repeat } from '@/lib/admin/campaign'
 import type { AdminUserFilters } from '@/lib/admin/types'
 import { formatNumber } from '@/lib/admin/format'
 
@@ -26,6 +27,10 @@ export interface BroadcastTarget {
   templateKey: string
   templateName: string
   filters: AdminUserFilters
+  /** The text of a campaign. */
+  content?: CampaignContent
+  /** Sending it from here ends this. */
+  repeat?: Repeat | null
   /** The number of people once it is fixed: from scheduling or the first send on. */
   fixedCount: number | null
   /** `null` before the first send. */
@@ -85,7 +90,11 @@ export function BroadcastSendDialog({
       count={isFixed ? (target?.fixedCount ?? null) : count}
       countFailed={isFailed}
       onRetryCount={retry}
-      consequence={(count) => (isContinuing ? 'Nobody gets this email twice. ' : '') + describeQueueing(count)}
+      consequence={(count) =>
+        (isContinuing ? 'Nobody gets this email twice. ' : '') +
+        (target?.repeat ? `It will no longer repeat ${REPEAT_TEXT[target.repeat]}. ` : '') +
+        describeQueueing(count)
+      }
       confirmLabel={(who) => `Send to ${who} now`}
       onConfirm={(request) =>
         attemptSend(() => executeBroadcast(target?.id ?? '', { ...request, ...target?.seen }), {
@@ -100,7 +109,11 @@ export function BroadcastSendDialog({
         <details className="rounded-lg border border-admin-border px-3 py-2">
           <summary className="cursor-pointer text-sm font-medium text-admin-fg">Read the email</summary>
           <div className="mt-2">
-            <EmailPreview templateKey={target.templateKey} version={target.seen?.expectedTemplateUpdatedAt} />
+            <EmailPreview
+              templateKey={target.templateKey}
+              version={target.seen?.expectedTemplateUpdatedAt}
+              content={target.content}
+            />
           </div>
         </details>
       )}

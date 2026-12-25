@@ -20,6 +20,8 @@ import { enqueueNotificationItem, type EnqueueRefusal } from '@/lib/notification
 import type { Json } from '@/types/database'
 import {
   audienceBeforeCancel,
+  campaignOf,
+  chosenFilters,
   fixedAudience,
   isSentFromHere,
   statusOf,
@@ -28,6 +30,7 @@ import {
   type BroadcastStatus,
   type FixedAudience,
 } from './broadcast-state'
+import { CAMPAIGN_TEMPLATE, REPEAT_TEXT, type CampaignContent, type Repeat } from './campaign'
 import type { RecordAudit } from './comms-route'
 import { emailQueueNotice, runEmailQueue } from './cron-trigger'
 import { readNumberedPage } from './numbered-page'
@@ -58,6 +61,10 @@ export interface BroadcastRecord {
   status: BroadcastStatus
   /** The filters the admin chose, also after the audience was fixed. */
   recipient_filters: AdminUserFilters
+  /** The text of a campaign. */
+  content?: CampaignContent | null
+  /** The next one is added when this one is done. */
+  repeat?: Repeat | null
   scheduled_at: string | null
   started_at: string | null
   completed_at: string | null
@@ -79,6 +86,7 @@ export interface CreateBroadcastInput {
   template_key: string
   batch_size?: number
   recipient_filters?: AdminUserFilters
+  content?: CampaignContent
   created_by?: string
 }
 
@@ -90,6 +98,7 @@ export interface UpdateBroadcastInput {
   subject_override?: string
   batch_size?: number
   recipient_filters?: AdminUserFilters
+  content?: CampaignContent
 }
 
 export interface BroadcastListResult {
@@ -112,7 +121,10 @@ export interface ExecuteBroadcastOptions {
   recordAudit?: RecordAudit
 }
 
-export type ScheduleBroadcastOptions = Omit<ExecuteBroadcastOptions, 'confirmStale'>
+export interface ScheduleBroadcastOptions extends Omit<ExecuteBroadcastOptions, 'confirmStale'> {
+  /** Left out keeps what is stored, `null` ends the repeat. */
+  repeat?: Repeat | null
+}
 
 export interface CancelBroadcastResult {
   /** Waiting emails that will not go out. */
@@ -181,14 +193,26 @@ const wrongStatus = (status: string, message: string) => new RouteError(409, 'IN
 /** Marketing mail is opt-in; everything else respects the opt-out switches. */
 const audienceOptions = (templateKey?: string): UserFilterOptions => ({
   respectEmailOptOut: true,
-  requireMarketingOptIn: Boolean(templateKey?.startsWith('marketing.')),
+  // A campaign follows the learning setting like every other broadcast.
+  requireMarketingOptIn: Boolean(templateKey?.startsWith('marketing.')) && templateKey !== CAMPAIGN_TEMPLATE,
 })
+
+/** A campaign's text on another template would never be shown, so it is refused. */
+function assertContentFits(templateKey: string, content?: CampaignContent): void {
+  if (content && templateKey !== CAMPAIGN_TEMPLATE) {
+    throw new RouteError(400, 'VALIDATION', 'Only a campaign has its own subject and text.')
+  }
+}
+
+const storedDraft = (filters: AdminUserFilters, content?: CampaignContent | null) =>
+  ({ ...filters, ...(content && { content }) }) as unknown as Json
 
 /** The stored row as the console shows it: the real status, and the chosen filters, not the ids. */
 const toPublic = (row: BroadcastRecord): BroadcastRecord => ({
   ...row,
   status: statusOf(row),
-  recipient_filters: fixedAudience(row.recipient_filters)?.sourceFilters ?? row.recipient_filters,
+  recipient_filters: chosenFilters(row.recipient_filters),
+  ...campaignOf(row.recipient_filters),
 })
 
 /** The stored row, with its real status. */
@@ -200,9 +224,11 @@ async function loadBroadcast(id: string): Promise<BroadcastRecord | null> {
 
 /** The people to write to: the stored list, or everyone who matches the filters now. */
 async function findAudience(broadcast: BroadcastRecord): Promise<FixedAudience> {
-  const audience = fixedAudience(broadcast.recipient_filters) ?? {
-    userIds: (await queryUserIds(broadcast.recipient_filters, undefined, audienceOptions(broadcast.template_key))).userIds,
-    sourceFilters: broadcast.recipient_filters,
+  let audience = fixedAudience(broadcast.recipient_filters)
+  if (!audience) {
+    const sourceFilters = chosenFilters(broadcast.recipient_filters)
+    const { userIds } = await queryUserIds(sourceFilters, undefined, audienceOptions(broadcast.template_key))
+    audience = { userIds, sourceFilters }
   }
   if (audience.userIds.length > 0) return audience
   throw new RouteError(409, 'AUDIENCE_EMPTY', 'Nobody matches this audience. Change the filters and try again.', { currentCount: 0 })
@@ -400,6 +426,7 @@ async function queueForPerson(
     channel: 'email',
     templateKey: broadcast.template_key,
     templateVariables: {
+      ...campaignOf(broadcast.recipient_filters).content,
       userName: person.name || person.email.split('@')[0] || 'Learner',
       appUrl: process.env.LEARNER_SITE_URL?.replace(/\/$/, '') || 'https://prodily.app',
     },
@@ -455,7 +482,7 @@ async function queueAudience(broadcast: BroadcastRecord, userIds: string[], dead
 
 const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
 
-function describeRun(status: BroadcastStatus, tally: RunTally, queueNotice: string): string {
+function describeRun(status: BroadcastStatus, tally: RunTally, queueNotice: string, endedRepeat: Repeat | null): string {
   if (status === 'cancelled') {
     return 'This broadcast was cancelled while it was being sent. Emails still waiting will not go out.'
   }
@@ -464,6 +491,9 @@ function describeRun(status: BroadcastStatus, tally: RunTally, queueNotice: stri
   if (tally.emailOff) parts.push('Sending stopped because this email was paused or switched off. Turn it back on, then send again.')
   if (tally.notQueued > 0) parts.push(`${people(tally.notQueued)} could not be added because of an error. Send again to retry them.`)
   if (!tally.emailOff && tally.remaining > 0) parts.push(`${people(tally.remaining)} still to go. Send again to continue.`)
+  if (endedRepeat) {
+    parts.push(`It was sent from here, so it no longer repeats ${REPEAT_TEXT[endedRepeat]}. Schedule a new one to repeat it.`)
+  }
   if (queueNotice) parts.push(queueNotice)
   return parts.join(' ')
 }
@@ -476,7 +506,7 @@ async function claim(broadcast: BroadcastRecord, audience: FixedAudience): Promi
     .from('email_broadcasts')
     .update(
       {
-        ...storedProgress('sending', audience),
+        ...storedProgress('sending', audience, campaignOf(broadcast.recipient_filters).content),
         last_batch_index: broadcast.last_batch_index + 1,
         started_at: broadcast.started_at ?? now(),
         total_recipients: audience.userIds.length,
@@ -501,13 +531,14 @@ async function saveProgress(
   id: string,
   next: BroadcastStatus,
   audience: FixedAudience,
-  totals: QueueTotals
+  totals: QueueTotals,
+  content: CampaignContent | null
 ): Promise<BroadcastStatus> {
   const { count, error } = await createServiceRoleClient()
     .from('email_broadcasts')
     .update(
       {
-        ...storedProgress(next, audience),
+        ...storedProgress(next, audience, content),
         sent_count: totals.queued,
         failed_count: totals.failed,
         skipped_count: totals.skipped,
@@ -574,6 +605,7 @@ export class BroadcastService {
 
   /** Saves a new draft. */
   static async createBroadcast(input: CreateBroadcastInput): Promise<BroadcastRecord> {
+    assertContentFits(input.template_key, input.content)
     const { data, error } = await createServiceRoleClient()
       .from('email_broadcasts')
       .insert({
@@ -582,13 +614,13 @@ export class BroadcastService {
         template_key: input.template_key,
         batch_size: input.batch_size ?? 100,
         status: 'draft',
-        recipient_filters: (input.recipient_filters ?? {}) as Json,
+        recipient_filters: storedDraft(input.recipient_filters ?? {}, input.content),
         created_by: input.created_by || null,
       })
       .select('*')
       .single()
     if (error) throw new Error(`Failed to create broadcast: ${error.message}`)
-    return data as unknown as BroadcastRecord
+    return toPublic(data as unknown as BroadcastRecord)
   }
 
   /** Changes a draft. Refused in every other status. */
@@ -600,7 +632,16 @@ export class BroadcastService {
     if (input.template_key !== undefined) patch.template_key = input.template_key
     if (input.subject_override !== undefined) patch.subject_override = null
     if (input.batch_size !== undefined) patch.batch_size = input.batch_size
-    if (input.recipient_filters !== undefined) patch.recipient_filters = input.recipient_filters
+    if ([input.recipient_filters, input.template_key, input.content].some((value) => value !== undefined)) {
+      // The text lives next to the audience, so one is never written without the other.
+      const existing = await loadBroadcast(id)
+      if (!existing) throw notFound()
+      const templateKey = input.template_key ?? existing.template_key
+      assertContentFits(templateKey, input.content)
+      const content =
+        templateKey === CAMPAIGN_TEMPLATE ? (input.content ?? campaignOf(existing.recipient_filters).content) : null
+      patch.recipient_filters = storedDraft(input.recipient_filters ?? chosenFilters(existing.recipient_filters), content)
+    }
 
     const { count, error } = await createServiceRoleClient()
       .from('email_broadcasts')
@@ -630,7 +671,7 @@ export class BroadcastService {
   static async scheduleBroadcast(
     id: string,
     scheduledAt: string,
-    { expectedCount, expectedUpdatedAt, expectedTemplateUpdatedAt, recordAudit }: ScheduleBroadcastOptions = {}
+    { expectedCount, expectedUpdatedAt, expectedTemplateUpdatedAt, recordAudit, repeat }: ScheduleBroadcastOptions = {}
   ): Promise<{ recipientCount: number }> {
     const due = Date.parse(scheduledAt)
     if (Number.isNaN(due) || due <= Date.now()) {
@@ -647,7 +688,9 @@ export class BroadcastService {
     const audience = await findAudience(broadcast)
     const recipientCount = audience.userIds.length
     assertConfirmed(broadcast, recipientCount, expectedCount)
-    await recordAudit?.({ scheduledAt, recipientCount })
+    const stored = campaignOf(broadcast.recipient_filters)
+    const nextRepeat = repeat === undefined ? stored.repeat : repeat
+    await recordAudit?.({ scheduledAt, recipientCount, ...(nextRepeat && { repeat: nextRepeat }) })
 
     const { count, error } = await createServiceRoleClient()
       .from('email_broadcasts')
@@ -655,7 +698,11 @@ export class BroadcastService {
         {
           status: 'scheduled',
           scheduled_at: new Date(due).toISOString(),
-          recipient_filters: audience as unknown as Json,
+          recipient_filters: {
+            ...audience,
+            ...(stored.content && { content: stored.content }),
+            ...(nextRepeat && { repeat: nextRepeat }),
+          } as unknown as Json,
           total_recipients: recipientCount,
           updated_at: now(),
         },
@@ -735,7 +782,8 @@ export class BroadcastService {
     const isDone = tally.remaining === 0 && tally.notQueued === 0 && !tally.emailOff
     const totals = countQueueRows(await loadQueueRows(id))
     const next = tally.emailOff ? 'paused' : isDone ? 'completed' : 'sending'
-    const status = await saveProgress(id, next, audience, totals)
+    const { content, repeat } = campaignOf(broadcast.recipient_filters)
+    const status = await saveProgress(id, next, audience, totals, content)
     const queueNotice = status !== 'cancelled' && tally.queued > 0 ? emailQueueNotice(await runEmailQueue()) : ''
 
     return {
@@ -750,7 +798,7 @@ export class BroadcastService {
       totalQueued: totals.queued,
       totalSkipped: totals.skipped,
       totalFailed: totals.failed,
-      notice: describeRun(status, tally, queueNotice),
+      notice: describeRun(status, tally, queueNotice, repeat),
     }
   }
 }

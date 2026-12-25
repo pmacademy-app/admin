@@ -14,6 +14,7 @@ vi.mock('server-only', () => ({}))
 
 import { AdminEmailAutomationsView } from '@/components/admin/communications/AdminEmailAutomationsView'
 import { AdminToastProvider } from '@/components/admin/shell/admin-toast'
+import type { EmailBudget } from '@/lib/admin/email-budget'
 import type { EmailAutomationsState } from '@/lib/notifications/automations/types'
 
 const ROUTE = '/api/admin/emails/automations'
@@ -35,7 +36,7 @@ const state = (over: Partial<EmailAutomationsState> = {}, isReminderOn = true): 
   ...over,
 })
 
-const show = (automations: EmailAutomationsState) =>
+const show = (automations: EmailAutomationsState, budget: EmailBudget | null = null) =>
   render(
     <AdminToastProvider>
       <AdminEmailAutomationsView
@@ -43,6 +44,7 @@ const show = (automations: EmailAutomationsState) =>
         jobs={null}
         activity={{ 'achievement.badge_earned': { delivered: 12, lastAt: '2026-12-22T06:00:00.000Z' } }}
         metrics={null}
+        budget={budget}
       />
     </AdminToastProvider>
   )
@@ -59,6 +61,20 @@ describe('AdminEmailAutomationsView', () => {
     expect(toggle('Badge earned').getAttribute('aria-checked')).toBe('false')
     expect(pageText()).toContain('Unknown')
     expect(button('Run the daily reminder now').disabled).toBe(true)
+  })
+
+  it('shows the room left today', async () => {
+    const day = { date: '2026-12-25', regular: 120, important: 9, room: 271, isLow: false }
+    await show(state(), { days: [day], regularPerDay: 350, reserve: 50, perDay: 400, resendThisMonth: 410, resendPerMonth: 3000 })
+    expect(pageText()).toContain('120 of 350 regular emails sent today')
+    expect(pageText()).toContain('410 of 3,000 sent with Resend this month')
+    expect(pageText()).toContain('271 sends are still free')
+  })
+
+  it('says so when the room left could not be read', async () => {
+    await show(state())
+    expect(pageText()).toContain('Today’s numbers could not be read')
+    expect(pageText()).not.toContain('0 of')
   })
 
   it('gives emails for signing in no switch', async () => {

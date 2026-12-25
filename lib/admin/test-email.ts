@@ -6,9 +6,10 @@ import { interpolateVariables, renderEmailTemplate, stripHtmlToPlainText } from 
 import { RouteError } from '@/lib/api/with-route'
 import { sendEmail } from '@/lib/email'
 import { createServiceRoleClient } from '@/lib/supabase'
+import type { CampaignContent } from './campaign'
 import type { RecordAudit } from './comms-route'
 import { sanitizeEmailHtml } from './sanitize-email-html'
-import { TEMPLATE_SAMPLE_VARIABLES } from './template-variables'
+import { sampleVariablesFor } from './template-variables'
 
 export interface TestEmailInput {
   templateKey: string
@@ -18,6 +19,8 @@ export interface TestEmailInput {
   bodyHtml?: string
   bodyText?: string
   variables?: Record<string, unknown>
+  /** The text of a campaign. */
+  content?: CampaignContent
 }
 
 async function assertNotSuppressed(email: string): Promise<void> {
@@ -40,7 +43,9 @@ async function assertNotSuppressed(email: string): Promise<void> {
 export async function renderWithSampleData(
   input: Omit<TestEmailInput, 'toEmail'>
 ): Promise<{ subject: string; html: string; text: string }> {
-  const variables = { ...TEMPLATE_SAMPLE_VARIABLES, ...input.variables }
+  // A campaign without a button must not show the example one.
+  const campaign = input.content && { buttonLabel: undefined, buttonUrl: undefined, ...input.content }
+  const variables = { ...sampleVariablesFor(input.templateKey), ...campaign, ...input.variables }
   if (!input.bodyHtml?.trim()) return renderEmailTemplate(input.templateKey, variables)
 
   // Unsaved text skips the cleaning that happens on save, so it is cleaned here.

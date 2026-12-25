@@ -41,7 +41,38 @@ export const TEMPLATE_SAMPLE_VARIABLES: Record<string, unknown> = {
   lessonsCompletedThisWeek: 8,
   xpEarnedThisWeek: 450,
   appUrl: BRAND.siteUrl,
+  lessonTitle: 'What is Product Management?',
+  lessonUrl: `${BRAND.siteUrl}/academy`,
+  posts: [{ title: 'A blog post title', url: `${BRAND.siteUrl}/blog`, excerpt: 'One line about the post.' }],
+  capstoneTitle: 'A capstone title',
+  capstoneUrl: `${BRAND.siteUrl}/capstones`,
+  moduleTitle: 'Foundations',
+  nextModuleTitle: 'Product Discovery',
+  nextModuleUrl: `${BRAND.siteUrl}/academy`,
+  certificateTitle: 'Foundations',
+  linkedInUrl: 'https://www.linkedin.com/profile/add',
 }
+
+const CAMPAIGN_SAMPLE = {
+  subject: `A note from ${BRAND.shortName}`,
+  heading: 'Something new this week',
+  message: 'This is where your message goes.\n\nA blank line starts a new paragraph.',
+  buttonLabel: 'Open Prodily',
+  buttonUrl: BRAND.siteUrl,
+}
+
+/** The sample values for one template. Templates that share a component pick their text by `sequence` or `nudge`. */
+export const sampleVariablesFor = (templateKey: string): Record<string, unknown> => ({
+  ...TEMPLATE_SAMPLE_VARIABLES,
+  ...(templateKey.startsWith('lifecycle.') && { sequence: templateKey }),
+  ...(templateKey.startsWith('nudge.') && { nudge: templateKey.slice('nudge.'.length) }),
+  ...(templateKey === 'marketing.campaign' && CAMPAIGN_SAMPLE),
+  ...(templateKey === 'owner.daily_summary' && {
+    date: 'Monday, 4 January',
+    needsYou: [{ label: 'Capstones to review', count: 2, url: '' }],
+    yesterday: [{ label: 'New signups', value: 6 }],
+  }),
+})
 
 /** Curated catalog of variables available to email templates. */
 export const TEMPLATE_VARIABLE_CATALOG: AdminTemplateVariable[] = [
@@ -100,7 +131,27 @@ export const TEMPLATE_VARIABLES: Record<string, { required: string[]; optional?:
   'nudge.portfolio_ready': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
   'nudge.fellow_eligible': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
   'inactive.resume_learning': { required: [] },
+  'marketing.campaign': { required: ['subject', 'heading', 'message'], optional: ['buttonLabel', 'buttonUrl'] },
   'lifecycle.d1_never_started': { required: [] },
+  'lifecycle.d3_never_started': { required: ['sequence'] },
+  'lifecycle.d7_never_started': { required: ['sequence'] },
+  'lifecycle.d14_never_started': { required: ['sequence'] },
+  'lifecycle.d30_never_started': { required: ['sequence'] },
+  'lifecycle.streak_at_risk': { required: ['sequence', 'currentStreak'], optional: ['lessonTitle', 'lessonUrl'] },
+  'owner.daily_summary': { required: ['date', 'needsYou', 'yesterday'], optional: ['problems', 'week', 'adminUrl'] },
+  'lifecycle.freeze_used': { required: ['currentStreak'], optional: ['lessonTitle', 'lessonUrl'] },
+  'lifecycle.d60_quiet': { required: ['posts'] },
+  'lifecycle.d90_quiet': { required: ['posts'] },
+  'lifecycle.lesson_below_70': { required: ['lessonTitle', 'lessonUrl'] },
+  'lifecycle.capstone_draft': { required: ['capstoneTitle', 'capstoneUrl'] },
+  'lifecycle.capstone_changes': { required: ['capstoneTitle', 'capstoneUrl'] },
+  'lifecycle.next_module': { required: ['moduleTitle', 'nextModuleTitle', 'nextModuleUrl'] },
+  'lifecycle.certificate_followup': {
+    required: ['certificateTitle', 'linkedInUrl', 'verificationUrl'],
+    optional: ['inviteUrl', 'testimonialUrl'],
+  },
+  'lifecycle.weekly_digest': { required: ['posts', 'lessonTitle', 'lessonUrl'] },
+  'contact.auto_reply': { required: [] },
   'lifecycle.d3_started_not_finished': { required: ['sequence'], optional: ['proofStepText', 'proofStepUrl'] },
   'lifecycle.streak_broken': { required: ['sequence'], optional: ['proofStepText', 'proofStepUrl'] },
 }

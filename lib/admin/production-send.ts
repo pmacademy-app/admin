@@ -8,6 +8,7 @@ import { RouteError } from '@/lib/api/with-route'
 import { renderEmailTemplate } from '@/emails'
 import { enqueueNotificationItem, type EnqueueRefusal } from '@/lib/notifications/queue/processor'
 import { createServiceRoleClient } from '@/lib/supabase'
+import { CAMPAIGN_TEMPLATE } from './campaign'
 import { actionPrefix, EARLIER_ROWS, isRepeat, nextActionKey } from './action-key'
 import type { RecordAudit } from './comms-route'
 import { emailQueueNotice, runEmailQueue } from './cron-trigger'
@@ -141,6 +142,9 @@ async function findRepeat(input: ProductionSendInput): Promise<{ earlier: QueueR
 /** Everything the email shows. Values set on the server always win over the ones in the request. */
 async function buildVariables(input: ProductionSendInput, recipient: Recipient): Promise<Record<string, unknown>> {
   const { templateKey } = input
+  if (templateKey === CAMPAIGN_TEMPLATE) {
+    throw new RouteError(409, 'TEMPLATE_NOT_SENDABLE', 'A campaign is written and sent as a broadcast.')
+  }
   const requirements = await getTemplateRequirements(templateKey)
   if (!requirements) throw new RouteError(404, 'NOT_FOUND', 'This template no longer exists. Pick another one.')
   const appUrl = learnerSiteUrl()

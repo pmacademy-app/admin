@@ -21,6 +21,23 @@ export type EmailAutomationKey =
   | 'lifecycle.d3_never_started'
   | 'lifecycle.d3_started_not_finished'
   | 'lifecycle.streak_broken'
+  | 'lifecycle.streak_at_risk'
+  | 'lifecycle.d7_never_started'
+  | 'lifecycle.d14_never_started'
+  | 'lifecycle.d30_never_started'
+  | 'lifecycle.freeze_used'
+  | 'lifecycle.d60_quiet'
+  | 'lifecycle.d90_quiet'
+  | 'lifecycle.lesson_below_70'
+  | 'lifecycle.capstone_draft'
+  | 'lifecycle.capstone_changes'
+  | 'lifecycle.next_module'
+  | 'lifecycle.certificate_followup'
+  | 'lifecycle.weekly_digest'
+  | 'contact.auto_reply'
+  | 'marketing.campaign'
+  // Internal mail to the site owner, never to a learner
+  | 'owner.daily_summary'
 
 export interface EmailAutomationMeta {
   key: EmailAutomationKey

@@ -152,8 +152,8 @@ describe('a failed or held back email', () => {
 
 describe('how long a broadcast takes', () => {
   it('follows the pace of the learner site', () => {
-    expect(describeSendPace(6)).toContain('within about 5 minutes')
-    expect(describeSendPace(140)).toContain('about 2 hours')
+    expect(describeSendPace(12)).toContain('within about 5 minutes')
+    expect(describeSendPace(140)).toContain('about 1 hour')
     expect(describeSendPace(761)).toContain('about 3 days')
   })
 })
@@ -231,6 +231,9 @@ describe('plain names', () => {
     'suppression_check_failed',
     'email_suppressed',
     'preferences_read_failed',
+    'frequency_capped',
+    'frequency_check_failed',
+    'expired',
     'duplicate_broadcast_user',
     'duplicate_event_id',
     'duplicate_db_constraint',
