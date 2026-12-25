@@ -130,6 +130,11 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     group: 'digests',
   },
 
+  'marketing.campaign': {
+    name: 'Campaigns',
+    who: 'The people you choose, when you send or schedule a campaign under Broadcasts. Switching this off pauses every campaign.',
+    group: 'digests',
+  },
   'owner.daily_summary': {
     name: 'Daily summary',
     who: 'You, once a day at 9 AM India time, when something is waiting for you.',

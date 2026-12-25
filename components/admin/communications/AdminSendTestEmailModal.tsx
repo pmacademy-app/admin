@@ -9,6 +9,7 @@ import { AdminInput } from '@/components/admin/ui/AdminControls'
 import { AdminField } from '@/components/admin/ui/AdminField'
 import { AdminModal } from '@/components/admin/ui/AdminModal'
 import { useShowProblem } from '@/components/admin/ui/use-show-problem'
+import type { CampaignContent } from '@/lib/admin/campaign'
 import { apiPost } from '@/lib/api/client'
 
 const looksLikeEmail = (value: string) => /^\S+@\S+\.\S+$/.test(value)
@@ -18,6 +19,8 @@ export interface TestTarget {
   name: string
   /** Text that is not saved yet. Without it the saved template is used. */
   draft?: TemplateText
+  /** The text of a campaign. */
+  content?: CampaignContent
 }
 
 /** Sends one test email with example values, straight to the address typed in. */
@@ -47,6 +50,7 @@ export function AdminSendTestEmailModal({ target, onClose }: { target: TestTarge
     const result = await apiPost<{ message: string }>('/api/admin/emails/test-send', {
       templateKey: target.templateKey,
       toEmail: address.trim(),
+      ...(target.content ? { content: target.content } : {}),
       ...(target.draft ? { subjectLine: target.draft.subject, bodyHtml: target.draft.html } : {}),
     })
     setIsSending(false)
@@ -61,7 +65,9 @@ export function AdminSendTestEmailModal({ target, onClose }: { target: TestTarge
       busy={isSending}
       title={target ? `Test “${target.name}”` : ''}
       description={
-        target?.draft
+        target?.content
+          ? 'Sends your campaign text to this address. Learners get nothing.'
+          : target?.draft
           ? 'Sends the text on this page, saved or not, with example values. Learners get nothing.'
           : 'Sends the saved email with example values. Learners get nothing.'
       }

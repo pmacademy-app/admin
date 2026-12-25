@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { audienceFiltersSchema } from '@/lib/admin/audience-filter-schema'
+import { campaignContentSchema } from '@/lib/admin/campaign'
 import { logAdminAction } from '@/lib/admin/guard'
 import { requireAdmin } from '@/lib/api/actor'
 import { withRoute } from '@/lib/api/with-route'
@@ -17,6 +18,7 @@ const createSchema = z.object({
   subject_override: z.string().nullish(),
   batch_size: z.number().int().min(1).max(500).optional(),
   recipient_filters: audienceFiltersSchema.optional(),
+  content: campaignContentSchema.optional(),
 })
 
 /** GET /api/admin/emails/broadcasts: paginated broadcast list */

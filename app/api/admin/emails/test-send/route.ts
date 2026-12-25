@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { campaignContentSchema } from '@/lib/admin/campaign'
 import { auditFirst, sendLimit } from '@/lib/admin/comms-route'
 import { sendTestEmail } from '@/lib/admin/test-email'
 import { requireAdmin } from '@/lib/api/actor'
@@ -14,6 +15,7 @@ const bodySchema = z.object({
   bodyHtml: z.string().max(200_000, 'This template is too long to test.').optional(),
   bodyText: z.string().max(100_000).optional(),
   variables: z.record(z.string().max(80), z.unknown()).optional(),
+  content: campaignContentSchema.optional(),
 })
 
 /** POST /api/admin/emails/test-send: a test email with sample data to any address */

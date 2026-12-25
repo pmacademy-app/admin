@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { AdminSkeleton } from '@/components/admin/ui/AdminSkeleton'
+import type { CampaignContent } from '@/lib/admin/campaign'
 import { apiPost } from '@/lib/api/client'
 import { ApiRequestError, useSWR } from '@/lib/api/hooks'
 import { cn } from '@/lib/utils'
@@ -25,18 +26,32 @@ interface PreviewAnswer {
   notice?: string
 }
 
-async function loadPreview(templateKey: string): Promise<PreviewAnswer> {
-  const result = await apiPost<PreviewAnswer>('/api/admin/emails/preview', { template_key: templateKey })
+async function loadPreview(templateKey: string, content?: CampaignContent): Promise<PreviewAnswer> {
+  const result = await apiPost<PreviewAnswer>('/api/admin/emails/preview', {
+    template_key: templateKey,
+    ...(content && { content }),
+  })
   if (!result.ok) throw new ApiRequestError(result.error)
   return result.data
 }
 
 /** The email of a template with example values. Another `version` loads it again. */
-export function EmailPreview({ templateKey, version }: { templateKey: string; version?: string | null }) {
-  const { data, error, mutate } = useSWR(['email-preview', templateKey, version], () => loadPreview(templateKey), {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false,
-  })
+export function EmailPreview({
+  templateKey,
+  version,
+  content,
+}: {
+  templateKey: string
+  version?: string | null
+  /** The text of a campaign, in place of the example text. */
+  content?: CampaignContent
+}) {
+  const { data, error, mutate } = useSWR(
+    ['email-preview', templateKey, version, JSON.stringify(content)],
+    () => loadPreview(templateKey, content),
+    // The old preview stays while a changed text loads.
+    { revalidateOnFocus: false, shouldRetryOnError: false, keepPreviousData: true }
+  )
 
   if (error) return <AdminLoadWarning message="The preview could not be loaded." onRetry={() => void mutate()} />
   if (!data) return <AdminSkeleton className="h-96" />

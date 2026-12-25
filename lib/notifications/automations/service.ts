@@ -59,6 +59,7 @@ export const AUTOMATION_METADATA: Array<Omit<EmailAutomationMeta, 'enabled'>> = 
   { key: 'lifecycle.d7_never_started', name: 'D+7 Never Started', description: 'Sent once, 7 days after signup, to learners who have not started any lesson.', category: 'Scheduled', isCritical: false },
   { key: 'lifecycle.d14_never_started', name: 'D+14 Never Started', description: 'Sent once, 14 days after signup, to learners who have not started any lesson.', category: 'Scheduled', isCritical: false },
   { key: 'lifecycle.d30_never_started', name: 'D+30 Never Started', description: 'The last first-lesson email, sent once 30 days after signup.', category: 'Scheduled', isCritical: false },
+  { key: 'marketing.campaign', name: 'Campaigns', description: 'Emails you write and schedule yourself. Switching this off pauses every campaign.', category: 'Scheduled', isCritical: false },
 
   // Internal
   { key: 'owner.daily_summary', name: 'Owner Daily Summary', description: 'One email a day to the site owner (9 AM IST) with what is waiting for review and yesterday\'s numbers.', category: 'System', isCritical: false },
@@ -91,6 +92,8 @@ export const DEFAULT_AUTOMATION_TOGGLES: Record<EmailAutomationKey, boolean> = {
   'lifecycle.d7_never_started': false,
   'lifecycle.d14_never_started': false,
   'lifecycle.d30_never_started': false,
+  // On: it only sends what the owner schedules, and off would pause every campaign.
+  'marketing.campaign': true,
   'owner.daily_summary': true,
 }
 

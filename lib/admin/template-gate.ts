@@ -10,6 +10,8 @@ import { RouteError } from '@/lib/api/with-route'
 import { AUTOMATION_METADATA, EmailAutomationsService } from '@/lib/notifications/automations/service'
 import type { EmailAutomationKey } from '@/lib/notifications/automations/types'
 import { createServiceRoleClient } from '@/lib/supabase'
+import { CAMPAIGN_TEMPLATE, campaignContentSchema } from './campaign'
+import { campaignOf } from './broadcast-state'
 import { assertUnchanged } from './seen-version'
 import { extractVariableTokens, TEMPLATE_VARIABLES } from './template-variables'
 
@@ -182,7 +184,7 @@ export const canBroadcastTemplate = (key: string, requirements: TemplateRequirem
 
 /** Everything that must hold before a broadcast is scheduled or sent. */
 export async function assertBroadcastTemplate(
-  broadcast: { template_key: string; subject_override: string | null },
+  broadcast: { template_key: string; subject_override: string | null; recipient_filters?: unknown },
   expectedUpdatedAt?: string | null
 ): Promise<void> {
   assertSendableTemplate(broadcast.template_key)
@@ -198,6 +200,13 @@ export async function assertBroadcastTemplate(
   if (!requirements) {
     throw new RouteError(409, 'TEMPLATE_NOT_SENDABLE', 'This template no longer exists. Pick another one.')
   }
-  refuseMissing(missingForBroadcast(requirements), 'This template needs values a broadcast cannot fill in for each person')
+  let missing = missingForBroadcast(requirements)
+  if (broadcast.template_key === CAMPAIGN_TEMPLATE) {
+    if (!campaignContentSchema.safeParse(campaignOf(broadcast.recipient_filters).content).success) {
+      throw new RouteError(409, 'CAMPAIGN_TEXT_MISSING', 'This campaign has no complete text. Write a new one.')
+    }
+    missing = missing.filter((name) => !(name in campaignContentSchema.shape))
+  }
+  refuseMissing(missing, 'This template needs values a broadcast cannot fill in for each person')
   await assertEmailSwitchedOn(broadcast.template_key)
 }

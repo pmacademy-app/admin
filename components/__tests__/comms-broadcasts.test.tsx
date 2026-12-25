@@ -479,3 +479,89 @@ describe('a new broadcast', () => {
     expect(calls('/execute')).toHaveLength(2)
   })
 })
+
+describe('a campaign', () => {
+  const next = () => click(button('Next'))
+  const content = { subject: 'News', heading: 'Hello', message: 'First.' }
+  const write = async () => {
+    await show([])
+    await click(button('New broadcast'))
+    await type(field('Name'), 'Weekly note')
+    await click(radio('Write a campaign'))
+    await type(field('Subject'), content.subject)
+    await type(field('Heading'), content.heading)
+    await type(field('Message'), content.message)
+  }
+
+  it('is written, then scheduled to repeat', async () => {
+    await write()
+    await next()
+    await wait()
+    await next()
+    await wait()
+    await click(radio('At a set time'))
+    await click(radio('Every week'))
+    expect(pageText()).toContain('Cancelling the one that is waiting ends the series')
+    await type(field('Date and time'), '2099-01-01T10:00')
+    await click(button('Schedule…'))
+    await wait()
+    await click(button('Schedule for 40 people'))
+    await wait()
+
+    expect(calls(ROUTE)[0][1]).toMatchObject({ template_key: 'marketing.campaign', content })
+    expect(calls('/schedule')[0][1]).toMatchObject({ repeat: 'weekly' })
+  })
+
+  it('ties each problem to its field and stays on the step', async () => {
+    await write()
+    await type(field('Button label'), 'Read')
+    await type(field('Button link'), 'http://example.org')
+    await next()
+
+    const link = field('Button link')
+    expect(link.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(link.getAttribute('aria-describedby')!.split(' ')[0])?.textContent).toContain('https://')
+    expect(calls(ROUTE)).toHaveLength(0)
+  })
+
+  it('is not offered in the template list', async () => {
+    await render(
+      <AdminToastProvider>
+        <AdminBroadcastsView
+          loadedAt={NOW}
+          templates={[template('marketing.campaign', 'Campaigns', { canBroadcast: false })]}
+          list={{ broadcasts: [], total: 0, page: 1, pageSize: 25, totalPages: 1 }}
+        />
+      </AdminToastProvider>
+    )
+    await click(button('New broadcast'))
+    expect([...field<HTMLSelectElement>('Template').options].map(({ text }) => text)).toEqual(['Pick a template'])
+  })
+
+  it('offers no send by hand for the waiting one of a series', async () => {
+    await show([broadcast({ status: 'scheduled', scheduled_at: '2099-01-01T09:00:00.000Z', repeat: 'weekly', content })])
+    expect(pageText()).toContain('Repeats every week')
+    expect(pageText()).toContain('Counted when it is sent')
+    expect(rowOf('January welcome').textContent).not.toContain('Send now')
+  })
+
+  it('can be used again, without the list of people', async () => {
+    await show([
+      broadcast({
+        status: 'completed',
+        template_key: 'marketing.campaign',
+        content,
+        recipient_filters: { userIds: ['u1'], verification: 'verified' },
+      }),
+    ])
+    await click(buttonIn(rowOf('January welcome'), 'Use again'))
+    expect(field('Name').value).toBe('January welcome')
+    expect(field('Subject').value).toBe('News')
+    await next()
+    await wait()
+    expect(radio('People you pick').checked).toBe(true)
+    await next()
+    expect(pageText()).toContain('Pick at least one person')
+    expect(calls(ROUTE)).toHaveLength(0)
+  })
+})

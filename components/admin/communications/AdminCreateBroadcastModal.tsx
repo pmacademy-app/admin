@@ -14,11 +14,16 @@ import {
   broadcastAudience,
   BroadcastEmailStep,
   broadcastFilters,
+  contentOf,
+  isCampaign,
+  NO_CONTENT,
+  RepeatChoice,
   type BroadcastField,
   type BroadcastForm,
 } from '@/components/admin/communications/BroadcastSteps'
 import { SendWizard, type FormErrors, type SendChannel } from '@/components/admin/communications/SendWizard'
 import { describeSendPace } from '@/components/admin/communications/send-pace'
+import { campaignContentSchema } from '@/lib/admin/campaign'
 import { apiPatch, apiPost } from '@/lib/api/client'
 import type { BroadcastRecord, ExecuteBroadcastResult } from '@/lib/admin/broadcast-service'
 import type { AdminTemplateListItem } from '@/lib/admin/communications-service'
@@ -28,6 +33,11 @@ function check(step: number, form: BroadcastForm): FormErrors<BroadcastField> {
   if (step === 0) {
     if (!form.name.trim()) errors.name = 'Give the broadcast a name.'
     if (!form.templateKey) errors.templateKey = 'Pick the email to send.'
+    if (isCampaign(form)) {
+      for (const issue of campaignContentSchema.safeParse(contentOf(form)).error?.issues ?? []) {
+        errors[issue.path[0] as BroadcastField] ??= issue.message
+      }
+    }
   } else if (form.audienceMode === 'picked' && form.picked.length === 0) {
     errors.picked = 'Pick at least one person.'
   }
@@ -40,13 +50,23 @@ const CHANNEL: SendChannel<BroadcastForm, BroadcastField, Answer, BroadcastRecor
   title: 'New email broadcast',
   description: 'One email to many people.',
   noun: 'email',
-  emptyForm: { name: '', note: '', templateKey: '', audienceMode: 'filtered', filters: {}, picked: [] },
+  emptyForm: {
+    name: '',
+    note: '',
+    templateKey: '',
+    audienceMode: 'filtered',
+    filters: {},
+    picked: [],
+    content: NO_CONTENT,
+    repeat: 'never',
+  },
   check,
   draftOf: (form) => ({
     name: form.name.trim(),
     description: form.note.trim(),
     template_key: form.templateKey,
     recipient_filters: broadcastFilters(form),
+    ...(isCampaign(form) && { content: contentOf(form) }),
   }),
   // Always makes a new broadcast, so it cannot come back with someone else's text.
   create: async (body) => {
@@ -68,13 +88,36 @@ const CHANNEL: SendChannel<BroadcastForm, BroadcastField, Answer, BroadcastRecor
   scheduleConsequence: (count) =>
     `The list of people is fixed now. The learner site queues the emails at that time, and you can cancel it until then. ${describeSendPace(count)}`,
   execute: executeBroadcast,
-  schedule: (id, scheduledAt, request) => apiPost(`${BROADCAST_ROUTE}/${id}/schedule`, { scheduledAt, ...request }),
+  schedule: (id, scheduledAt, request, { repeat }) =>
+    apiPost(`${BROADCAST_ROUTE}/${id}/schedule`, {
+      scheduledAt,
+      ...request,
+      ...(repeat !== 'never' && { repeat }),
+    }),
+}
+
+/** A new draft with the text and filters of an earlier broadcast. Never its list of people. */
+export function formFrom(broadcast: BroadcastRecord): BroadcastForm {
+  const { userIds, ...filters } = broadcast.recipient_filters
+  return {
+    name: broadcast.name,
+    note: broadcast.description ?? '',
+    templateKey: broadcast.template_key,
+    // Picked people have to be picked again: without them the filters would mean everyone.
+    audienceMode: userIds ? 'picked' : 'filtered',
+    filters,
+    picked: [],
+    content: { ...NO_CONTENT, ...broadcast.content },
+    repeat: 'never',
+  }
 }
 
 export interface AdminCreateBroadcastModalProps {
   open: boolean
   onClose: () => void
   templates: AdminTemplateListItem[]
+  /** What the form starts with, to use an earlier broadcast again. */
+  initial?: BroadcastForm
   onSent: (target: BroadcastTarget, result: ExecuteBroadcastResult) => void
   /** It is on its way or over, although the answer did not say so. */
   onMoved: (broadcast: BroadcastRecord) => void
@@ -87,19 +130,21 @@ export interface AdminCreateBroadcastModalProps {
 }
 
 /** Writes a new email broadcast. Give it a new `key` for every new broadcast. */
-export function AdminCreateBroadcastModal({ templates, onSent, ...wizard }: AdminCreateBroadcastModalProps) {
+export function AdminCreateBroadcastModal({ templates, initial, onSent, ...wizard }: AdminCreateBroadcastModalProps) {
   const find = (key: string) => templates.find((template) => template.key === key)
   const nameOf = (key: string) => find(key)?.name ?? key
 
   return (
     <SendWizard
       {...wizard}
-      channel={CHANNEL}
+      channel={initial ? { ...CHANNEL, emptyForm: initial } : CHANNEL}
       renderMessage={(step) => <BroadcastEmailStep {...step} templates={templates} />}
       renderPeople={(step) => <BroadcastAudienceStep {...step} templates={templates} />}
+      renderSchedule={(step) => <RepeatChoice {...step} />}
       factsOf={(form) => [
         { label: 'Channel', value: 'Email' },
         { label: 'Template', value: nameOf(form.templateKey) },
+        ...(isCampaign(form) ? [{ label: 'Subject', value: form.content.subject.trim() }] : []),
       ]}
       versionsOf={(form) => ({ expectedTemplateUpdatedAt: find(form.templateKey)?.liveUpdatedAt })}
       onSent={(id, form, { data }) =>
@@ -110,6 +155,7 @@ export function AdminCreateBroadcastModal({ templates, onSent, ...wizard }: Admi
             templateKey: form.templateKey,
             templateName: nameOf(form.templateKey),
             filters: broadcastFilters(form),
+            ...(isCampaign(form) && { content: contentOf(form) }),
             fixedCount: data.recipientCount,
             alreadyQueued: data.totalQueued,
           },

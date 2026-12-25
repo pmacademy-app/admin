@@ -16,6 +16,7 @@ import { ProofNudgeEmail } from './templates/nudges/ProofNudge'
 import { LifecycleEmail } from './templates/lifecycle/LifecycleEmail'
 import { DirectMessageEmail } from './templates/admin/DirectMessage'
 import { OwnerDailySummaryEmail } from './templates/admin/OwnerDailySummary'
+import { CampaignEmail } from './templates/marketing/CampaignEmail'
 import { BRAND } from '@/lib/brand'
 
 export const EMAIL_TEMPLATE_MAP: Record<string, { component: React.ComponentType<Record<string, unknown>>; subjectLine: string }> = {
@@ -138,6 +139,11 @@ export const EMAIL_TEMPLATE_MAP: Record<string, { component: React.ComponentType
   'lifecycle.d30_never_started': {
     component: LifecycleEmail,
     subjectLine: 'One last note about your first lesson',
+  },
+
+  'marketing.campaign': {
+    component: CampaignEmail as unknown as React.ComponentType<Record<string, unknown>>,
+    subjectLine: '{{subject}}',
   },
 
   // Internal mail to the owner, never to learners.

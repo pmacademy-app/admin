@@ -25,6 +25,7 @@ export type EmailAutomationKey =
   | 'lifecycle.d7_never_started'
   | 'lifecycle.d14_never_started'
   | 'lifecycle.d30_never_started'
+  | 'marketing.campaign'
   // Internal mail to the site owner, never to a learner
   | 'owner.daily_summary'
 

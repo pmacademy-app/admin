@@ -43,11 +43,20 @@ export const TEMPLATE_SAMPLE_VARIABLES: Record<string, unknown> = {
   appUrl: BRAND.siteUrl,
 }
 
+const CAMPAIGN_SAMPLE = {
+  subject: `A note from ${BRAND.shortName}`,
+  heading: 'Something new this week',
+  message: 'This is where your message goes.\n\nA blank line starts a new paragraph.',
+  buttonLabel: 'Open Prodily',
+  buttonUrl: BRAND.siteUrl,
+}
+
 /** The sample values for one template. Templates that share a component pick their text by `sequence` or `nudge`. */
 export const sampleVariablesFor = (templateKey: string): Record<string, unknown> => ({
   ...TEMPLATE_SAMPLE_VARIABLES,
   ...(templateKey.startsWith('lifecycle.') && { sequence: templateKey }),
   ...(templateKey.startsWith('nudge.') && { nudge: templateKey.slice('nudge.'.length) }),
+  ...(templateKey === 'marketing.campaign' && CAMPAIGN_SAMPLE),
   ...(templateKey === 'owner.daily_summary' && {
     date: 'Monday, 4 January',
     needsYou: [{ label: 'Capstones to review', count: 2, url: '' }],
@@ -112,6 +121,7 @@ export const TEMPLATE_VARIABLES: Record<string, { required: string[]; optional?:
   'nudge.portfolio_ready': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
   'nudge.fellow_eligible': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
   'inactive.resume_learning': { required: [] },
+  'marketing.campaign': { required: ['subject', 'heading', 'message'], optional: ['buttonLabel', 'buttonUrl'] },
   'lifecycle.d1_never_started': { required: [] },
   'lifecycle.d3_never_started': { required: ['sequence'] },
   'lifecycle.d7_never_started': { required: ['sequence'] },

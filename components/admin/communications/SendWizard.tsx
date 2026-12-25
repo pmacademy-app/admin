@@ -62,7 +62,12 @@ export interface SendChannel<Form, Field extends string, Result, Item extends Sa
   sendConsequence: (count: number) => string
   scheduleConsequence: (count: number) => string
   execute: (id: string, request: ConfirmedRequest<Versions>) => Promise<ApiResult<Result>>
-  schedule: (id: string, scheduledAt: string, request: ConfirmedRequest<Versions>) => Promise<ApiResult<unknown>>
+  schedule: (
+    id: string,
+    scheduledAt: string,
+    request: ConfirmedRequest<Versions>,
+    form: Form
+  ) => Promise<ApiResult<unknown>>
 }
 
 export interface SendWizardProps<Form, Field extends string, Result, Item extends SavedMessage, Versions> {
@@ -71,6 +76,8 @@ export interface SendWizardProps<Form, Field extends string, Result, Item extend
   onClose: () => void
   renderMessage: (props: StepProps<Form, Field>) => React.ReactNode
   renderPeople: (props: StepProps<Form, Field>) => React.ReactNode
+  /** More to choose when it goes out at a set time. */
+  renderSchedule?: (props: StepProps<Form, Field>) => React.ReactNode
   /** The lines of the confirm dialog above "When" and "People". */
   factsOf: (form: Form) => SendFact[]
   /** What was on screen. The server refuses when it was edited since. */
@@ -103,6 +110,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
   onClose,
   renderMessage,
   renderPeople,
+  renderSchedule,
   factsOf,
   versionsOf,
   onContentChanged,
@@ -213,7 +221,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
       }
       // A time that passed while the dialog was open is refused by the server.
       const scheduledAt = readFutureTime(time).iso ?? new Date(time).toISOString()
-      const result = await channel.schedule(id, scheduledAt, request)
+      const result = await channel.schedule(id, scheduledAt, request, form)
       return result.ok ? { ...result, data: { scheduledAt } } : result
     }
     setNobodyGotIt(false)
@@ -292,6 +300,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
                 required
               />
             )}
+            {isLater && renderSchedule?.(stepProps)}
           </>
         )}
       </AdminModal>
