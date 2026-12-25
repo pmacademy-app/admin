@@ -19,7 +19,7 @@ export const DailyReminder: React.FC<DailyReminderProps> = ({
   userName = 'Learner',
   currentStreak = 0,
   longestStreak = 0,
-  dueCount = 5,
+  dueCount = 0,
   appUrl = BRAND.siteUrl,
   unsubscribeToken,
 }) => {
@@ -35,18 +35,14 @@ export const DailyReminder: React.FC<DailyReminderProps> = ({
       : `Start your first streak on ${BRAND.shortName} today`
 
   const intro = hasStreak
-    ? `Hi ${userName}, your flashcard reviews are waiting, and a session today keeps your ${currentStreak}-day streak going.`
+    ? `Hi ${userName}, your flashcards are ready to review. A session today keeps your ${currentStreak}-day streak going.`
     : isRestart
-      ? `Hi ${userName}, your streak has reset, but your flashcard reviews are still here. One session today starts a new streak.`
-      : `Hi ${userName}, your flashcard reviews are waiting. One session today starts your first streak.`
-
-  const closing = hasStreak
-    ? 'A short review today keeps your product management knowledge fresh and your streak alive.'
-    : 'A short review today keeps your product management knowledge fresh and gets a new streak going.'
+      ? `Hi ${userName}, your flashcards are ready to review. One session today starts a new streak.`
+      : `Hi ${userName}, your flashcards are ready to review. One session today starts your first streak.`
 
   return (
     <EmailWrapper previewText={previewText} unsubscribeToken={unsubscribeToken}>
-      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Daily Learning &amp; Review Reminder</h2>
+      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Your flashcards are ready</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>{intro}</p>
 
       <table role="presentation" width="100%" border={0} cellPadding={0} cellSpacing={0}>
@@ -60,9 +56,7 @@ export const DailyReminder: React.FC<DailyReminderProps> = ({
         </tr>
       </table>
 
-      <p style={{ fontSize: '14px', color: '#70685A', marginTop: '16px' }}>{closing}</p>
-
-      <Button href={`${appUrl}/review`}>{hasStreak ? 'Start Daily Review' : 'Start Review'}</Button>
+      <Button href={`${appUrl}/review`}>Review my cards</Button>
     </EmailWrapper>
   )
 }

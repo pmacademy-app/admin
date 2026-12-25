@@ -18,10 +18,10 @@ export const CertificateEarned: React.FC<CertificateEarnedProps> = ({
   unsubscribeToken,
 }) => {
   return (
-    <EmailWrapper previewText="Your official Prodily Certificate is ready!" unsubscribeToken={unsubscribeToken}>
-      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Certificate Issued! 🎓</h2>
+    <EmailWrapper previewText="Your Prodily certificate is ready" unsubscribeToken={unsubscribeToken}>
+      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Your certificate is ready</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        Congratulations, {userName}! You have earned your official Prodily Credential.
+        Congratulations, {userName}. You earned a Prodily certificate.
       </p>
 
       <div
@@ -35,7 +35,7 @@ export const CertificateEarned: React.FC<CertificateEarnedProps> = ({
         }}
       >
         <div style={{ fontSize: '11px', color: '#70685A', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.5px' }}>
-          Credential ID
+          Certificate ID
         </div>
         <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#1F6B4E', margin: '6px 0', fontFamily: 'monospace' }}>
           {certificateCode}
@@ -43,10 +43,10 @@ export const CertificateEarned: React.FC<CertificateEarnedProps> = ({
       </div>
 
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        Your certificate includes verifiable Schema.org metadata and can be shared on LinkedIn or embedded on your public portfolio.
+        Your certificate has its own page, where anyone with the link can check that it is real. You can share that link on LinkedIn or with a recruiter.
       </p>
 
-      <Button href={verificationUrl}>View &amp; Download Certificate</Button>
+      <Button href={verificationUrl}>See my certificate</Button>
     </EmailWrapper>
   )
 }

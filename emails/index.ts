@@ -49,7 +49,8 @@ export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   // custom version of one can never affect the other.
   'auth.email_change_verify': {
     component: VerifyEmail,
-    subjectLine: `Confirm your new ${BRAND.shortName} email address`,
+    subjectLine: `Confirm an email change on ${BRAND.shortName}`,
+    derive: () => ({ isEmailChange: true }),
   },
 
   // Direct Admin Messages
@@ -65,7 +66,7 @@ export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   },
   'learning.module_complete': {
     component: ModuleCompletedEmail,
-    subjectLine: 'Module Complete: {{moduleName}}!',
+    subjectLine: 'You finished {{moduleName}}',
   },
   'learning.capstone_reviewed': {
     component: CapstoneReviewedEmail as unknown as React.ComponentType<Record<string, unknown>>,
@@ -73,23 +74,23 @@ export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   },
   'achievement.badge_earned': {
     component: BadgeEarnedEmail,
-    subjectLine: 'New Badge Unlocked: {{badgeName}}!',
+    subjectLine: 'You earned the {{badgeName}} badge',
   },
   'achievement.level_up': {
     component: LevelUpEmail,
-    subjectLine: 'Level Up Unlocked: Level {{newLevel}}!',
+    subjectLine: 'You reached level {{newLevel}}',
   },
   'achievement.certificate': {
     component: CertificateEarned,
-    subjectLine: `Your ${BRAND.company} Certificate is Ready!`,
+    subjectLine: `Your ${BRAND.company} certificate is ready`,
   },
   'achievement.portfolio_published': {
     component: PortfolioPublished,
-    subjectLine: 'Your Public Portfolio is Live!',
+    subjectLine: 'Your portfolio is live',
   },
   'achievement.fellow_granted': {
     component: FellowGranted,
-    subjectLine: `You're now a ${BRAND.company} PM Fellow!`,
+    subjectLine: `You're now a ${BRAND.company} PM Fellow`,
   },
   'achievement.capstone_published': {
     component: CapstonePublished,
@@ -108,15 +109,11 @@ export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   // Scheduled Digests & Reminders
   'learning.weekly_recap': {
     component: WeeklyRecap,
-    subjectLine: `Your Week in ${BRAND.company}`,
+    subjectLine: `Your week on ${BRAND.company}`,
   },
   'learning.daily_reminder': {
     component: DailyReminder,
-    subjectLine: `Keep your learning streak alive on ${BRAND.shortName}!`,
-  },
-  'inactive.resume_learning': {
-    component: WelcomeEmail,
-    subjectLine: `Resume your learning path on ${BRAND.shortName}`,
+    subjectLine: 'Your flashcards are ready to review',
   },
 
   // Phase 1.5 — Lifecycle reactivation sequences. Growth R5 B10 moved them off the
@@ -137,7 +134,7 @@ export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   },
   'lifecycle.streak_broken': {
     component: LifecycleEmail,
-    subjectLine: `Your learning streak is waiting on ${BRAND.shortName}`,
+    subjectLine: 'Start a new streak with one lesson',
   },
   'lifecycle.streak_at_risk': {
     component: LifecycleEmail,
@@ -157,8 +154,8 @@ export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   },
 
   'lifecycle.freeze_used': followUp('lifecycle.freeze_used', 'Your streak freeze has you covered'),
-  'lifecycle.d60_quiet': followUp('lifecycle.d60_quiet', `What is new on ${BRAND.shortName}`),
-  'lifecycle.d90_quiet': followUp('lifecycle.d90_quiet', `One last update from ${BRAND.shortName}`),
+  'lifecycle.d60_quiet': followUp('lifecycle.d60_quiet', 'It has been a while'),
+  'lifecycle.d90_quiet': followUp('lifecycle.d90_quiet', `Your ${BRAND.shortName} account is still here`),
   'lifecycle.lesson_below_70': followUp('lifecycle.lesson_below_70', 'Give that quiz another try'),
   'lifecycle.capstone_draft': followUp('lifecycle.capstone_draft', 'Your capstone draft is waiting'),
   'lifecycle.capstone_changes': followUp('lifecycle.capstone_changes', 'Your capstone review asks for changes'),

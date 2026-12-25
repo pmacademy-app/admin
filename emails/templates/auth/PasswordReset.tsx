@@ -18,9 +18,9 @@ export const PasswordReset: React.FC<PasswordResetProps> = ({
       <p style={{ fontSize: '14px', color: '#70685A' }}>
         Hi {userName}, we received a request to reset your password for your Prodily account.
       </p>
-      <Button href={resetUrl}>Reset Password</Button>
-      <p style={{ fontSize: '12px', color: '#9EA59D', marginTop: '20px' }}>
-        This link is valid for 1 hour. If you did not request a password reset, please ignore this email.
+      <Button href={resetUrl}>Reset password</Button>
+      <p style={{ fontSize: '12px', color: '#70685A', marginTop: '20px' }}>
+        This link is valid for 1 hour. If you did not ask for this, ignore this email and your password stays the same.
       </p>
     </EmailWrapper>
   )

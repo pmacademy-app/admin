@@ -41,10 +41,10 @@ export const PortfolioPublished: React.FC<PortfolioPublishedProps> = ({
   )
 
   return (
-    <EmailWrapper previewText="Your Prodily Public Portfolio is live!" unsubscribeToken={unsubscribeToken}>
-      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Your Portfolio is Live! 🌐</h2>
+    <EmailWrapper previewText="Your portfolio is live, here is your link" unsubscribeToken={unsubscribeToken}>
+      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Your portfolio is live</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        Hi {userName}, your public Prodily portfolio is active and accessible to hiring managers, peers, and recruiters.
+        Hi {userName}, your portfolio is public now. Anyone with the link can open it, including recruiters and hiring managers.
       </p>
 
       <div
@@ -59,11 +59,11 @@ export const PortfolioPublished: React.FC<PortfolioPublishedProps> = ({
           wordBreak: 'break-all',
         }}
       >
-        <strong>Portfolio URL:</strong> <a href={portfolioUrl} style={{ color: '#1F6B4E', fontWeight: 600 }}>{portfolioUrl}</a>
+        <strong>Your link:</strong> <a href={portfolioUrl} style={{ color: '#1F6B4E', fontWeight: 600 }}>{portfolioUrl}</a>
       </div>
 
       <p style={{ fontSize: '14px', color: '#70685A', marginBottom: '8px' }}>
-        Share it in one click to showcase your capstone projects, earned badges, and Skill Radar competency:
+        Share it in one click:
       </p>
       <p style={{ margin: '0 0 20px' }}>
         <a href={intents.linkedin} style={shareLinkStyle}>
@@ -74,7 +74,7 @@ export const PortfolioPublished: React.FC<PortfolioPublishedProps> = ({
         </a>
       </p>
 
-      <Button href={portfolioUrl}>View Public Portfolio</Button>
+      <Button href={portfolioUrl}>See my portfolio</Button>
     </EmailWrapper>
   )
 }

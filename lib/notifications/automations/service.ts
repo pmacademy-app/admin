@@ -32,7 +32,7 @@ export const AUTOMATION_METADATA: Array<Omit<EmailAutomationMeta, 'enabled'>> = 
 
   // Optional Transactional
   { key: 'auth.welcome', name: 'Welcome Email', description: 'Triggered exactly once upon new user account creation.', category: 'Transactional', isCritical: false },
-  { key: 'learning.module_complete', name: 'Module Completion', description: 'Triggered when a learner completes a module or capstone.', category: 'Transactional', isCritical: false },
+  { key: 'learning.module_complete', name: 'Module Completion', description: 'Triggered when a learner completes the last open lesson of a module.', category: 'Transactional', isCritical: false },
   { key: 'achievement.badge_earned', name: 'Badge Earned', description: 'Triggered when a learner earns a new achievement badge.', category: 'Transactional', isCritical: false },
   { key: 'achievement.level_up', name: 'Level Up', description: 'Triggered when a learner reaches a new XP level milestone.', category: 'Transactional', isCritical: false },
   { key: 'achievement.certificate', name: 'Certificate Generated', description: 'Triggered when a digital completion certificate is issued.', category: 'Transactional', isCritical: false },
@@ -47,8 +47,6 @@ export const AUTOMATION_METADATA: Array<Omit<EmailAutomationMeta, 'enabled'>> = 
   { key: 'learning.weekly_recap', name: 'Weekly Recap', description: 'Weekly summary email sent to active learners (Mondays 09:00 IST / 03:30 UTC).', category: 'Scheduled', isCritical: false },
   { key: 'learning.daily_reminder', name: 'Daily Review Reminder', description: 'Daily SRS review and streak alert sent to active learners (Daily 09:00 IST / 03:30 UTC).', category: 'Scheduled', isCritical: false },
 
-  // Deferred Post-Launch
-  { key: 'inactive.resume_learning', name: 'Resume Learning', description: 'Re-engagement prompt for inactive learners (Deferred for launch).', category: 'Scheduled', isCritical: false, isDeferred: true },
 
   // Phase 1.5: Lifecycle Reactivation Sequences
   { key: 'lifecycle.d1_never_started', name: 'D+1 Never Started', description: 'Nudges learners who signed up ~1 day ago but have not started any lesson.', category: 'Scheduled', isCritical: false },
@@ -61,7 +59,7 @@ export const AUTOMATION_METADATA: Array<Omit<EmailAutomationMeta, 'enabled'>> = 
   { key: 'lifecycle.d30_never_started', name: 'D+30 Never Started', description: 'The last first-lesson email, sent once 30 days after signup.', category: 'Scheduled', isCritical: false },
   { key: 'lifecycle.freeze_used', name: 'Streak Freeze Used', description: 'Evening email to learners who missed yesterday and have a streak freeze that can still save a streak of 3 days or more if they study today. Also shows an in-app note.', category: 'Scheduled', isCritical: false },
   { key: 'lifecycle.d60_quiet', name: 'Quiet for 60 Days', description: 'Sent once to learners who have not studied for 60 days, with the newest blog posts.', category: 'Scheduled', isCritical: false },
-  { key: 'lifecycle.d90_quiet', name: 'Quiet for 90 Days', description: 'The last note of this kind, sent once to learners who have not studied for 90 days.', category: 'Scheduled', isCritical: false },
+  { key: 'lifecycle.d90_quiet', name: 'Quiet for 90 Days', description: 'Sent once to learners who have not studied for 90 days.', category: 'Scheduled', isCritical: false },
   { key: 'lifecycle.lesson_below_70', name: 'Lesson Below 70 Percent', description: 'Sent once per lesson when a learner tried the quiz, scored under 70 percent and has not come back for 2 days.', category: 'Scheduled', isCritical: false },
   { key: 'lifecycle.capstone_draft', name: 'Capstone Draft Waiting', description: 'Sent once when a capstone draft has not been touched for 5 days.', category: 'Scheduled', isCritical: false },
   { key: 'lifecycle.capstone_changes', name: 'Capstone Changes Waiting', description: 'Sent once per review when changes were asked for and the capstone was not sent back after 5 days.', category: 'Scheduled', isCritical: false },
@@ -92,7 +90,6 @@ export const DEFAULT_AUTOMATION_TOGGLES: Record<EmailAutomationKey, boolean> = {
   'nudge.fellow_eligible': true,
   'learning.weekly_recap': true,
   'learning.daily_reminder': true,
-  'inactive.resume_learning': false,
   'lifecycle.d1_never_started': true,
   'lifecycle.d3_never_started': true,
   'lifecycle.d3_started_not_finished': true,

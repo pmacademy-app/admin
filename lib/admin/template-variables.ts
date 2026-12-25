@@ -130,7 +130,6 @@ export const TEMPLATE_VARIABLES: Record<string, { required: string[]; optional?:
   },
   'nudge.portfolio_ready': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
   'nudge.fellow_eligible': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
-  'inactive.resume_learning': { required: [] },
   'marketing.campaign': { required: ['subject', 'heading', 'message'], optional: ['buttonLabel', 'buttonUrl'] },
   'lifecycle.d1_never_started': { required: [] },
   'lifecycle.d3_never_started': { required: ['sequence'] },

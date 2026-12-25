@@ -41,40 +41,41 @@ export interface LifecycleEmailProps {
   unsubscribeToken?: string
 }
 
+// The never-started emails have one job: a single button to lesson 1. No time figure: lesson 1 has
+// no verified duration.
 const COPY: Record<LifecycleSequence, { preview: string; heading: string; body: string; cta: string; path: string }> = {
   'lifecycle.d1_never_started': {
-    preview: 'Your first lesson takes about 10 minutes',
+    preview: 'Start with what product management is',
     heading: 'Ready for your first lesson?',
-    body: 'Your first lesson takes about ten minutes, and every lesson you finish builds toward a public product management portfolio you can share.',
+    body: 'your account is ready, and lesson 1 is a good place to begin. It explains what product management is. Every lesson you finish builds toward a portfolio you can share.',
     cta: 'Start your first lesson',
-    path: '/academy',
+    path: lessonOnePath('d1_never_started'),
   },
-  // One job: a single button to lesson 1. No time figure: lesson 1 has no verified duration.
   'lifecycle.d3_never_started': {
     preview: 'Lesson 1 is one click away',
     heading: 'Your first lesson is waiting',
-    body: 'lesson 1 is where every learner starts, and it covers what product management actually is.',
+    body: 'lesson 1 is where every learner starts, and it covers what product management is.',
     cta: 'Open lesson 1',
     path: D3_NEVER_STARTED_PATH,
   },
   'lifecycle.d3_started_not_finished': {
-    preview: 'Pick up where you left off',
+    preview: 'Your progress is saved',
     heading: 'Pick up where you left off',
-    body: 'You made a start. Finishing your first lessons is the fastest way to turn them into proof on your portfolio.',
+    body: 'you made a start, and your progress is saved. Finishing one lesson is enough for today.',
     cta: 'Continue learning',
     path: '/dashboard',
   },
   'lifecycle.streak_broken': {
-    preview: 'Your learning streak is waiting',
-    heading: 'Your streak is waiting for you',
-    body: 'You built a real habit before. One lesson today gets it going again.',
-    cta: 'Restart with one lesson',
+    preview: 'One lesson today starts a new one',
+    heading: 'Start a new streak today',
+    body: 'your last streak ended, and that is fine. One lesson today starts a new one.',
+    cta: 'Do one lesson',
     path: '/dashboard',
   },
   'lifecycle.streak_at_risk': {
     preview: 'One lesson today keeps it going',
     heading: 'Your streak needs one lesson today',
-    body: 'one lesson today keeps your streak going.',
+    body: 'finish one lesson before the day ends and your streak carries on.',
     cta: "Do today's lesson",
     path: '/dashboard',
   },
@@ -88,7 +89,7 @@ const COPY: Record<LifecycleSequence, { preview: string; heading: string; body: 
   'lifecycle.d14_never_started': {
     preview: 'Lessons become work you can show',
     heading: 'Build work you can show',
-    body: 'saying you want to work in product is easy. Showing your work is better. Each lesson you finish builds toward a public portfolio you can share, and lesson 1 is the first step.',
+    body: 'each lesson you finish builds toward a public portfolio, so you have product work to show and not only a course to mention. Lesson 1 is the first step.',
     cta: 'Take the first step',
     path: lessonOnePath('d14_never_started'),
   },

@@ -288,12 +288,18 @@ describe('refusals before anything is queued', () => {
     ['a template the learner site does not know', { template_key: 'marketing.custom_news' }, 'TEMPLATE_NOT_SENDABLE'],
     ['a custom subject, which no email would show', { subject_override: 'Hello' }, 'SUBJECT_OVERRIDE_UNSUPPORTED'],
     ['a template that needs personal numbers', { template_key: 'learning.weekly_recap' }, 'MISSING_VARIABLES'],
-    ['an email that is switched off', { template_key: 'inactive.resume_learning' }, 'EMAIL_SWITCHED_OFF'],
     ['a password reset, which needs a personal link', { template_key: 'auth.password_reset' }, 'TEMPLATE_NOT_SENDABLE'],
   ])('%s', async (_name, changes, code) => {
     db.tables.email_broadcasts = [broadcast(changes)]
     expect(await refusal(BroadcastService.executeBroadcast(ID, { expectedCount: 5 }))).toMatchObject({ status: 409, code })
     expect(await refusal(BroadcastService.scheduleBroadcast(ID, '2099-01-01T00:00:00.000Z', { expectedCount: 5 }))).toMatchObject({ status: 409, code })
+    expect(queue()).toHaveLength(0)
+  })
+
+  it('an email that is switched off', async () => {
+    db.tables.system_settings = [{ key: 'email_automations', value: { 'auth.welcome': false } }]
+    expect(await refusal(BroadcastService.executeBroadcast(ID, { expectedCount: 5 }))).toMatchObject({ status: 409, code: 'EMAIL_SWITCHED_OFF' })
+    expect(await refusal(BroadcastService.scheduleBroadcast(ID, '2099-01-01T00:00:00.000Z', { expectedCount: 5 }))).toMatchObject({ status: 409, code: 'EMAIL_SWITCHED_OFF' })
     expect(queue()).toHaveLength(0)
   })
 

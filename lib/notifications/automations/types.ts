@@ -15,7 +15,6 @@ export type EmailAutomationKey =
   | 'nudge.fellow_eligible'
   | 'learning.weekly_recap'
   | 'learning.daily_reminder'
-  | 'inactive.resume_learning'
   // Phase 1.5 lifecycle reactivation sequences
   | 'lifecycle.d1_never_started'
   | 'lifecycle.d3_never_started'

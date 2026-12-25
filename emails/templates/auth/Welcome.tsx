@@ -15,18 +15,18 @@ export const WelcomeEmail: React.FC<WelcomeEmailProps> = ({
   unsubscribeToken,
 }) => {
   return (
-    <EmailWrapper previewText="Welcome to Prodily! Start your product management journey today." unsubscribeToken={unsubscribeToken}>
-      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Welcome to Prodily, {userName}! 🎉</h2>
+    <EmailWrapper previewText="90 lessons, 9 capstones and a portfolio, all free" unsubscribeToken={unsubscribeToken}>
+      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Welcome to Prodily, {userName}!</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        You&apos;ve unlocked full access to a structured, 90-lesson product management curriculum designed to build real product judgment through daily habit learning.
+        Your account is ready. All 90 lessons are free, from the basics of product management to strategy and execution. You can start any module, and its lessons open one at a time.
       </p>
       <p style={{ fontSize: '14px', color: '#70685A', fontWeight: 600 }}>
-        Here is what awaits you:
+        How it works:
       </p>
       <ul style={{ fontSize: '14px', color: '#70685A', paddingLeft: '20px', lineHeight: 1.8 }}>
-        <li><strong>9 Structured Modules</strong>: From PM foundations to product strategy &amp; execution.</li>
-        <li><strong>Interactive Quizzes &amp; Spaced Repetition</strong>: Retain core concepts.</li>
-        <li><strong>Real-World Capstones &amp; Portfolio</strong>: Turn your work into proof on a public PM portfolio.</li>
+        <li>Read a lesson and take its quiz.</li>
+        <li>Come back to your flashcards so you remember what you learned.</li>
+        <li>Finish a module, then do its capstone: a piece of product work of your own.</li>
       </ul>
       {/* Growth R5 B12a: frame the outcome from day one. */}
       <p style={{ fontSize: '14px', color: '#70685A' }}>
