@@ -1,3 +1,4 @@
+import { CommsDb } from './helpers/comms-db-fake'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'fs'
 import path from 'path'
@@ -16,31 +17,10 @@ const LIFECYCLE_KEYS = [
   'lifecycle.streak_broken',
 ] as const
 
-/** Count-query mock: records .eq()/.in() filters, resolves to the matched row count. */
-function countBuilder(rows: Array<Record<string, unknown>>, filters: Record<string, unknown> = {}) {
-  const b: Record<string, unknown> = {}
-  b.select = () => b
-  b.eq = (col: string, val: unknown) => countBuilder(rows, { ...filters, [col]: val })
-  b.in = (col: string, vals: unknown[]) => countBuilder(rows, { ...filters, [`${col}__in`]: vals })
-  b.then = (resolve: (v: { count: number; error: null }) => unknown) => {
-    const matched = rows.filter((r) =>
-      Object.entries(filters).every(([k, v]) => {
-        if (k.endsWith('__in')) {
-          const col = k.slice(0, -4)
-          return (v as unknown[]).includes(r[col])
-        }
-        return r[k] === v
-      })
-    )
-    return resolve({ count: matched.length, error: null })
-  }
-  return b
-}
-
 /** Permissive chainable mock; every query resolves to the same result. */
 function makeChain(result: unknown) {
   const chain: Record<string, unknown> = {}
-  for (const m of ['select', 'eq', 'in', 'like', 'order', 'range', 'limit', 'gte', 'lte', 'not', 'or', 'single', 'maybeSingle']) {
+  for (const m of ['select', 'eq', 'in', 'like', 'order', 'range', 'limit', 'gte', 'lt', 'lte', 'not', 'or', 'single', 'maybeSingle']) {
     chain[m] = () => chain
   }
   chain.then = (resolve: (v: unknown) => unknown) => resolve(result)
@@ -116,45 +96,27 @@ describe('Phase 1 Admin Panel — lifecycle automation controls', () => {
 describe('Phase 1 Admin Panel — lifecycle metrics data sources', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it('derives treated/delivered/failed from email_queue and lists every lifecycle email', async () => {
-    const emailRows = [
-      // d1: 5 treated (3 delivered, 1 dead_letter, 1 pending)
-      { template_key: 'lifecycle.d1_never_started', status: 'delivered' },
-      { template_key: 'lifecycle.d1_never_started', status: 'delivered' },
-      { template_key: 'lifecycle.d1_never_started', status: 'delivered' },
-      { template_key: 'lifecycle.d1_never_started', status: 'dead_letter' },
-      { template_key: 'lifecycle.d1_never_started', status: 'pending' },
-      // d3: 2 treated (2 delivered)
-      { template_key: 'lifecycle.d3_started_not_finished', status: 'delivered' },
-      { template_key: 'lifecycle.d3_started_not_finished', status: 'delivered' },
-      // unrelated template must never be counted
-      { template_key: 'learning.daily_reminder', status: 'delivered' },
-    ]
-    vi.spyOn(supabaseModule, 'createServiceRoleClient').mockReturnValue({
-      from: (table: string) => (table === 'notification_events' ? countBuilder([]) : countBuilder(emailRows)),
-    } as never)
+  it('lists every lifecycle email and any other that went out, from the last 30 days', async () => {
+    const now = new Date().toISOString()
+    const email = (template_key: string, status: string, id: number) => ({
+      id: String(id), user_id: 'u', to_email: 'a@example.com', template_key, status, delivered_at: now, failed_at: now,
+    })
+    const db = new CommsDb({
+      email_queue: [
+        email('lifecycle.d1_never_started', 'delivered', 1),
+        email('lifecycle.d1_never_started', 'dead_letter', 2),
+        email('lifecycle.d1_never_started', 'pending', 3),
+        email('learning.daily_reminder', 'delivered', 4),
+      ],
+    })
+    vi.spyOn(supabaseModule, 'createServiceRoleClient').mockReturnValue(db as never)
 
     const metrics = await CommunicationsService.getLifecycleMetrics()
-    expect(metrics.sequences.map((s) => s.key)).toEqual(
-      AUTOMATION_METADATA.filter((a) => a.key.startsWith('lifecycle.')).map((a) => a.key)
-    )
-
+    const lifecycle = AUTOMATION_METADATA.filter((a) => a.key.startsWith('lifecycle.')).map((a) => a.key)
+    expect(metrics.sequences.map((s) => s.key)).toEqual([...lifecycle, 'learning.daily_reminder'])
     const byKey = new Map(metrics.sequences.map((s) => [s.key, s]))
-    expect(byKey.get('lifecycle.d1_never_started')).toMatchObject({ treated: 5, delivered: 3, failed: 1 })
-    expect(byKey.get('lifecycle.d3_started_not_finished')).toMatchObject({ treated: 2, delivered: 2, failed: 0 })
-    expect(byKey.get('lifecycle.streak_broken')).toMatchObject({ treated: 0, delivered: 0, failed: 0 })
-  })
-
-  it('renders a clean zero/empty state when there is no lifecycle data yet', async () => {
-    vi.spyOn(supabaseModule, 'createServiceRoleClient').mockReturnValue({
-      from: () => countBuilder([]),
-    } as never)
-
-    const metrics = await CommunicationsService.getLifecycleMetrics()
-    expect(metrics.sequences.length).toBeGreaterThan(3)
-    for (const s of metrics.sequences) {
-      expect(s).toMatchObject({ treated: 0, delivered: 0, failed: 0 })
-    }
+    expect(byKey.get('lifecycle.d1_never_started')).toMatchObject({ delivered: 1, failed: 1, clicked: null })
+    expect(byKey.get('lifecycle.streak_broken')).toMatchObject({ delivered: 0, failed: 0, clicked: null })
   })
 
   it('flags nudgesFailed only when the nudge readout falls back to zeros', async () => {

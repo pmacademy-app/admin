@@ -163,11 +163,11 @@ export class AdminConsoleService {
    */
   public static async getConsoleShellContext(): Promise<AdminConsoleShellContext> {
     const signals = await loadOpsSignals()
-    const items = buildAttentionItems(signals).filter((item) => item.count > 0)
+    const items = buildAttentionItems(signals).filter((item) => item.count !== 0)
     return {
       badges: buildNavBadges(signals),
       attentionItems: items,
-      attentionTotal: items.reduce((sum, item) => sum + item.count, 0),
+      attentionTotal: items.reduce((sum, item) => sum + (item.count ?? 0), 0),
       attentionIncomplete: signals.partial,
       systemStatus: overallHealth(signals),
       buildersAvailable: signals.buildersAvailable,

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { Activity, Mail, MessageSquare, Zap } from 'lucide-react'
+import { BudgetHistory } from '@/components/admin/communications/BudgetHistory'
 import { describeActivity, type CommunicationActivity } from '@/components/admin/communications/activity-text'
 import { AdminAttentionCenter } from '@/components/admin/dashboard/AdminAttentionCenter'
 import { AdminAlert, type AdminAlertVariant } from '@/components/admin/ui/AdminAlert'
@@ -9,6 +10,7 @@ import { AdminKpiCard } from '@/components/admin/ui/AdminKpiCard'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import type { AdminEmailQueueMetrics } from '@/lib/admin/communications-service'
+import type { EmailBudget } from '@/lib/admin/email-budget'
 import type { AdminAttentionItem } from '@/lib/admin/types'
 import { formatDateTime } from '@/lib/admin/format'
 
@@ -72,6 +74,8 @@ export interface AdminCommunicationsOverviewProps {
   metrics: AdminEmailQueueMetrics | null
   newMessages: number | null
   activity: CommunicationActivity[] | null
+  /** The last 14 days of the email allowance, or `null` when it could not be read. */
+  budget: EmailBudget | null
 }
 
 /** Is email going out, what is waiting for the owner, the last day in numbers, and what just happened. */
@@ -82,6 +86,7 @@ export function AdminCommunicationsOverview({
   metrics,
   newMessages,
   activity,
+  budget,
 }: AdminCommunicationsOverviewProps) {
   return (
     <div className="space-y-6">
@@ -111,6 +116,8 @@ export function AdminCommunicationsOverview({
         />
         <AdminKpiCard title="New messages" value={newMessages} subtitle="Nobody has answered these yet" />
       </div>
+
+      <BudgetHistory budget={budget} />
 
       <AdminSection title="Latest activity" icon={Activity}>
         {activity ? <ActivityList items={activity} /> : <AdminLoadWarning message="The activity could not be loaded." />}

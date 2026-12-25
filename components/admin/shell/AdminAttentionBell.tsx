@@ -25,17 +25,19 @@ export function AdminAttentionBell({
 }) {
   const shellRef = useAdminShell()
   const [open, setOpen] = React.useState(false)
-  const total = items.reduce((sum, item) => sum + item.count, 0)
+  const total = items.reduce((sum, item) => sum + (item.count ?? 0), 0)
+  const alerts = items.filter((item) => item.count === null).length
+  const summary = [total > 0 && pluralize(total, 'item'), alerts > 0 && pluralize(alerts, 'alert')].filter(Boolean).join(', ')
   const isUrgent = items.some((item) => item.severity === 'critical')
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
-        aria-label={`Needs attention: ${total > 0 ? pluralize(total, 'item') : 'nothing'}${isUrgent ? ', some urgent' : ''}`}
+        aria-label={`Needs attention: ${summary || 'nothing'}${isUrgent ? ', some urgent' : ''}`}
         className="relative inline-flex size-10 cursor-pointer items-center justify-center rounded-lg text-admin-fg-muted transition-colors hover:bg-admin-surface-raised hover:text-admin-fg data-popup-open:bg-admin-surface-raised data-popup-open:text-admin-fg md:size-9"
       >
         <Bell aria-hidden="true" className="size-5 md:size-4" />
-        {total > 0 && (
+        {(total > 0 || alerts > 0) && (
           <span
             aria-hidden="true"
             className={cn(
@@ -85,7 +87,7 @@ export function AdminAttentionBell({
                           {nextStep(item)}
                         </span>
                       </span>
-                      <span className="font-semibold tabular-nums">{formatNumber(item.count)}</span>
+                      {item.count !== null && <span className="font-semibold tabular-nums">{formatNumber(item.count)}</span>}
                     </Link>
                   </li>
                 ))}

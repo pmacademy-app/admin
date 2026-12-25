@@ -2,6 +2,8 @@ import { createServiceRoleClient } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { cacheWithMaxAge } from './bounded-cache'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
+import { healthAlerts, type HealthAlert, type HealthAlertKey, type HealthNumbers } from '@/lib/growth/health-alerts'
+import { sendsLeftOn, type QuotaRow } from './email-budget'
 import { CRON_HEARTBEAT_PREFIX, resolveCronHealth, type CronJobHealth, type HeartbeatRow } from './cron-jobs'
 import { formatNumber, pluralize } from './format'
 import { readIgnoredFingerprints } from './monitoring-ignore-service'
@@ -22,6 +24,10 @@ import type { AdminAttentionItem, AdminSystemStatus } from './types'
  * - Queue: degraded only when something is overdue, not whenever it has work in it.
  * - Email: degraded when 5 or more sends failed in the last 24 hours, or 2 or more and over 10%.
  * - Scheduler: judged from every job's heartbeat (see cron-jobs.ts).
+ *
+ * Growth and email alerts (lib/growth/health-alerts.ts) are conditions, not waiting items: they
+ * join the attention lists without a count and stay out of the badges. Their numbers are read
+ * as the owner's daily summary on the learner site reads them.
  *
  * A read that fails is reported as `null`, never as zero.
  */
@@ -57,6 +63,7 @@ export interface OpsSignals {
   databaseReachable: boolean
   databaseLatencyMs: number | null
   attention: AttentionCounts
+  alerts: HealthAlert[]
   email: { failed24h: number; delivered24h: number } | null
   queue: { pending: number; retrying: number; processing: number; overdue: number } | null
   /** In-app notification events in the last 24 hours. */
@@ -78,6 +85,13 @@ export interface HealthResult {
 type ServiceClient = ReturnType<typeof createServiceRoleClient>
 type QueryError = { message?: string; code?: string } | null
 type CountResult = { count: number | null; error: QueryError }
+type QuotaClient = {
+  from: (table: string) => {
+    select: (columns: string) => {
+      in: (column: string, values: string[]) => PromiseLike<{ data: QuotaRow[] | null; error: QueryError }>
+    }
+  }
+}
 type UntypedTable = {
   select: (columns: string, options: { count: 'exact' }) => {
     eq: (column: string, value: string) => { limit: (rows: number) => PromiseLike<CountResult> }
@@ -100,6 +114,7 @@ export const UNREACHABLE_SIGNALS = (checkedAt: string): OpsSignals => ({
   databaseReachable: false,
   databaseLatencyMs: null,
   attention: { ...EMPTY_ATTENTION },
+  alerts: [],
   email: null,
   queue: null,
   notificationEvents24h: null,
@@ -181,6 +196,49 @@ async function countAlertGroups(supabase: ServiceClient, sinceIso: string): Prom
   return new Set(rows.filter((row) => rowNeedsAttention(row, sinceIso, ignored)).map((row) => row.fingerprint)).size
 }
 
+/** The numbers behind the growth and email alerts. Same reads as `readHealth` on the learner site. */
+async function readHealth(supabase: ServiceClient, failures: string[], now: number): Promise<HealthNumbers> {
+  const ago = (days: number) => new Date(now - days * DAY_MS).toISOString()
+  const until = new Date(now).toISOString()
+  const head = { count: 'exact', head: true } as const
+  const count = (label: string, query: PromiseLike<unknown>) => attempt(failures, label, () => countOrThrow(query))
+  const lessons = (from: string, to: string) =>
+    count(
+      'lessons for alerts',
+      supabase.from('user_lesson_progress').select('user_id', head).eq('status', 'completed').gte('completed_at', from).lt('completed_at', to)
+    )
+  const optOuts = (from: string, to: string) =>
+    count(
+      'unsubscribes',
+      supabase
+        .from('email_suppressions')
+        .select('id', head)
+        .in('reason', ['user_unsubscribe', 'spam_complaint'])
+        .gte('suppressed_at', from)
+        .lt('suppressed_at', to)
+    )
+  const sendsLeft = attempt(failures, 'email allowance', async () => {
+    const days = [until.slice(0, 10), ago(1).slice(0, 10)]
+    // Untyped: `email_provider_quota` is not in the generated types.
+    const { data, error } = await (supabase as unknown as QuotaClient)
+      .from('email_provider_quota')
+      .select('provider, quota_day, sent_count, exhausted_at')
+      .in('quota_day', days)
+    if (error) throw new Error(error.message)
+    return Math.min(...days.map((day) => sendsLeftOn(data ?? [], day)))
+  })
+
+  const [signupsLast3Days, week, before, out, outBefore, left] = await Promise.all([
+    count('signups for alerts', supabase.from('users').select('id', head).gte('created_at', ago(3))),
+    lessons(ago(7), until),
+    lessons(ago(14), ago(7)),
+    optOuts(ago(7), until),
+    optOuts(ago(14), ago(7)),
+    sendsLeft,
+  ])
+  return { signupsLast3Days, lessons: week, lessonsBefore: before, optOuts: out, optOutsBefore: outBefore, sendsLeft: left }
+}
+
 /** Reads every signal. Throws PartialSignalsError when anything failed, so it is not cached. */
 async function readSignals(): Promise<OpsSignals> {
   const supabase = createServiceRoleClient()
@@ -238,6 +296,7 @@ async function readSignals(): Promise<OpsSignals> {
     overdueRetrying,
     notificationEvents24h,
     cronJobs,
+    health,
   ] = await Promise.all([
     count('contact messages', supabase.from('contact_messages').select('id', head).eq('status', 'new')),
     count('failed emails', emails().in('status', [...FAILED_EMAIL_STATUSES]).gte('failed_at', attentionSince)),
@@ -263,6 +322,7 @@ async function readSignals(): Promise<OpsSignals> {
       if (error) throw new Error(error.message)
       return resolveCronHealth((data ?? []) as unknown as HeartbeatRow[])
     }),
+    readHealth(supabase, failures, now),
   ])
 
   const signals: OpsSignals = {
@@ -279,6 +339,7 @@ async function readSignals(): Promise<OpsSignals> {
       newBuilders,
       systemAlerts,
     },
+    alerts: healthAlerts(health),
     email: failed24h === null || delivered24h === null ? null : { failed24h, delivered24h },
     queue:
       pending === null || retrying === null || processing === null || overduePending === null || overdueRetrying === null
@@ -419,13 +480,27 @@ const ATTENTION: readonly AttentionDefinition[] = [
   { key: 'newBuilders', id: 'new-builders', label: 'New builder contributions', severity: 'warning', href: '/admin/builders?status=new', actionLabel: 'Review', navHref: '/admin/builders' },
 ]
 
-/** One row per source, in priority order. A count that could not be read is left out (see `partial`). */
+const ALERTS: Record<HealthAlertKey, { severity: 'critical' | 'warning'; href: string; actionLabel: string }> = {
+  noSignups: { severity: 'warning', href: '/admin/analytics?tab=growth', actionLabel: 'View growth' },
+  lessonsDown: { severity: 'warning', href: '/admin/analytics?tab=learning', actionLabel: 'View learning' },
+  optOutsUp: { severity: 'warning', href: `${COMMUNICATIONS}?tab=automations`, actionLabel: 'View emails' },
+  lowReserve: { severity: 'critical', href: COMMUNICATIONS, actionLabel: 'View sending' },
+}
+
+/**
+ * The alerts, then one row per source in priority order. A count that could not be read is left
+ * out (see `partial`). With `keys`, only those counts and the alerts about email.
+ */
 export function buildAttentionItems(signals: OpsSignals, keys?: readonly AttentionKey[]): AdminAttentionItem[] {
-  return ATTENTION.filter((def) => !keys || keys.includes(def.key)).flatMap((def) => {
+  const alerts = signals.alerts
+    .filter(({ key }) => !keys || ALERTS[key].href.startsWith(COMMUNICATIONS))
+    .map(({ key, message }): AdminAttentionItem => ({ id: `alert-${key}`, label: message, count: null, ...ALERTS[key] }))
+  const counts = ATTENTION.filter((def) => !keys || keys.includes(def.key)).flatMap((def) => {
     const count = signals.attention[def.key]
     if (count === null || (def.key === 'newBuilders' && !signals.buildersAvailable)) return []
     return [{ id: def.id, label: def.label, count, severity: count > 0 ? def.severity : 'healthy', href: def.href, actionLabel: def.actionLabel } as const]
   })
+  return [...alerts, ...counts]
 }
 
 /** Badge counts keyed by sidebar href. */

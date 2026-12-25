@@ -60,7 +60,7 @@ vi.mock('@/lib/supabase', () => ({
           then: (resolve: (v: unknown) => void) =>
             resolve({ data: ROWS[table] ?? null, error: countErrors[table] ?? null, count: COUNTS[table] ?? 0 }),
         }
-        for (const method of ['select', 'eq', 'in', 'gte', 'lte', 'like', 'order', 'range', 'limit', 'maybeSingle']) {
+        for (const method of ['select', 'eq', 'in', 'gte', 'lt', 'lte', 'like', 'order', 'range', 'limit', 'maybeSingle']) {
           chain[method] = () => chain
         }
         return chain

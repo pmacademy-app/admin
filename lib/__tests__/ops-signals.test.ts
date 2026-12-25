@@ -35,6 +35,7 @@ const signals = (patch: Partial<OpsSignals> = {}): OpsSignals => ({
     newBuilders: 0,
     systemAlerts: 0,
   },
+  alerts: [],
   email: { failed24h: 0, delivered24h: 100 },
   queue: { pending: 0, retrying: 0, processing: 0, overdue: 0 },
   notificationEvents24h: 10,
@@ -114,7 +115,7 @@ describe('attention', () => {
   })
 
   it('uses the same numbers for the bell and the sidebar', () => {
-    const total = buildAttentionItems(counted).reduce((sum, item) => sum + item.count, 0)
+    const total = buildAttentionItems(counted).reduce((sum, item) => sum + (item.count ?? 0), 0)
     const badges = Object.values(buildNavBadges(counted)).reduce((sum, n) => sum + n, 0)
     expect(total).toBe(6)
     expect(badges).toBe(6)

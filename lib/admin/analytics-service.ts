@@ -14,6 +14,8 @@ import {
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
 import { readCount } from './count-rows'
+import { loadLearnerStates } from './learner-states'
+import { loadSignupSources } from './signup-sources'
 import { getOrderedModuleSlugs } from './curriculum-aggregation'
 import { CURRICULUM_MODULE_META } from './curriculum-meta'
 import { buildLearnerFunnel, courseCompletionPct as completionPctOf, loadLearnerMilestones, startedLearnersIn } from './learner-funnel'
@@ -261,8 +263,8 @@ export class AnalyticsService {
    * result with `failed: true` is never cached, and a stale entry is recomputed before it
    * is returned (see ./bounded-cache).
    *
-   * The key is the normalized range plus growth vs every other tab: only the growth tab
-   * changes what is computed, so the other five share one entry. The `tab` echoed in the
+   * The key is the normalized range plus the tab for growth and learners: only those two
+   * change what is computed, so the other four share one entry. The `tab` echoed in the
    * payload is set after the cache read, so it is always the tab that was asked for.
    *
    * The cached function uses the service-role client only; it must never read request
@@ -286,7 +288,7 @@ export class AnalyticsService {
           if (data.failed) throw new UncachedAnalyticsFailure(data)
           return data
         },
-        ['admin-analytics', ...rangeParts, tab === 'growth' ? 'growth' : 'base'],
+        ['admin-analytics', ...rangeParts, tab === 'growth' || tab === 'learners' ? tab : 'base'],
         { revalidate: ANALYTICS_CACHE_SECONDS, tags: [ADMIN_CACHE_TAGS.analytics] }
       )
       return { ...reviveAnalyticsWorkspaceData(await cached()), tab }
@@ -354,6 +356,8 @@ export class AnalyticsService {
         badgesAwardedRes,
         flashcardStats,
         growth,
+        signupSources,
+        stateWeeks,
       ] = await Promise.all([
         // #1 Streaks, total users, public portfolios
         fetchUserStats(supabase),
@@ -383,6 +387,8 @@ export class AnalyticsService {
         fetchFlashcardStats(supabase),
         // C6 growth head counts, only for the growth tab
         tab === 'growth' ? fetchGrowthData(supabase, rangeStartIso, rangeEndIso) : Promise.resolve(undefined),
+        tab === 'growth' ? loadSignupSources(supabase, rangeStartIso, rangeEndIso) : Promise.resolve(undefined),
+        tab === 'learners' ? loadLearnerStates(supabase) : Promise.resolve(undefined),
       ])
 
       const badgesAwarded = badgesAwardedRes.error ? null : badgesAwardedRes.count
@@ -398,7 +404,9 @@ export class AnalyticsService {
         !lessonStats ||
         !flashcardStats ||
         badgesAwarded === null ||
-        Boolean(growth?.failed)
+        Boolean(growth?.failed) ||
+        signupSources === null ||
+        stateWeeks === null
 
       // ── Process Learner Demographics ─────────────────────────────────────────
       const totalUsersCount = userStats?.total ?? 0
@@ -417,6 +425,7 @@ export class AnalyticsService {
         levelDistribution,
         streakDistribution,
         growthSeries: consolidatedSeries,
+        ...(stateWeeks !== undefined ? { stateWeeks } : {}),
       }
 
       // ── Process Learning Deep Analytics ──────────────────────────────────────
@@ -497,7 +506,7 @@ export class AnalyticsService {
         learning,
         engagement,
         outcomes,
-        ...(growth ? { growth } : {}),
+        ...(growth ? { growth: { ...growth, signupSources } } : {}),
         ...(failed ? { failed: true } : {}),
       }
     } catch (err) {

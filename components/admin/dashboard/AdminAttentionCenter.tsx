@@ -1,6 +1,6 @@
 import React from 'react'
 import Link from 'next/link'
-import { ArrowRight, BellRing } from 'lucide-react'
+import { ArrowRight, BellRing, TriangleAlert } from 'lucide-react'
 import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import type { AdminAttentionItem } from '@/lib/admin/types'
@@ -16,7 +16,7 @@ export function AdminAttentionCenter({
   /** Some counts could not be read, so an empty list does not mean nothing is waiting. */
   partial?: boolean
 }) {
-  const waiting = items.filter((item) => item.count > 0)
+  const waiting = items.filter((item) => item.count !== 0)
 
   return (
     <AdminSection title="Needs attention" icon={BellRing}>
@@ -40,7 +40,14 @@ export function AdminAttentionCenter({
                     item.severity === 'critical' ? 'text-admin-danger' : 'text-admin-fg'
                   )}
                 >
-                  {formatNumber(item.count)}
+                  {item.count === null ? (
+                    <>
+                      <TriangleAlert aria-hidden="true" className="size-5" />
+                      <span className="sr-only">Alert</span>
+                    </>
+                  ) : (
+                    formatNumber(item.count)
+                  )}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-xs font-medium text-admin-fg">{item.label}</span>

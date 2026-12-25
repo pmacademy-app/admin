@@ -57,11 +57,12 @@ async function read<T>(what: string, load: () => Promise<T>): Promise<T | null> 
 }
 
 async function OverviewTab() {
-  const [signals, isPaused, metrics, overview] = await Promise.all([
+  const [signals, isPaused, metrics, overview, budget] = await Promise.all([
     loadOpsSignals(),
     read('the email pause', () => EmailAutomationsService.isGlobalPauseActive()),
     read('the queue numbers', () => CommunicationsService.getQueueMetrics()),
     read('the latest activity', () => CommunicationsService.getCommunicationsOverview()),
+    read('the email allowance', () => loadEmailBudget(14)),
   ])
   return (
     <AdminCommunicationsOverview
@@ -71,6 +72,7 @@ async function OverviewTab() {
       metrics={metrics}
       newMessages={signals.attention.contactMessages}
       activity={overview && overview.recentActivity}
+      budget={budget}
     />
   )
 }

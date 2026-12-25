@@ -4,7 +4,7 @@ import { CommsDb, type Row } from './helpers/comms-db-fake'
 const h = vi.hoisted(() => ({ db: null as unknown }))
 vi.mock('@/lib/supabase', () => ({ createServiceRoleClient: () => h.db }))
 
-import { loadEmailBudget } from '@/lib/admin/email-budget'
+import { loadEmailBudget, sendsLeftOn } from '@/lib/admin/email-budget'
 import { sampleVariablesFor } from '@/lib/admin/template-variables'
 import { renderEmailTemplate } from '@/emails'
 
@@ -28,6 +28,7 @@ beforeEach(() => {
       { provider: 'resend', quota_day: '2026-12-24', sent_count: 98 },
       { provider: 'brevo', quota_day: '2026-12-25', sent_count: 3 },
       { provider: 'resend', quota_day: '2026-12-02', sent_count: 40 },
+      { provider: 'resend', quota_day: '2026-11-30', sent_count: 77 },
     ],
     email_queue: [
       sent('achievement.badge_earned', '2026-12-25T01:00:00Z'),
@@ -47,6 +48,14 @@ describe('the daily email allowance', () => {
       { date: '2026-12-24', regular: 1, important: 387, room: 12, isLow: true },
       { date: '2026-12-25', regular: 1, important: 2, room: 397, isLow: false },
     ])
+  })
+
+  it('counts nothing left on a service that ran out of credit', () => {
+    const row = { quota_day: '2026-12-25', sent_count: 60, exhausted_at: null }
+    const brevo = { ...row, provider: 'brevo' }
+    const resend = { ...row, provider: 'resend' }
+    expect(sendsLeftOn([brevo, resend], '2026-12-25')).toBe(280)
+    expect(sendsLeftOn([{ ...brevo, exhausted_at: '2026-12-25T04:00:00Z' }, resend], '2026-12-25')).toBe(40)
   })
 
   it('throws instead of showing a zero', async () => {

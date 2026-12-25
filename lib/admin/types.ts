@@ -303,7 +303,8 @@ export type AdminSystemStatus = 'healthy' | 'degraded' | 'down' | 'unknown'
 export interface AdminAttentionItem {
   id: string
   label: string
-  count: number
+  /** Null for a condition, such as an alert: there is nothing to count. */
+  count: number | null
   severity: 'critical' | 'warning' | 'healthy'
   href: string
   actionLabel: string
@@ -876,6 +877,26 @@ export interface AdminLearnerDemographics {
   levelDistribution: AdminLevelDistribution[]
   streakDistribution: AdminStreakBucket[]
   growthSeries: AdminTimeSeriesPoint[]
+  /** Learners tab only. Null when it could not be read. */
+  stateWeeks?: AdminLearnerStateWeek[] | null
+}
+
+/** Everyone signed up by the end of one week, each in exactly one state. */
+export interface AdminLearnerStateWeek {
+  /** The Monday, as YYYY-MM-DD. */
+  weekStart: string
+  new: number
+  active: number
+  returned: number
+  atRisk: number
+  dormant: number
+}
+
+export interface AdminSignupSource {
+  source: string
+  signups: number
+  /** How many of them have finished a first lesson by now. */
+  finished: number
 }
 
 export interface AdminLearningDeepAnalytics {
@@ -919,6 +940,8 @@ export interface AdminExecutiveOverview {
  * bounded by the selected date range.
  */
 export interface AdminAnalyticsGrowthData {
+  /** Null when it could not be read. */
+  signupSources?: AdminSignupSource[] | null
   celebrations: {
     /** Celebratable achievement notifications (certificate, capstone, Fellow, module) created in range. */
     created: number

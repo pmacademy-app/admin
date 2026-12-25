@@ -14,6 +14,7 @@ import type { AdminAttentionItem } from './types'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { formatDateKey } from './format'
 import { readNumberedPage } from './numbered-page'
+import { loadEmailResults, type EmailResultCounts } from './email-results'
 import { buildAttentionItems, FAILED_EMAIL_STATUSES, loadOpsSignals } from './ops-signals'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
@@ -136,18 +137,13 @@ export interface AdminNotificationEventItem {
 }
 
 /** Per-sequence operational counts for a Phase 1 lifecycle reactivation automation. */
-export interface AdminLifecycleSequenceMetric {
+export interface AdminLifecycleSequenceMetric extends EmailResultCounts {
   key: string
   name: string
-  /** Treatment sends that entered the email queue (any status) for this sequence. */
-  treated: number
-  /** Delivered treatment sends. */
-  delivered: number
-  /** Failed + dead-lettered treatment sends. */
-  failed: number
 }
 
 export interface AdminLifecycleMetrics {
+  /** One row per email, last 30 days: every come-back email, plus any other that went out. */
   sequences: AdminLifecycleSequenceMetric[]
   /** True when the counts could not be read. `sequences` is empty then, not zero. */
   sequencesFailed: boolean
@@ -531,11 +527,8 @@ export class CommunicationsService {
   }
 
   /**
-   * Read-only operational metrics for the Phase 1 lifecycle reactivation sequences.
-   *
-   * Every number is derived directly from existing production data — no analytics
-   * are invented: treated (queued) / delivered / failed come from `email_queue` filtered by the
-   * sequence's `template_key`. Every `lifecycle.*` automation is listed.
+   * What each email did in the last 30 days (see `email-results.ts`). Every `lifecycle.*`
+   * automation is listed, plus any other template that went out.
    *
    * It also carries the proof-nudge readout (see `nudge-readout.ts`), cached 120s under the
    * `admin-automations` tag.
@@ -622,26 +615,21 @@ export class CommunicationsService {
       }
     })()
 
-    const count = async (query: PromiseLike<{ count: number | null; error: { message: string } | null }>) => {
-      const { count: total, error } = await query
-      if (error || total === null) throw new Error(error?.message ?? 'no count returned')
-      return total
-    }
-    const emails = (key: string) =>
-      supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('template_key', key)
-    const sequencesPromise = Promise.all(
-      sequencesMeta.map(async ({ key, name }): Promise<AdminLifecycleSequenceMetric> => {
-        const [treated, delivered, failed] = await Promise.all([
-          count(emails(key)),
-          count(emails(key).eq('status', 'delivered')),
-          count(emails(key).in('status', [...FAILED_EMAIL_STATUSES])),
-        ])
-        return { key, name, treated, delivered, failed }
+    const sequencesPromise = loadEmailResults(supabase, FAILED_EMAIL_STATUSES)
+      .then((results): AdminLifecycleSequenceMetric[] => {
+        const names = new Map(AUTOMATION_METADATA.map((a) => [a.key as string, a.name]))
+        const keys = new Set<string>([...sequencesMeta.map((a) => a.key), ...[...results.keys()].sort()])
+        const nothing = [...results.values()].some((row) => row.clicked !== null) ? 0 : null
+        return [...keys].map((key) => ({
+          key,
+          name: names.get(key) ?? templateDisplayName(key),
+          ...(results.get(key) ?? { delivered: 0, failed: 0, clicked: nothing, unsubscribed: 0, judged: 0, cameBack: 0 }),
+        }))
       })
-    ).catch((err) => {
-      console.warn('[CommunicationsService] lifecycle counts failed:', err)
-      return null
-    })
+      .catch((err) => {
+        console.warn('[CommunicationsService] email results failed:', err)
+        return null
+      })
 
     const [sequences, readout] = await Promise.all([sequencesPromise, nudgeReadoutPromise])
     return {
