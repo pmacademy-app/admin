@@ -68,6 +68,7 @@ beforeEach(() => {
         id: CAPSTONE,
         user_id: jane.id,
         module_slug: 'foundations',
+        brief_version: 1,
         content: 'one two',
         status: 'submitted',
         is_public: true,

@@ -306,7 +306,7 @@ async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlic
       .limit(limit),
     supabase
       .from('capstone_submissions')
-      .select('id, user_id, module_slug, submitted_at')
+      .select('id, user_id, module_slug, brief_version, submitted_at')
       .neq('status', 'draft')
       .order('submitted_at', { ascending: false })
       .limit(limit),
@@ -358,7 +358,13 @@ async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlic
 
   const lessonRowsTyped = (lessonRes.data || []) as unknown as Array<{ user_id: string; lesson_id: string; completed_at: string }>
   const activityUserIds = new Set(lessonRowsTyped.map((r) => r.user_id))
-  const capRowsTyped = (capRes.data || []) as unknown as Array<{ id: string; user_id: string; module_slug: string; submitted_at: string }>
+  const capRowsTyped = (capRes.data || []) as unknown as Array<{
+    id: string
+    user_id: string
+    module_slug: string
+    brief_version: number
+    submitted_at: string
+  }>
   for (const row of capRowsTyped) activityUserIds.add(row.user_id)
 
   // One batched name lookup for every lesson/capstone actor (no per-row query).
@@ -389,7 +395,7 @@ async function computeRecentActivity(): Promise<Omit<DashboardRecentActivitySlic
       userId: row.user_id,
       userName: nameMap.get(row.user_id) || 'Learner',
       activity: 'submitted a capstone',
-      entity: getCapstoneDefinition(row.module_slug)?.title ?? row.module_slug,
+      entity: getCapstoneDefinition(row.module_slug, row.brief_version)?.title ?? row.module_slug,
       href: `/admin/users?userId=${row.user_id}`,
       timestamp: row.submitted_at,
     })

@@ -4,7 +4,7 @@ import { enqueueNotificationItem } from '../queue/processor'
 import { createInAppNotification, buildInAppContentFromEvent } from '../in-app/service'
 import { BRAND } from '@/lib/brand'
 import { PORTFOLIO_SETTINGS_HREF, capstoneSharePath } from '@/lib/portfolio'
-import { getCapstoneDefinition } from '@/config/capstones'
+import { capstoneBriefVersion, getCapstoneDefinition } from '@/config/capstones'
 
 let isConnectorsInitialized = false
 
@@ -287,7 +287,7 @@ export function initializeNotificationConnectors(force: boolean = false): void {
         userName: event.userName || 'Learner',
         moduleTitle: event.payload.moduleTitle || 'your module',
         // The case study's own title, for the share text (the page and notification quote it too).
-        capstoneTitle: (moduleSlug && getCapstoneDefinition(moduleSlug)?.title) || null,
+        capstoneTitle: (moduleSlug && getCapstoneDefinition(moduleSlug, capstoneBriefVersion(event.payload))?.title) || null,
         portfolioUrl:
           username && event.payload.isPortfolioPublic === true ? `${origin}/p/${encodeURIComponent(username)}` : null,
         // Growth R5 B13b: the capstone's own public page, shared and opened from the email.
@@ -302,8 +302,8 @@ export function initializeNotificationConnectors(force: boolean = false): void {
       eventType: event.event,
       category: 'achievements',
       priorityLevel: 'medium',
-      // One email per published submission, however often the review is retried.
-      idempotencyKey: `capstone-published-email-${submissionId}`,
+      // One email per published version, however often the review is retried.
+      idempotencyKey: `capstone-published-email-${submissionId}${event.payload.revisionCount ? `-r${event.payload.revisionCount}` : ''}`,
     })
   })
 

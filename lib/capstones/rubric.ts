@@ -1,12 +1,40 @@
 import { z } from 'zod'
 
 import {
+  CURRENT_CAPSTONE_VERSION,
   getCapstoneDefinition,
-  getCapstoneForModule,
+  getCapstoneSlugForModule,
   type CapstoneRequirement,
 } from '@/config/capstones'
 
 export type RubricScores = Record<string, number>
+
+/** What each score means. Learners see it before they submit; reviewers score with it. */
+export const CAPSTONE_SCORE_LEVELS = [
+  { value: 0, label: 'Missing', description: 'Not there, or only the template text.' },
+  { value: 1, label: 'Developing', description: 'Started, but thin, generic or without evidence.' },
+  { value: 2, label: 'Proficient', description: 'Does what the requirement asks. This is the pass mark.' },
+  {
+    value: 3,
+    label: 'Exemplary',
+    description: 'Clear, specific and backed by evidence. You could show it in an interview.',
+  },
+] as const
+
+/** Approval needs this score on every requirement. */
+export const CAPSTONE_PASS_SCORE = 2
+
+/** Labels of the requirements that keep a capstone from being approved. */
+export function requirementsBelowPass(
+  moduleSlug: string,
+  scores: RubricScores,
+  briefVersion: number = CURRENT_CAPSTONE_VERSION
+): string[] {
+  const definition = getCapstoneDefinition(getCapstoneSlugForModule(moduleSlug), briefVersion)
+  return (definition?.requirements ?? [])
+    .filter(({ id }) => (scores[id] ?? 0) < CAPSTONE_PASS_SCORE)
+    .map(({ label }) => label)
+}
 
 /**
  * Zod validation schema for capstone review submissions.
@@ -42,14 +70,15 @@ export interface RubricValidationResult {
 
 /**
  * Validates requirement scores for a given module capstone:
- * 1. Resolves capstone definition for the module from config/capstones.ts.
+ * 1. Resolves the capstone definition for the edition the work was written against.
  * 2. Ensures no unknown requirement IDs are included in scores.
  * 3. Ensures every requirement defined for the module has a score.
  * 4. Ensures each score is an integer between 0 and 3.
  */
 export function validateRubricScores(
   moduleSlug: string,
-  scores: Record<string, number>
+  scores: Record<string, number>,
+  briefVersion: number = CURRENT_CAPSTONE_VERSION
 ): RubricValidationResult {
   if (!scores || typeof scores !== 'object' || Array.isArray(scores)) {
     return {
@@ -58,7 +87,7 @@ export function validateRubricScores(
     }
   }
 
-  const definition = getCapstoneForModule(moduleSlug) ?? getCapstoneDefinition(moduleSlug)
+  const definition = getCapstoneDefinition(getCapstoneSlugForModule(moduleSlug), briefVersion)
   if (!definition) {
     return {
       valid: false,

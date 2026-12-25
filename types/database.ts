@@ -172,6 +172,8 @@ export type Database = {
       }
       capstone_submissions: {
         Row: {
+          brief_version: number
+          revision_content: string | null
           content: string
           id: string
           is_public: boolean
@@ -187,6 +189,8 @@ export type Database = {
           user_id: string | null
         }
         Insert: {
+          brief_version?: number
+          revision_content?: string | null
           content: string
           id?: string
           is_public?: boolean
@@ -202,6 +206,8 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
+          brief_version?: number
+          revision_content?: string | null
           content?: string
           id?: string
           is_public?: boolean

@@ -2,16 +2,10 @@
 
 import React from 'react'
 import type { CapstoneRequirement } from '@/config/capstones'
+import { CAPSTONE_PASS_SCORE, CAPSTONE_SCORE_LEVELS } from '@/lib/capstones/rubric'
 import { cn } from '@/lib/utils'
 
 export type RubricScores = Record<string, number>
-
-const SCORES = [
-  { value: 0, label: 'Missing' },
-  { value: 1, label: 'Developing' },
-  { value: 2, label: 'Proficient' },
-  { value: 3, label: 'Exemplary' },
-] as const
 
 /** Id of a requirement's first choice, so a missing score can be given the focus. */
 export const firstScoreId = (requirementId: string) => `score-${requirementId}-0`
@@ -43,6 +37,22 @@ export function CapstoneRubric({
         </p>
       </div>
 
+      <details className="text-xs leading-relaxed text-admin-fg-muted">
+        <summary className="cursor-pointer rounded font-medium text-admin-fg">
+          What each score means. Approving needs {CAPSTONE_PASS_SCORE} or more on every part.
+        </summary>
+        <ul className="mt-2 space-y-1">
+          {CAPSTONE_SCORE_LEVELS.map((level) => (
+            <li key={level.value}>
+              <strong className="font-semibold text-admin-fg">
+                {level.value} {level.label}
+              </strong>{' '}
+              {level.description}
+            </li>
+          ))}
+        </ul>
+      </details>
+
       {requirements.map(({ id, label, description }) => {
         const isMissing = showMissing && scores[id] === undefined
         return (
@@ -52,7 +62,7 @@ export function CapstoneRubric({
               {description}
             </p>
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-2">
-              {SCORES.map((score) => (
+              {CAPSTONE_SCORE_LEVELS.map((score) => (
                 <label
                   key={score.value}
                   className={cn(

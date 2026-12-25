@@ -13,6 +13,7 @@ import { capstoneConflictText, type CapstoneNow } from '@/components/admin/moder
 import type { ReviewDrafts, ReviewNotice } from '@/components/admin/moderation/use-review-drafts'
 import { getCapstoneDefinition } from '@/config/capstones'
 import { apiPost } from '@/lib/api/client'
+import { CAPSTONE_PASS_SCORE, requirementsBelowPass } from '@/lib/capstones/rubric'
 import type { ModerationCapstoneRow } from '@/lib/admin/moderation-service'
 
 export const FEEDBACK_ID = 'capstone-feedback'
@@ -36,7 +37,7 @@ export function useCapstoneReview({ isOpen, capstone, drafts, onDecided, refresh
   if (!isOpen && lastSaved) setLastSaved(null)
   const { draft, change, discard } = drafts
 
-  const requirements = (capstone && getCapstoneDefinition(capstone.moduleSlug)?.requirements) || []
+  const requirements = (capstone && getCapstoneDefinition(capstone.moduleSlug, capstone.briefVersion)?.requirements) || []
   const firstUnscored = requirements.find(({ id }) => draft.scores[id] === undefined)
 
   /** Whether the decision can be sent. If not, says what is missing and moves the focus there. */
@@ -48,7 +49,19 @@ export function useCapstoneReview({ isOpen, capstone, drafts, onDecided, refresh
         : null
     change({ tried: missing ? decision : null, notice: null })
     if (missing) document.getElementById(missing)?.focus()
-    return missing === null
+    if (missing || !capstone) return false
+
+    const below =
+      decision === 'approve' ? requirementsBelowPass(capstone.moduleSlug, draft.scores, capstone.briefVersion) : []
+    if (below.length === 0) return true
+    change({
+      notice: {
+        variant: 'warning',
+        title: `To approve, score at least ${CAPSTONE_PASS_SCORE} on every part`,
+        description: `Below that now: ${below.join(', ')}. Ask for changes instead, or correct the score.`,
+      },
+    })
+    return false
   }
 
   const save = async (decision: CapstoneDecision) => {

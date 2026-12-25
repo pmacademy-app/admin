@@ -162,7 +162,7 @@ export interface AdminPortfolioCounts {
   verified: number
 }
 
-const CAPSTONE_COLUMNS = 'id, user_id, module_slug, content, status, is_public, submitted_at, reviewed_at'
+const CAPSTONE_COLUMNS = 'id, user_id, module_slug, brief_version, content, status, is_public, submitted_at, reviewed_at'
 const PORTFOLIO_USER_COLUMNS = 'id, name, username, email, avatar_url, bio, is_fellow, is_portfolio_public, created_at'
 /** Columns the Portfolios search matches (PortfoliosView: learner name, handle, email, bio). */
 const PORTFOLIO_SEARCH_COLUMNS = ['name', 'username', 'email', 'bio'] as const
@@ -172,6 +172,7 @@ interface CapstoneSubmissionRow {
   id: string
   user_id: string | null
   module_slug: string
+  brief_version: number
   content: string
   status: string
   is_public: boolean
@@ -220,6 +221,7 @@ interface CapstoneForReview {
   id: string
   user_id: string | null
   module_slug: string
+  brief_version: number
   status: string
   is_public: boolean | null
   submitted_at: string
@@ -228,6 +230,7 @@ interface CapstoneForReview {
 
 /** What earlier reviews left on the row. Null when the database has nowhere to keep it. */
 interface ReviewHistoryEntry {
+  action?: string
   /** Whether the capstone was public before this review, or before the reviews that took it down. */
   was_public?: boolean
 }
@@ -239,7 +242,7 @@ interface StoredFeedback {
   review_feedback: string | null
 }
 
-const REVIEW_COLUMNS = 'id, user_id, module_slug, status, is_public, submitted_at, reviewed_at'
+const REVIEW_COLUMNS = 'id, user_id, module_slug, brief_version, status, is_public, submitted_at, reviewed_at'
 /**
  * Added by the web repo's migration 20261113000004, which a database may not have yet. A review
  * works without them: the decision is saved, the scores and the feedback are not.
@@ -351,13 +354,14 @@ export class ModerationService {
    */
   private static toCapstoneListRow(s: CapstoneSubmissionRow, found: FoundUsers): ModerationCapstoneListRow {
     const user = s.user_id ? found.users.get(s.user_id) : undefined
-    const definition = getCapstoneDefinition(s.module_slug)
+    const definition = getCapstoneDefinition(s.module_slug, s.brief_version)
     return {
       id: s.id,
       userId: s.user_id,
       learnerName: this.resolveLearnerName(user, 'Learner'),
       learnerLookupFailed: found.failed && Boolean(s.user_id) && !user,
       moduleSlug: s.module_slug,
+      briefVersion: s.brief_version,
       moduleTitle: definition?.moduleTitle || s.module_slug,
       capstoneTitle: definition?.title || s.module_slug,
       status: s.status,
@@ -550,6 +554,7 @@ export class ModerationService {
       // review of this same version took down.
       const history = (Array.isArray(stored?.review_history) ? stored.review_history : []) as ReviewHistoryEntry[]
       const tookDown = alreadyReviewed && history.at(-1)?.was_public === true
+      const wasPublished = history.some((entry) => entry.action === 'approve' && entry.was_public === true)
       const isPublic = action === 'approve' && (current.is_public === true || tookDown)
       // Approving a capstone that is approved and public already is not a change.
       const publishedNow = isPublic && !(current.status === 'reviewed' && current.is_public === true)
@@ -605,6 +610,7 @@ export class ModerationService {
           submissionId,
           userId: current.user_id,
           moduleSlug: current.module_slug,
+          briefVersion: current.brief_version,
           isPublished: isPublic,
           sendEmail: review.emailLearner !== false,
           reviewedAt: reviewedAtIso,
@@ -613,8 +619,9 @@ export class ModerationService {
           revisionCount,
           // The first review of the first revision keeps the plain event id. A later review that
           // publishes gets its own, or its in-app notice would be dropped as a duplicate of the
-          // first review's.
-          publishedOnReReview: publishedNow && (alreadyReviewed || revisionCount > 0),
+          // first review's. Work that was approved before and improved since is told by its revision.
+          publishedOnReReview:
+            publishedNow && (alreadyReviewed || revisionCount > 0) && !(wasPublished && !alreadyReviewed),
         })
       }
 
@@ -728,6 +735,7 @@ export class ModerationService {
       submissionId: string
       userId: string
       moduleSlug: string
+      briefVersion: number
       isPublished: boolean
       sendEmail: boolean
       reviewedAt: string
@@ -756,7 +764,7 @@ export class ModerationService {
       }
 
       const username = typeof learner?.username === 'string' && learner.username ? learner.username : null
-      const definition = getCapstoneDefinition(input.moduleSlug)
+      const definition = getCapstoneDefinition(input.moduleSlug, input.briefVersion)
       // The in-app row is keyed by this id. The first review's id is `capstone-reviewed-<id>`; the
       // publishing re-review adds `-published` so the learner's bell gets the "published" notice
       // beside the earlier "listing is off" one. Both keep the `capstone-reviewed-` prefix (the
@@ -786,6 +794,7 @@ export class ModerationService {
         payload: {
           submissionId: input.submissionId,
           moduleSlug: input.moduleSlug,
+          briefVersion: input.briefVersion,
           moduleTitle: definition?.moduleTitle || input.moduleSlug,
           isPublished: input.isPublished,
           sendEmail: input.sendEmail,

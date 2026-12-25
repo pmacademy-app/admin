@@ -12,7 +12,7 @@ import type { EventEnvelope } from '../types'
 import { PORTFOLIO_SETTINGS_HREF, capstoneSharePath } from '@/lib/portfolio'
 import { isTestCertificateCode } from '@/lib/certificates'
 import { buildLinkedInCertificationUrl } from '@/lib/certificates/linkedin-url'
-import { getCapstoneDefinition, getCapstoneForModule, getCapstoneHref } from '@/config/capstones'
+import { capstoneBriefVersion, getCapstoneDefinition, getCapstoneForModule, getCapstoneHref } from '@/config/capstones'
 
 /** Spreads a second action into in-app content only when there is a valid one (Growth R5 B2). */
 function withAction(action: NotificationSecondaryAction | null): { secondaryAction?: NotificationSecondaryAction } {
@@ -263,7 +263,7 @@ export function buildInAppContentFromEvent(event: EventEnvelope<Record<string, u
       // Growth R5 B13b: a published capstone on a public portfolio has its own page; open and
       // share that page rather than the whole portfolio.
       const username = String(payload.username || '').trim()
-      const capstoneTitle = moduleSlug ? getCapstoneDefinition(moduleSlug)?.title : undefined
+      const capstoneTitle = moduleSlug ? getCapstoneDefinition(moduleSlug, capstoneBriefVersion(payload))?.title : undefined
       const pagePath = portfolioPath && username && moduleSlug ? capstoneSharePath(username, moduleSlug) : null
       return {
         title: 'Capstone reviewed',
