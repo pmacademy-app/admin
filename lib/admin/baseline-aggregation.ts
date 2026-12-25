@@ -182,7 +182,7 @@ export interface BaselineReviewUsage {
  * Tests the premise behind Phase 3.5.
  *
  * The audit's correction C2-adjacent finding: `srs.ts:getDueCards` returns any card with
- * no SRS record as due immediately, `flashcards-service.ts` unlocks cards for
+ * no SRS record as due immediately, the learner site unlocks cards for
  * `in_progress` lessons, and `recordFlashcardReview` updates the streak — so a complete
  * ~3-minute daily loop already exists the moment a learner opens one lesson.
  *

@@ -74,7 +74,6 @@ export const ADMIN_OWNED = [
  */
 export const PROTECTED = [
   'lib/lesson-loader.ts', // content path: process.cwd()/content
-  'lib/academy/lessons-db.ts', // content path: process.cwd()/content
   'lib/portfolio-revalidate.ts', // purges through revalidateLearner
   'lib/og/revalidate-capstone-cards.ts', // purges through revalidateLearner
   'lib/leaderboard-db.ts', // invalidateLeaderboardCache also calls revalidateLearner
@@ -93,15 +92,12 @@ export const PROTECTED = [
   // overwritten; a changed web copy is reported for a hand merge.
   'lib/api/actor.ts', // keeps the admin actor and requireAdminUser
   'lib/auth.ts',
-  'lib/time.ts',
   'lib/xp/xp.ts',
   'lib/db/escape-like.ts',
   'lib/monitoring/logger.ts',
   'lib/notifications/queue/processor.ts', // enqueue only, the learner site sends
   'lib/notifications/automations/service.ts', // refuses to save after a failed read
   'lib/notifications/automations/types.ts',
-  'lib/referral/referral-service.ts',
-  'lib/flashcards-service.ts',
   'lib/certificates/presentation.ts',
   'lib/academy/module-completion.ts',
   // Self-hosted error monitoring (the shared details contract: stack, release, app, runtime,
