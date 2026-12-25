@@ -119,7 +119,11 @@ function stopQuestionFor(broadcast: BroadcastRecord): StopQuestion {
     description: `Emails that are still waiting in the queue will not go out, and nobody else is added. ${queued} ${
       broadcast.sent_count === 1 ? 'was' : 'were'
     } queued so far. Those that already went out, or are being sent at this moment, cannot be taken back.${
-      broadcast.repeat && !OVER.includes(broadcast.status) ? ' It will not repeat.' : ''
+      !broadcast.repeat
+        ? ''
+        : broadcast.status === 'completed'
+          ? ' The next one in the series is already scheduled: cancel that one too if it should not go out.'
+          : ' It will not repeat.'
     }`,
     confirmLabel: 'Stop broadcast',
     isDelete: false,

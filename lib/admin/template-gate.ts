@@ -16,9 +16,10 @@ import { assertUnchanged } from './seen-version'
 import { extractVariableTokens, TEMPLATE_VARIABLES } from './template-variables'
 
 const UNKNOWN_TO_LEARNER_SITE = 'The learner site cannot send this template yet.'
-/** Emails around a personal link that only the learner can ask for. */
+/** Emails that only make sense after something the person did. */
 const LEARNER_REQUESTED: Record<string, string> = {
   'auth.password_reset': 'Only the learner can ask for a password reset, on the sign-in page.',
+  'contact.auto_reply': 'This email only answers somebody who used the contact form.',
   'auth.email_change_verify': 'This email only goes out when a learner changes their address in Settings.',
 }
 export const SUBJECT_OVERRIDE_REASON =

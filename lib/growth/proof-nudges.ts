@@ -1,6 +1,6 @@
 /**
  * Proof nudges (Growth R5 / B6, B7): "your portfolio is ready, make it public" and "you qualify
- * for PM Fellow". Pure planning; `proof-nudges-run.ts` reads and sends.
+ * for PM Fellow". Pure planning; the learner site reads and sends.
  *
  * Each nudge goes to a learner at most twice: once, then one reminder at least seven days later
  * if it still applies. Learners in the deterministic 30% holdout (per nudge) get neither, so the

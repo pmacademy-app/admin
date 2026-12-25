@@ -79,7 +79,7 @@ export interface SendWizardProps<Form, Field extends string, Result, Item extend
   /** More to choose when it goes out at a set time. */
   renderSchedule?: (props: StepProps<Form, Field>) => React.ReactNode
   /** The lines of the confirm dialog above "When" and "People". */
-  factsOf: (form: Form) => SendFact[]
+  factsOf: (form: Form, isLater: boolean) => SendFact[]
   /** What was on screen. The server refuses when it was edited since. */
   versionsOf: (form: Form) => Versions
   /** Loads what is on screen again, because it was edited. */
@@ -312,7 +312,7 @@ export function SendWizard<Form, Field extends string, Result, Item extends Save
         action={isLater ? 'schedule' : 'send'}
         title={`${isLater ? 'Schedule' : 'Send'} this ${noun}?`}
         facts={[
-          ...factsOf(form),
+          ...factsOf(form, isLater),
           { label: 'When', value: isLater ? `${formatDateTime(time)}, India time` : 'Now' },
         ]}
         count={audience.count}

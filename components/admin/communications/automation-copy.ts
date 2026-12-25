@@ -187,7 +187,7 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
   },
   'owner.daily_summary': {
     name: 'Daily summary',
-    who: 'You, once a day at 9 AM India time, when something is waiting for you.',
+    who: 'You, once a day at 9 AM India time, when something is waiting or wrong. Every Monday with the numbers of the week.',
     group: 'internal',
   },
 }

@@ -23,7 +23,7 @@ import {
 } from '@/components/admin/communications/BroadcastSteps'
 import { SendWizard, type FormErrors, type SendChannel } from '@/components/admin/communications/SendWizard'
 import { describeSendPace } from '@/components/admin/communications/send-pace'
-import { campaignContentSchema } from '@/lib/admin/campaign'
+import { campaignContentSchema, REPEAT_TEXT } from '@/lib/admin/campaign'
 import { apiPatch, apiPost } from '@/lib/api/client'
 import type { BroadcastRecord, ExecuteBroadcastResult } from '@/lib/admin/broadcast-service'
 import type { AdminTemplateListItem } from '@/lib/admin/communications-service'
@@ -141,10 +141,11 @@ export function AdminCreateBroadcastModal({ templates, initial, onSent, ...wizar
       renderMessage={(step) => <BroadcastEmailStep {...step} templates={templates} />}
       renderPeople={(step) => <BroadcastAudienceStep {...step} templates={templates} />}
       renderSchedule={(step) => <RepeatChoice {...step} />}
-      factsOf={(form) => [
+      factsOf={(form, isLater) => [
         { label: 'Channel', value: 'Email' },
         { label: 'Template', value: nameOf(form.templateKey) },
         ...(isCampaign(form) ? [{ label: 'Subject', value: form.content.subject.trim() }] : []),
+        ...(isLater && form.repeat !== 'never' ? [{ label: 'Repeats', value: REPEAT_TEXT[form.repeat].replace('every', 'Every') }] : []),
       ]}
       versionsOf={(form) => ({ expectedTemplateUpdatedAt: find(form.templateKey)?.liveUpdatedAt })}
       onSent={(id, form, { data }) =>

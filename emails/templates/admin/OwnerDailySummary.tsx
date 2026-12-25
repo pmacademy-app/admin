@@ -103,7 +103,7 @@ export const OwnerDailySummaryEmail: React.FC<OwnerDailySummaryProps> = ({
           <h3 style={heading}>Week in numbers</h3>
           {week.map((item) => (
             <p key={item.label} style={line}>
-              {item.label}: <strong>{show(item.thisWeek)}</strong> this week, {show(item.lastWeek)} last week, change:{' '}
+              {item.label}: <strong>{show(item.thisWeek)}</strong> in the last 7 days, {show(item.lastWeek)} in the 7 before, change:{' '}
               {change(item.thisWeek, item.lastWeek)}
             </p>
           ))}
