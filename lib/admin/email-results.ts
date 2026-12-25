@@ -6,6 +6,8 @@ export const RESULT_DAYS = 30
 /** Both "came back" and the unsubscribe attribution look this far after a delivery. */
 export const FOLLOW_DAYS = 3
 const DAY_MS = 86_400_000
+/** XP this soon after a delivery is the same sitting, e.g. the lesson after the one that earned the badge. */
+const SAME_SITTING_MS = 3_600_000
 const ID_CHUNK = 100
 
 export interface EmailResultCounts {
@@ -65,7 +67,7 @@ export function computeEmailResults(input: {
     const until = sent + FOLLOW_DAYS * DAY_MS
     if (until <= input.now.getTime()) {
       row.judged += 1
-      if (xpTimes.get(email.user_id ?? '')?.some((at) => at > sent && at <= until)) row.cameBack += 1
+      if (xpTimes.get(email.user_id ?? '')?.some((at) => at > sent + SAME_SITTING_MS && at <= until)) row.cameBack += 1
     }
 
     const address = email.to_email.toLowerCase()

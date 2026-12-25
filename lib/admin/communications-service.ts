@@ -615,7 +615,13 @@ export class CommunicationsService {
       }
     })()
 
-    const sequencesPromise = loadEmailResults(supabase, FAILED_EMAIL_STATUSES)
+    const sequencesPromise = cacheWithMaxAge(
+      // As an array: a Map does not survive the cache.
+      async () => [...(await loadEmailResults(createServiceRoleClient(), FAILED_EMAIL_STATUSES))],
+      ['admin-email-results'],
+      { revalidate: 120, tags: [ADMIN_CACHE_TAGS.automations] }
+    )()
+      .then((rows) => new Map(rows))
       .then((results): AdminLifecycleSequenceMetric[] => {
         const names = new Map(AUTOMATION_METADATA.map((a) => [a.key as string, a.name]))
         const keys = new Set<string>([...sequencesMeta.map((a) => a.key), ...[...results.keys()].sort()])

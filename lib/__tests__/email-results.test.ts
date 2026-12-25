@@ -24,8 +24,8 @@ describe('email results', () => {
         email(3, 'a', daysAgo(3, 1)),
         { id: uuid(9), template_key: 'a', status: 'failed', failed_at: daysAgo(1) },
       ],
-      // 1 came back on the last moment, 2 one moment too late, 3 cannot be judged yet.
-      xp_events: [xp(1, daysAgo(0)), xp(2, daysAgo(7, 1)), xp(3, daysAgo(1))],
+      // 1 came back on the last moment, 2 in the same sitting and one moment too late, 3 cannot be judged yet.
+      xp_events: [xp(1, daysAgo(0)), xp(2, daysAgo(7, 1)), xp(3, daysAgo(1)), { ...xp(2, daysAgo(10, 1_800_000)), id: uuid(4) }],
     })
     expect((await run(db)).get('a')).toEqual({
       delivered: 3, failed: 1, clicked: null, unsubscribed: 0, judged: 2, cameBack: 1,

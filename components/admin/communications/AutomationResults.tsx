@@ -52,7 +52,7 @@ export function AutomationResults({ metrics }: { metrics: AdminLifecycleMetrics 
           />
           <p className="max-w-prose text-xs leading-relaxed text-admin-fg-muted">
             An unsubscribe or spam report counts for the last email delivered to that address in the 3 days before it.
-            Came back means the learner earned XP within 3 days of delivery. Emails delivered less than 3 days ago are
+            Came back means the learner earned XP between 1 hour and 3 days after delivery. Emails delivered less than 3 days ago are
             left out of that percent.
           </p>
         </>

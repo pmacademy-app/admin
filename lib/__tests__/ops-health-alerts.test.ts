@@ -11,9 +11,9 @@ import { buildAttentionItems, buildNavBadges, loadOpsSignals } from '@/lib/admin
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
 const rows = (count: number, row: Row) => Array.from({ length: count }, (_, i) => ({ id: String(i), ...row }))
 /** `total` emails today: Brevo's 300 first, the rest through Resend. */
-const quota = (total: number) => [
-  { provider: 'brevo', quota_day: ago(0).slice(0, 10), sent_count: Math.min(300, total) },
-  { provider: 'resend', quota_day: ago(0).slice(0, 10), sent_count: Math.max(0, total - 300) },
+const quota = (total: number, day = 0) => [
+  { provider: 'brevo', quota_day: ago(day).slice(0, 10), sent_count: Math.min(300, total) },
+  { provider: 'resend', quota_day: ago(day).slice(0, 10), sent_count: Math.max(0, total - 300) },
 ]
 const tables = (over: Record<string, Row[]> = {}) => ({
   users: [{ id: 'u', created_at: ago(1) }],
@@ -50,6 +50,10 @@ describe('growth and email alerts', () => {
     ])
     expect(buildNavBadges(signals)['/admin/communications']).toBe(0)
     expect(buildAttentionItems(signals, ['failedEmails']).map((item) => item.id)).toEqual(['alert-optOutsUp', 'alert-lowReserve', 'failed-emails'])
+  })
+
+  it('still warns about yesterday when today has only begun', async () => {
+    expect(await alertsFor(new CommsDb(tables({ email_provider_quota: quota(386, 1) })))).toEqual(['lowReserve'])
   })
 
   it('leaves 15 free sends alone', async () => {
