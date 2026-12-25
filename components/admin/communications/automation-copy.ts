@@ -1,7 +1,7 @@
 import type { EmailAutomationKey } from '@/lib/notifications/automations/types'
 import { humanizeKey } from '@/lib/admin/format'
 
-export type AutomationGroupId = 'account' | 'milestones' | 'comeback' | 'nudges' | 'digests'
+export type AutomationGroupId = 'account' | 'milestones' | 'comeback' | 'nudges' | 'digests' | 'internal'
 
 interface EmailCopy {
   name: string
@@ -82,6 +82,26 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     who: 'Learners who once had a streak of 2 days or more and have been away for 3 days.',
     group: 'comeback',
   },
+  'lifecycle.d7_never_started': {
+    name: 'Not started after 7 days',
+    who: 'Learners who joined a week ago and have not started. Once.',
+    group: 'comeback',
+  },
+  'lifecycle.d14_never_started': {
+    name: 'Not started after 14 days',
+    who: 'Learners who joined two weeks ago and have not started. Once.',
+    group: 'comeback',
+  },
+  'lifecycle.d30_never_started': {
+    name: 'Not started after 30 days',
+    who: 'Learners who joined a month ago and have not started. Once, and it says it is the last one.',
+    group: 'comeback',
+  },
+  'lifecycle.streak_at_risk': {
+    name: 'Streak at risk',
+    who: 'Learners with a streak of 3 days or more who have not studied today and have no freeze left. At 8 PM in their own time zone. They get no morning reminder while this is on.',
+    group: 'comeback',
+  },
   'inactive.resume_learning': {
     name: 'Resume learning',
     who: 'Nobody yet. Nothing on the learner site sends it.',
@@ -108,6 +128,12 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     name: 'Daily reminder',
     who: 'Learners with flashcards to review who have not studied that day. From 9 AM in their own time zone, or the hour they picked. It stops 30 days after their last visit.',
     group: 'digests',
+  },
+
+  'owner.daily_summary': {
+    name: 'Daily summary',
+    who: 'You, once a day at 9 AM India time, when something is waiting for you.',
+    group: 'internal',
   },
 }
 

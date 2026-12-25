@@ -8,7 +8,7 @@ import { sendEmail } from '@/lib/email'
 import { createServiceRoleClient } from '@/lib/supabase'
 import type { RecordAudit } from './comms-route'
 import { sanitizeEmailHtml } from './sanitize-email-html'
-import { TEMPLATE_SAMPLE_VARIABLES } from './template-variables'
+import { sampleVariablesFor } from './template-variables'
 
 export interface TestEmailInput {
   templateKey: string
@@ -40,7 +40,7 @@ async function assertNotSuppressed(email: string): Promise<void> {
 export async function renderWithSampleData(
   input: Omit<TestEmailInput, 'toEmail'>
 ): Promise<{ subject: string; html: string; text: string }> {
-  const variables = { ...TEMPLATE_SAMPLE_VARIABLES, ...input.variables }
+  const variables = { ...sampleVariablesFor(input.templateKey), ...input.variables }
   if (!input.bodyHtml?.trim()) return renderEmailTemplate(input.templateKey, variables)
 
   // Unsaved text skips the cleaning that happens on save, so it is cleaned here.

@@ -57,6 +57,9 @@ const LEFT_OUT: Record<string, string> = {
   email_system_disabled_via_flags: 'Email is switched off on the learner site.',
   suppression_check_failed: 'It could not be checked whether the address is blocked.',
   preferences_read_failed: 'The email settings of this person could not be read.',
+  frequency_capped: 'They already had their regular email for the day or the week.',
+  frequency_check_failed: 'It could not be checked how many emails this person had.',
+  expired: 'It was about one day only, and that day was over.',
 }
 
 /** Why an email was held back, in one sentence. `null` when the reason is not a known one. */

@@ -104,7 +104,7 @@ export function AdminQueueView({ metrics, ...log }: AdminQueueViewProps) {
         }
       >
         <p className="max-w-prose text-xs leading-relaxed text-admin-fg-muted">
-          Broadcasts, reminders and recaps go out slowly, {BULK_PACE}, so a long list is normal.
+          Broadcasts go out slowly, {BULK_PACE}, so a long list is normal.
           {metrics && ` ${describeAllTime(metrics.allTime)}`}
         </p>
         <EmailLog {...log} canRetry />

@@ -25,6 +25,7 @@ import { AdminEmailDashboardLazy } from '@/components/admin/ui/charts-lazy'
 import { AnnouncementsService } from '@/lib/admin/announcements-service'
 import { BroadcastService } from '@/lib/admin/broadcast-service'
 import { CommunicationsService } from '@/lib/admin/communications-service'
+import { loadEmailBudget } from '@/lib/admin/email-budget'
 import { InAppManagerService } from '@/lib/admin/in-app-manager-service'
 import { buildAttentionItems, loadOpsSignals } from '@/lib/admin/ops-signals'
 import { EmailAutomationsService } from '@/lib/notifications/automations/service'
@@ -132,14 +133,21 @@ async function QueueTab(params: TabParams) {
 }
 
 async function AutomationsTab() {
-  const [automations, signals, activity, metrics] = await Promise.all([
+  const [automations, signals, activity, metrics, budget] = await Promise.all([
     EmailAutomationsService.getState(),
     loadOpsSignals(),
     loadAutomationActivity(),
     read('the results of the come-back emails', () => CommunicationsService.getLifecycleMetrics()),
+    read('the email allowance', () => loadEmailBudget(1)),
   ])
   return (
-    <AdminEmailAutomationsView automations={automations} jobs={signals.cronJobs} activity={activity} metrics={metrics} />
+    <AdminEmailAutomationsView
+      automations={automations}
+      jobs={signals.cronJobs}
+      activity={activity}
+      metrics={metrics}
+      budget={budget}
+    />
   )
 }
 

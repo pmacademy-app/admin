@@ -21,6 +21,12 @@ export type EmailAutomationKey =
   | 'lifecycle.d3_never_started'
   | 'lifecycle.d3_started_not_finished'
   | 'lifecycle.streak_broken'
+  | 'lifecycle.streak_at_risk'
+  | 'lifecycle.d7_never_started'
+  | 'lifecycle.d14_never_started'
+  | 'lifecycle.d30_never_started'
+  // Internal mail to the site owner, never to a learner
+  | 'owner.daily_summary'
 
 export interface EmailAutomationMeta {
   key: EmailAutomationKey

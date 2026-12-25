@@ -12,6 +12,7 @@ import { isEmailOn, useAutomations } from '@/components/admin/communications/use
 import { AdminSection } from '@/components/admin/ui/AdminSection'
 import type { AdminLifecycleMetrics } from '@/lib/admin/communications-service'
 import type { CronJobHealth } from '@/lib/admin/cron-jobs'
+import type { EmailBudget } from '@/lib/admin/email-budget'
 import type { EmailAutomationKey, EmailAutomationsState } from '@/lib/notifications/automations/types'
 
 interface Group {
@@ -38,6 +39,7 @@ const GROUPS: readonly Group[] = [
   },
   { id: 'milestones', title: 'Milestones', description: 'Sent the moment a learner finishes or earns something.' },
   { id: 'account', title: 'Account', description: 'Emails people need to get in and get started.' },
+  { id: 'internal', title: 'For you', description: 'Goes only to the address set as OWNER_SUMMARY_EMAIL on the learner site.', job: 'lifecycle' },
 ]
 
 const DIGESTS: Partial<Record<EmailAutomationKey, { type: DigestType; job: string }>> = {
@@ -52,10 +54,18 @@ export interface AdminEmailAutomationsViewProps {
   /** What each email did lately, by key. A missing one could not be counted. */
   activity: Record<string, EmailActivity>
   metrics: AdminLifecycleMetrics | null
+  /** The daily allowance, or `null` when it could not be read. */
+  budget: EmailBudget | null
 }
 
 /** Every email that goes out by itself: who gets it, whether it is on, and when it last ran. */
-export function AdminEmailAutomationsView({ automations: loaded, jobs, activity, metrics }: AdminEmailAutomationsViewProps) {
+export function AdminEmailAutomationsView({
+  automations: loaded,
+  jobs,
+  activity,
+  metrics,
+  budget,
+}: AdminEmailAutomationsViewProps) {
   const { state, busyKey, switchEmail, setPaused } = useAutomations(loaded)
   const isUnknown = Boolean(state.settingsFailed)
   const jobOf = (name: string) => jobs?.find(({ job }) => job === name) ?? null
@@ -98,7 +108,7 @@ export function AdminEmailAutomationsView({ automations: loaded, jobs, activity,
       ))}
 
       <AutomationResults metrics={metrics} />
-      <SendingRoom resendUsed={state.resendUsageFailed ? null : state.resendOutboundCount} />
+      <SendingRoom budget={budget} />
     </div>
   )
 }

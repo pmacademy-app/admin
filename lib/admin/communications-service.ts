@@ -30,7 +30,7 @@ import {
 import type { ProofNudgeKey } from '@/lib/growth/proof-nudges'
 import { canBroadcastTemplate, notSendableReason, requirementsOf, type PublishedVersion } from './template-gate'
 import {
-  TEMPLATE_SAMPLE_VARIABLES,
+  sampleVariablesFor,
   TEMPLATE_VARIABLE_CATALOG,
   type AdminTemplateVariable,
 } from './template-variables'
@@ -497,7 +497,7 @@ export class CommunicationsService {
   /** The built-in text with sample data. Null when it does not render, so the editor still opens. */
   private static async renderBuiltIn(templateKey: string): Promise<{ html: string; text: string } | null> {
     try {
-      return await renderEmailTemplate(templateKey, TEMPLATE_SAMPLE_VARIABLES)
+      return await renderEmailTemplate(templateKey, sampleVariablesFor(templateKey))
     } catch (err) {
       console.warn('[CommunicationsService] Template does not render:', { templateKey, err })
       return null

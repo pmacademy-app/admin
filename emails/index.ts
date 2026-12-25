@@ -15,6 +15,7 @@ import { CapstonePublished } from './templates/achievement/CapstonePublished'
 import { ProofNudgeEmail } from './templates/nudges/ProofNudge'
 import { LifecycleEmail } from './templates/lifecycle/LifecycleEmail'
 import { DirectMessageEmail } from './templates/admin/DirectMessage'
+import { OwnerDailySummaryEmail } from './templates/admin/OwnerDailySummary'
 import { BRAND } from '@/lib/brand'
 
 export const EMAIL_TEMPLATE_MAP: Record<string, { component: React.ComponentType<Record<string, unknown>>; subjectLine: string }> = {
@@ -110,6 +111,10 @@ export const EMAIL_TEMPLATE_MAP: Record<string, { component: React.ComponentType
     component: LifecycleEmail,
     subjectLine: `Ready to start your first lesson on ${BRAND.shortName}?`,
   },
+  'lifecycle.d3_never_started': {
+    component: LifecycleEmail,
+    subjectLine: `Your first lesson is waiting on ${BRAND.shortName}`,
+  },
   'lifecycle.d3_started_not_finished': {
     component: LifecycleEmail,
     subjectLine: `Pick up where you left off on ${BRAND.shortName}`,
@@ -117,6 +122,28 @@ export const EMAIL_TEMPLATE_MAP: Record<string, { component: React.ComponentType
   'lifecycle.streak_broken': {
     component: LifecycleEmail,
     subjectLine: `Your learning streak is waiting on ${BRAND.shortName}`,
+  },
+  'lifecycle.streak_at_risk': {
+    component: LifecycleEmail,
+    subjectLine: 'One lesson today keeps your streak',
+  },
+  'lifecycle.d7_never_started': {
+    component: LifecycleEmail,
+    subjectLine: 'Start with just one lesson',
+  },
+  'lifecycle.d14_never_started': {
+    component: LifecycleEmail,
+    subjectLine: 'Build product work you can show',
+  },
+  'lifecycle.d30_never_started': {
+    component: LifecycleEmail,
+    subjectLine: 'One last note about your first lesson',
+  },
+
+  // Internal mail to the owner, never to learners.
+  'owner.daily_summary': {
+    component: OwnerDailySummaryEmail as unknown as React.ComponentType<Record<string, unknown>>,
+    subjectLine: `${BRAND.company} daily summary`,
   },
 }
 

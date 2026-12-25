@@ -43,6 +43,18 @@ export const TEMPLATE_SAMPLE_VARIABLES: Record<string, unknown> = {
   appUrl: BRAND.siteUrl,
 }
 
+/** The sample values for one template. Templates that share a component pick their text by `sequence` or `nudge`. */
+export const sampleVariablesFor = (templateKey: string): Record<string, unknown> => ({
+  ...TEMPLATE_SAMPLE_VARIABLES,
+  ...(templateKey.startsWith('lifecycle.') && { sequence: templateKey }),
+  ...(templateKey.startsWith('nudge.') && { nudge: templateKey.slice('nudge.'.length) }),
+  ...(templateKey === 'owner.daily_summary' && {
+    date: 'Monday, 4 January',
+    needsYou: [{ label: 'Capstones to review', count: 2, url: '' }],
+    yesterday: [{ label: 'New signups', value: 6 }],
+  }),
+})
+
 /** Curated catalog of variables available to email templates. */
 export const TEMPLATE_VARIABLE_CATALOG: AdminTemplateVariable[] = [
   { name: 'userName', description: 'Recipient display name', sample: 'Aditya' },
@@ -101,6 +113,12 @@ export const TEMPLATE_VARIABLES: Record<string, { required: string[]; optional?:
   'nudge.fellow_eligible': { required: ['nudge', 'ctaUrl'], optional: ['isReminder'] },
   'inactive.resume_learning': { required: [] },
   'lifecycle.d1_never_started': { required: [] },
+  'lifecycle.d3_never_started': { required: ['sequence'] },
+  'lifecycle.d7_never_started': { required: ['sequence'] },
+  'lifecycle.d14_never_started': { required: ['sequence'] },
+  'lifecycle.d30_never_started': { required: ['sequence'] },
+  'lifecycle.streak_at_risk': { required: ['sequence', 'currentStreak'], optional: ['lessonTitle', 'lessonUrl'] },
+  'owner.daily_summary': { required: ['date', 'needsYou', 'yesterday'], optional: ['problems', 'week', 'adminUrl'] },
   'lifecycle.d3_started_not_finished': { required: ['sequence'], optional: ['proofStepText', 'proofStepUrl'] },
   'lifecycle.streak_broken': { required: ['sequence'], optional: ['proofStepText', 'proofStepUrl'] },
 }
