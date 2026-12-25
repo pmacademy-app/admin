@@ -84,17 +84,16 @@ function build(props: LifecycleFollowUpEmailProps, appUrl: string): Content {
       }
     }
     case 'lifecycle.d60_quiet':
-    case 'lifecycle.d90_quiet': {
-      const last = props.sequence === 'lifecycle.d90_quiet'
+    // No "last email" line at 90 days: the weekly email goes to the same people.
+    case 'lifecycle.d90_quiet':
       return {
         preview: posts[0]?.title ?? 'Your account is still here',
-        heading: posts.length ? 'What is new on Prodily' : 'It has been a while',
-        body: `${posts.length ? 'it has been a while, so here is something new to read.' : 'your account and your progress are still here when you want them.'}${last ? ' This is the last note of this kind.' : ''}`,
+        heading: posts.length ? 'New on Prodily' : 'It has been a while',
+        body: `${posts.length ? 'here is something new to read. Your' : 'your'} account and your progress are still here when you want them.`,
         cta: posts.length ? 'Read the newest post' : 'Open Prodily',
         href: posts[0]?.url ?? link(null, '/dashboard'),
         posts,
       }
-    }
     case 'lifecycle.lesson_below_70':
       return {
         preview: 'Another try at the quiz',

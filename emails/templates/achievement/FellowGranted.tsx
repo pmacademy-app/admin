@@ -17,12 +17,12 @@ export const FellowGranted: React.FC<FellowGrantedProps> = ({
   unsubscribeToken,
 }) => {
   return (
-    <EmailWrapper previewText={`You're now a ${BRAND.company} PM Fellow!`} unsubscribeToken={unsubscribeToken}>
+    <EmailWrapper previewText={`You're now a ${BRAND.company} PM Fellow`} unsubscribeToken={unsubscribeToken}>
       <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>
-        You&apos;re now a {BRAND.company} PM Fellow 🎓
+        You&apos;re now a {BRAND.company} PM Fellow
       </h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        Congratulations, {userName}! The {BRAND.company} team has granted you PM Fellow status.
+        Congratulations, {userName}. The {BRAND.company} team has granted you PM Fellow status.
       </p>
 
       <div

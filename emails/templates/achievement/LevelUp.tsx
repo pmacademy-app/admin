@@ -22,19 +22,15 @@ export const LevelUpEmail: React.FC<LevelUpEmailProps> = ({
   unsubscribeToken,
 }) => {
   return (
-    <EmailWrapper previewText={`You unlocked Level ${newLevel}: ${levelTitle}!`} unsubscribeToken={unsubscribeToken}>
-      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Level Up Unlocked! 🚀</h2>
+    <EmailWrapper previewText={`You reached level ${newLevel}: ${levelTitle}`} unsubscribeToken={unsubscribeToken}>
+      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>You reached level {newLevel}</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        Congratulations, {userName}! Your consistency has pushed your total XP to <strong>{totalXp} XP</strong> and unlocked a new career rank in Prodily.
+        Congratulations, {userName}. You have <strong>{totalXp} XP</strong> now.
       </p>
 
-      <StatCard label={`Level ${newLevel}`} value={levelTitle} subtitle={`${totalXp} Cumulative XP`} />
+      <StatCard label={`Level ${newLevel}`} value={levelTitle} />
 
-      <p style={{ fontSize: '14px', color: '#70685A', marginTop: '16px' }}>
-        Keep advancing your Product Management skills and unlocking higher competency ranks!
-      </p>
-
-      <Button href={`${appUrl}/progress`}>View Progress &amp; Skill Radar</Button>
+      <Button href={`${appUrl}/progress`}>See my progress</Button>
     </EmailWrapper>
   )
 }

@@ -121,7 +121,7 @@ export const EmailWrapper: React.FC<EmailWrapperProps> = ({
                     href={`${appUrl}/settings?tab=notifications`}
                     style={{ color: '#1F6B4E', textDecoration: 'none', fontWeight: 600, marginRight: '10px' }}
                   >
-                    Manage Preferences
+                    Email settings
                   </a>
                   {' · '}
                   <a
@@ -132,7 +132,7 @@ export const EmailWrapper: React.FC<EmailWrapperProps> = ({
                   </a>
                 </p>
               )}
-              <p style={{ margin: '12px 0 0 0', color: '#9EA59D', fontSize: '11px' }}>
+              <p style={{ margin: '12px 0 0 0', color: '#70685A', fontSize: '11px' }}>
                 © {new Date().getFullYear()} {BRAND.fullName}. All rights reserved.
               </p>
             </td>

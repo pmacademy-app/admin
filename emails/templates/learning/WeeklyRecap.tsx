@@ -36,19 +36,20 @@ export const WeeklyRecap: React.FC<WeeklyRecapProps> = ({
   unsubscribeToken,
 }) => {
   const hasGoal = typeof weeklyGoalLessons === 'number' && weeklyGoalLessons > 0
+  const goalWord = weeklyGoalLessons === 1 ? 'lesson' : 'lessons'
   const preview = hasGoal
-    ? `Your weekly Prodily recap: you finished ${lessonsCompletedThisWeek} of your ${weeklyGoalLessons} lessons this week!`
-    : `Your weekly Prodily recap: ${lessonsCompletedThisWeek} lessons, ${xpEarnedThisWeek} XP!`
+    ? `You finished ${lessonsCompletedThisWeek} of your ${weeklyGoalLessons} ${goalWord} this week`
+    : `This week: ${lessonsCompletedThisWeek} ${lessonsCompletedThisWeek === 1 ? 'lesson' : 'lessons'} and ${xpEarnedThisWeek} XP`
 
   return (
     <EmailWrapper previewText={preview} unsubscribeToken={unsubscribeToken}>
-      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Your Weekly Progress Recap 📊</h2>
+      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>Your week on Prodily</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
         {hasGoal
           ? lessonsCompletedThisWeek >= weeklyGoalLessons
-            ? `Hi ${userName}, you finished ${lessonsCompletedThisWeek} of your ${weeklyGoalLessons} lessons this week! You met your weekly goal.`
-            : `Hi ${userName}, you finished ${lessonsCompletedThisWeek} of your ${weeklyGoalLessons} lessons this week. Keep going to reach your goal next week!`
-          : `Hi ${userName}, here is a look at your learning progress in Prodily over the past week:`}
+            ? `Hi ${userName}, you finished ${lessonsCompletedThisWeek} of your ${weeklyGoalLessons} ${goalWord} this week! You met your weekly goal.`
+            : `Hi ${userName}, you finished ${lessonsCompletedThisWeek} of your ${weeklyGoalLessons} ${goalWord} this week. Keep going to reach your goal next week!`
+          : `Hi ${userName}, here is a look at your learning progress over the past week.`}
       </p>
 
       <table role="presentation" width="100%" border={0} cellPadding={0} cellSpacing={0}>
@@ -65,7 +66,7 @@ export const WeeklyRecap: React.FC<WeeklyRecapProps> = ({
             {hasGoal ? (
               <StatCard label="Weekly Goal" value={`${lessonsCompletedThisWeek} / ${weeklyGoalLessons} Lessons`} />
             ) : (
-              <StatCard label="Current Streak" value={`${currentStreak} Days 🔥`} />
+              <StatCard label="Current Streak" value={currentStreak > 0 ? `${currentStreak} ${currentStreak === 1 ? 'Day' : 'Days'} 🔥` : 'Start today'} />
             )}
           </td>
           <td width="50%" style={{ paddingLeft: '6px' }}>
@@ -83,7 +84,7 @@ export const WeeklyRecap: React.FC<WeeklyRecapProps> = ({
         </p>
       ) : (
         <p style={{ fontSize: '14px', color: '#70685A', marginTop: '16px' }}>
-          Consistency is the secret to mastering Product Management. Keep building your daily learning habit!
+          Your next lesson is ready when you are.
         </p>
       )}
 
@@ -97,7 +98,7 @@ export const WeeklyRecap: React.FC<WeeklyRecapProps> = ({
         </p>
       ) : null}
 
-      <Button href={`${appUrl}/dashboard`}>Continue Learning</Button>
+      <Button href={`${appUrl}/dashboard`}>Continue learning</Button>
     </EmailWrapper>
   )
 }

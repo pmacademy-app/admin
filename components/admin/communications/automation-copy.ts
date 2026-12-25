@@ -31,7 +31,7 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
 
   'learning.module_complete': {
     name: 'Module finished',
-    who: 'A learner who finishes a module or its capstone.',
+    who: 'A learner who finishes the last open lesson of a module.',
     group: 'milestones',
   },
   'learning.capstone_reviewed': {
@@ -119,15 +119,9 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
   },
   'lifecycle.d90_quiet': {
     name: 'Quiet for 90 days',
-    who: 'Learners who have not studied for 90 days. Once, and it says it is the last one.',
+    who: 'Learners who have not studied for 90 days, with the newest blog posts. Once.',
     group: 'comeback',
   },
-  'inactive.resume_learning': {
-    name: 'Resume learning',
-    who: 'Nobody yet. Nothing on the learner site sends it.',
-    group: 'comeback',
-  },
-
   'lifecycle.lesson_below_70': {
     name: 'Lesson under 70 percent',
     who: 'Learners who tried a quiz, stayed under 70 percent and did not try again for 2 days. Once per lesson.',

@@ -23,13 +23,13 @@ const COPY = {
   portfolio_ready: {
     preview: 'Your portfolio is ready to share',
     heading: 'Your portfolio is ready to share',
-    body: 'Everything recruiters and peers need is in place: your profile, your published work and your links. One step left: make your portfolio public so you can share it.',
+    body: 'everything recruiters and peers need is in place: your profile, your published work and your links. One step left: make your portfolio public so you can share it.',
     cta: 'Publish my portfolio',
   },
   fellow_eligible: {
     preview: 'You qualify for PM Fellow',
     heading: 'You qualify for PM Fellow',
-    body: `Your portfolio meets the bar for PM Fellow, a distinction the ${BRAND.company} team grants to learners with a complete, portfolio-ready profile. Request it from your portfolio settings.`,
+    body: `your portfolio meets the bar for PM Fellow, a distinction the ${BRAND.company} team grants to learners with a complete profile. Request it from your portfolio settings, and the team will review it.`,
     cta: 'Request PM Fellow',
   },
 } as const

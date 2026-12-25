@@ -50,10 +50,10 @@ export const BadgeEarnedEmail: React.FC<BadgeEarnedEmailProps> = ({
     : null
 
   return (
-    <EmailWrapper previewText={`Congratulations! You earned the "${badgeName}" badge.`} unsubscribeToken={unsubscribeToken}>
-      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>New Badge Unlocked! 🎉</h2>
+    <EmailWrapper previewText={`You earned the "${badgeName}" badge`} unsubscribeToken={unsubscribeToken}>
+      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>You earned a new badge</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        Awesome work, {userName}! You&apos;ve reached a new achievement milestone in Prodily.
+        Nice work, {userName}.
       </p>
 
       <BadgeDisplay badgeName={badgeName} badgeDescription={badgeDescription} badgeIcon={badgeIcon} />
@@ -87,11 +87,11 @@ export const BadgeEarnedEmail: React.FC<BadgeEarnedEmailProps> = ({
         </>
       ) : (
         <p style={{ fontSize: '14px', color: '#70685A' }}>
-          Your new badge is in your achievement gallery. Make your portfolio public to show it to recruiters and peers.
+          Your new badge is on your badges page. Make your portfolio public to show it to recruiters and peers.
         </p>
       )}
 
-      <Button href={`${appUrl}/badges`}>View Your Badges</Button>
+      <Button href={`${appUrl}/badges`}>See my badges</Button>
     </EmailWrapper>
   )
 }

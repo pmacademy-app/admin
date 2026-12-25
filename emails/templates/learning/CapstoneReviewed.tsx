@@ -26,10 +26,10 @@ export const CapstoneReviewedEmail: React.FC<CapstoneReviewedEmailProps> = ({
   const isApproved = action === 'approve'
   const isChangesRequested = action === 'request_changes'
   const title = isApproved
-    ? 'Capstone Approved!'
+    ? 'Your capstone is approved'
     : isChangesRequested
-      ? 'Capstone Feedback: Changes Requested'
-      : 'Capstone Review Update'
+      ? 'Your capstone needs some changes'
+      : 'Your capstone review is ready'
 
   const previewText = `Your capstone review for ${moduleName} is ready.`
 
@@ -37,7 +37,7 @@ export const CapstoneReviewedEmail: React.FC<CapstoneReviewedEmailProps> = ({
     <EmailWrapper previewText={previewText} unsubscribeToken={unsubscribeToken}>
       <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>{title}</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        Hello {userName}, your submission for <strong>{moduleName}</strong> has been reviewed.
+        Hi {userName}, we reviewed your capstone for <strong>{moduleName}</strong>.
       </p>
       {feedback && (
         <div style={{ backgroundColor: '#F9F8F6', borderLeft: '4px solid #15803D', padding: '12px 16px', margin: '16px 0', fontSize: '14px', color: '#171A17' }}>
@@ -46,10 +46,10 @@ export const CapstoneReviewedEmail: React.FC<CapstoneReviewedEmailProps> = ({
       )}
       <p style={{ fontSize: '14px', color: '#70685A' }}>
         {isApproved
-          ? 'Congratulations! Your capstone has been approved. It is private, so only you can see it.'
-          : 'Please review the detailed rubric scores and feedback to revise and resubmit your project.'}
+          ? 'Congratulations! Your capstone is private, so only you can see it.'
+          : 'Open the review to see your scores and notes, update your work and send it back.'}
       </p>
-      <Button href={`${appUrl}${getCapstoneHref(moduleSlug)}`}>View Capstone Review</Button>
+      <Button href={`${appUrl}${getCapstoneHref(moduleSlug)}`}>See the review</Button>
     </EmailWrapper>
   )
 }

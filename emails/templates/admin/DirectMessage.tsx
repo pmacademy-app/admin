@@ -49,7 +49,7 @@ export const DirectMessageEmail: React.FC<DirectMessageEmailProps> = ({
         </div>
       )}
 
-      <p style={{ fontSize: '13px', color: '#9EA59D', marginTop: '24px', borderTop: '1px solid #E6E1D6', paddingTop: '16px' }}>
+      <p style={{ fontSize: '13px', color: '#70685A', marginTop: '24px', borderTop: '1px solid #E6E1D6', paddingTop: '16px' }}>
         Best regards,<br />
         <strong>The {BRAND.company} Team</strong>
       </p>
