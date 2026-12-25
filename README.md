@@ -1,13 +1,14 @@
 # Prodily admin console
 
 The Prodily admin console as a standalone Next.js 16 app. It was extracted from the learner
-repo (`web`, app in `web/apps/web`) so the console can deploy on its own host, for example
-`admin.prodily.app`. Both apps talk to the same Supabase project.
+repo (`web`, app in `web/apps/web`) and runs on its own host, `https://admin.prodily.app`. Both apps talk to the same Supabase project.
 
 The split copies shared code instead of sharing a package. Admin-owned code lives only here.
 Shared modules (Supabase clients, auth helpers, `withRoute`, notifications, emails, curriculum
 loaders, UI primitives) are copies of the web repo files at the same paths, refreshed with
 `npm run sync:web`.
+
+What is still open is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Layout
 
@@ -27,6 +28,20 @@ loaders, UI primitives) are copies of the web repo files at the same paths, refr
   these and the `--admin-*` colors in `app/globals.css`, light mode only.
 - `lib/admin/format.ts`: every date and number shown in the console goes through it.
 - `scripts/sync-from-web.mjs`: refreshes the shared copies and the content snapshot.
+
+## Rules the code follows
+
+| Rule | Why |
+| --- | --- |
+| `lib/admin/ops-signals.ts` is the only place that defines failed, alert, overdue and healthy | Five pages each had their own rule and disagreed |
+| `lib/admin/format.ts` is the only place that formats dates and numbers, in Asia/Kolkata | Server and browser differed, which gave wrong days |
+| A read that can pass 1,000 rows uses `fetchAllRows` (`lib/db/pagination.ts`) with a unique `.order('id')` | The database API silently stops at 1,000 |
+| A count that cannot be read is shown as unavailable, never as zero | A failure must not look like good news |
+| Funnels count distinct people, as a share of sign-ups | Percentages went above 100 |
+| Dialogs, tabs and form fields come from `components/admin/ui` | Focus, Escape and labels work once, everywhere |
+| Destructive actions write their audit row first. Cancel, pause and switch-off are never blocked by an audit or rate-limit failure | Stopping something must always work |
+| A template the learner site cannot send is refused, with the reason | It would be reported as sent and never arrive |
+| Light mode only, no em-dashes in the UI, no AI grader, no paid services | Owner decisions |
 
 ## How it relates to the web repo
 
@@ -74,7 +89,7 @@ to the web repo, never touches admin-owned files, and never overwrites the files
 split. It prints a warning when one of those changed upstream since the split, so the change can
 be merged by hand. Protected files:
 
-- `lib/lesson-loader.ts`, `lib/academy/lessons-db.ts` (content path)
+- `lib/lesson-loader.ts` (content path)
 - `lib/portfolio-revalidate.ts`, `lib/og/revalidate-capstone-cards.ts`, `lib/leaderboard-db.ts`
   (purge through `revalidateLearner`)
 - `lib/security/origin-check.ts` (the admin host is the only trusted origin)
@@ -170,11 +185,10 @@ either, rows have no release.
 A rule-based daily security summary (no AI, no paid services). Every sentence in it is a fixed
 template filled with counts.
 
-**Migration first.** The tables come from the held migration
-`20261119000007_security_events.sql` in the web repo (`security_event_counts`,
-`security_digests` and the `record_security_event` RPC). Until it is applied, the page shows
-"not set up yet" with the migration name, the cron answers `200` with `status: "not_set_up"`,
-and the event recorder switches itself off for 10 minutes at a time. Nothing crashes.
+**Tables.** `security_event_counts`, `security_digests` and the `record_security_event` function come
+from `20261119000007_security_events.sql` in the web repo, applied on 2026-11-21. In a database
+without them the page says "not set up yet", the cron answers `200` with `status: "not_set_up"`,
+and the event recorder switches itself off for 10 minutes at a time.
 
 **What feeds it.** Both apps count security events into `security_event_counts` per day
 (Asia/Kolkata calendar day), event type, app, network (`ip_bucket`: the client IP coarsened to
@@ -286,22 +300,15 @@ metadata base and the trusted origin.
 links to learner pages are the same on the server and in the browser. Do not set that name
 yourself. Without `LEARNER_SITE_URL` those links go to `https://prodily.app`.
 
-## Vercel
+## Deployment
 
-1. Create a new Vercel project from this repository. Root directory: the repository root.
-   Framework: Next.js. `vercel.json` pins the region to `bom1`, like the web project.
-2. Add the environment variables above.
-3. Add the domain, for example `admin.prodily.app`.
+`.github/workflows/ci.yml` checks `main` and then deploys it to `admin.prodily.app`. Vercel's own deploy
+of `main` is turned off in `vercel.json`, which also pins the region to `bom1`, like
+the web project. To set it up again: import this repository with the root directory at the repository
+root, add the environment variables above, add the domain, and add `VERCEL_TOKEN`, `VERCEL_ORG_ID` and
+`VERCEL_PROJECT_ID` to the GitHub secrets. `INTERNAL_REVALIDATE_SECRET` and
+`CRON_SECRET` must equal the values in the web project. Sign in at `/admin/login` with an account whose
+`users.is_admin` is true.
 
-## Owner steps
-
-1. Create the GitHub repository and push this repo (`git remote add origin ...`, then push).
-2. Create the Vercel project and connect it to the repository.
-3. Add the environment variables. Generate one `INTERNAL_REVALIDATE_SECRET` and set the same
-   value in both the admin and the web Vercel projects. Use the web project's `CRON_SECRET`.
-4. Deploy the web side of the contract (`/api/internal/revalidate`, cron routes accepting only
-   the bearer) before or together with this app.
-5. Add the admin domain and sign in at `/admin/login` with an account whose `users.is_admin`
-   is true.
-6. Apply `20261119000007_security_events.sql` from the web repo, then open `/admin/security`
-   and use "Generate now" once to check the security summary.
+When a change needs a new database column, run the SQL first, then deploy the learner site, then this
+console.
