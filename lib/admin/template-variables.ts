@@ -41,6 +41,16 @@ export const TEMPLATE_SAMPLE_VARIABLES: Record<string, unknown> = {
   lessonsCompletedThisWeek: 8,
   xpEarnedThisWeek: 450,
   appUrl: BRAND.siteUrl,
+  lessonTitle: 'What is Product Management?',
+  lessonUrl: `${BRAND.siteUrl}/academy`,
+  posts: [{ title: 'A blog post title', url: `${BRAND.siteUrl}/blog`, excerpt: 'One line about the post.' }],
+  capstoneTitle: 'A capstone title',
+  capstoneUrl: `${BRAND.siteUrl}/capstones`,
+  moduleTitle: 'Foundations',
+  nextModuleTitle: 'Product Discovery',
+  nextModuleUrl: `${BRAND.siteUrl}/academy`,
+  certificateTitle: 'Foundations',
+  linkedInUrl: 'https://www.linkedin.com/profile/add',
 }
 
 const CAMPAIGN_SAMPLE = {
@@ -129,6 +139,19 @@ export const TEMPLATE_VARIABLES: Record<string, { required: string[]; optional?:
   'lifecycle.d30_never_started': { required: ['sequence'] },
   'lifecycle.streak_at_risk': { required: ['sequence', 'currentStreak'], optional: ['lessonTitle', 'lessonUrl'] },
   'owner.daily_summary': { required: ['date', 'needsYou', 'yesterday'], optional: ['problems', 'week', 'adminUrl'] },
+  'lifecycle.freeze_used': { required: ['currentStreak'], optional: ['lessonTitle', 'lessonUrl'] },
+  'lifecycle.d60_quiet': { required: ['posts'] },
+  'lifecycle.d90_quiet': { required: ['posts'] },
+  'lifecycle.lesson_below_70': { required: ['lessonTitle', 'lessonUrl'] },
+  'lifecycle.capstone_draft': { required: ['capstoneTitle', 'capstoneUrl'] },
+  'lifecycle.capstone_changes': { required: ['capstoneTitle', 'capstoneUrl'] },
+  'lifecycle.next_module': { required: ['moduleTitle', 'nextModuleTitle', 'nextModuleUrl'] },
+  'lifecycle.certificate_followup': {
+    required: ['certificateTitle', 'linkedInUrl', 'verificationUrl'],
+    optional: ['inviteUrl', 'testimonialUrl'],
+  },
+  'lifecycle.weekly_digest': { required: ['posts', 'lessonTitle', 'lessonUrl'] },
+  'contact.auto_reply': { required: [] },
   'lifecycle.d3_started_not_finished': { required: ['sequence'], optional: ['proofStepText', 'proofStepUrl'] },
   'lifecycle.streak_broken': { required: ['sequence'], optional: ['proofStepText', 'proofStepUrl'] },
 }

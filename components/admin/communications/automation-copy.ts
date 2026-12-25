@@ -39,6 +39,11 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     who: 'A learner whose capstone was approved but is private, or needs changes.',
     group: 'milestones',
   },
+  'contact.auto_reply': {
+    name: 'Contact form reply',
+    who: 'Anyone who writes to you with the contact form. At most 1 a day per address and 15 a day in total.',
+    group: 'account',
+  },
   'achievement.badge_earned': { name: 'Badge earned', who: 'A learner who earns a badge.', group: 'milestones' },
   'achievement.level_up': { name: 'Level up', who: 'A learner who reaches a new level.', group: 'milestones' },
   'achievement.certificate': {
@@ -102,12 +107,52 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     who: 'Learners with a streak of 3 days or more who have not studied today and have no freeze left. At 8 PM in their own time zone. They get no morning reminder while this is on.',
     group: 'comeback',
   },
+  'lifecycle.freeze_used': {
+    name: 'Streak freeze',
+    who: 'Learners who missed yesterday and can still save a streak of 3 days or more with a freeze. At 8 PM in their own time zone, with a note in the app the same day.',
+    group: 'comeback',
+  },
+  'lifecycle.d60_quiet': {
+    name: 'Quiet for 60 days',
+    who: 'Learners who have not studied for 60 days, with the newest blog posts. Once.',
+    group: 'comeback',
+  },
+  'lifecycle.d90_quiet': {
+    name: 'Quiet for 90 days',
+    who: 'Learners who have not studied for 90 days. Once, and it says it is the last one.',
+    group: 'comeback',
+  },
   'inactive.resume_learning': {
     name: 'Resume learning',
     who: 'Nobody yet. Nothing on the learner site sends it.',
     group: 'comeback',
   },
 
+  'lifecycle.lesson_below_70': {
+    name: 'Lesson under 70 percent',
+    who: 'Learners who tried a quiz, stayed under 70 percent and did not try again for 2 days. Once per lesson.',
+    group: 'nudges',
+  },
+  'lifecycle.capstone_draft': {
+    name: 'Capstone draft waiting',
+    who: 'Learners who have not touched a capstone draft for 5 days. Once per draft.',
+    group: 'nudges',
+  },
+  'lifecycle.capstone_changes': {
+    name: 'Capstone changes waiting',
+    who: 'Learners who were asked for changes 5 days ago and have not sent the capstone back. Once per review.',
+    group: 'nudges',
+  },
+  'lifecycle.next_module': {
+    name: 'Next module',
+    who: 'Learners who finished a module 3 days ago and have not opened the next one. Once per module.',
+    group: 'nudges',
+  },
+  'lifecycle.certificate_followup': {
+    name: 'Certificate follow-up',
+    who: 'Learners who got a certificate 3 days ago: LinkedIn, inviting a friend, a review. Once per certificate.',
+    group: 'nudges',
+  },
   'nudge.portfolio_ready': {
     name: 'Portfolio ready',
     who: 'Learners whose portfolio is ready but still private. Once, and once more after 7 days.',
@@ -130,6 +175,11 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
     group: 'digests',
   },
 
+  'lifecycle.weekly_digest': {
+    name: 'Weekly email to quiet learners',
+    who: 'Learners who have been quiet for 30 days or more, once a week, in a week with a new blog post and only when there is room. After 8 without a click it goes every 3 weeks.',
+    group: 'digests',
+  },
   'marketing.campaign': {
     name: 'Campaigns',
     who: 'The people you choose, when you send or schedule a campaign under Broadcasts. Switching this off pauses every campaign.',
