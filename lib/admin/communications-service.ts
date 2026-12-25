@@ -534,7 +534,6 @@ export class CommunicationsService {
    * `admin-automations` tag.
    */
   public static async getLifecycleMetrics(): Promise<AdminLifecycleMetrics> {
-    const supabase = createServiceRoleClient()
     const sequencesMeta = AUTOMATION_METADATA.filter((a) => a.key.startsWith('lifecycle.'))
     const nudgeNames: Partial<Record<ProofNudgeKey, string>> = {}
     for (const meta of AUTOMATION_METADATA) {
