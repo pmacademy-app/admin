@@ -349,10 +349,12 @@ describe('stale admin cache — analytics workspace', () => {
 // ─── Nudge readout (120s) ────────────────────────────────────────────────────
 
 describe('stale admin cache — nudge readout', () => {
+  // The email results on the same tab have an entry of their own.
+  const readouts = () => [...cacheState.store].filter(([key]) => key.includes('admin-nudge-readout')).map(([, entry]) => entry)
   it('reports nudgesFailed when the recompute of a stale healthy readout fails', async () => {
     expect((await CommunicationsService.getLifecycleMetrics()).nudgesFailed).toBe(false)
-    expect(cacheState.store.size).toBe(1)
-    expect([...cacheState.store.values()][0].tags).toEqual([ADMIN_CACHE_TAGS.automations])
+    expect(readouts()).toHaveLength(1)
+    expect(readouts()[0].tags).toEqual([ADMIN_CACHE_TAGS.automations])
 
     advance(121_000)
     failingTables.add('notification_events')
@@ -364,7 +366,7 @@ describe('stale admin cache — nudge readout', () => {
   it('serves a fresh readout from the cache and never stores a failed one', async () => {
     failingTables.add('notification_events')
     expect((await CommunicationsService.getLifecycleMetrics()).nudgesFailed).toBe(true)
-    expect(cacheState.store.size).toBe(0)
+    expect(readouts()).toHaveLength(0)
 
     failingTables.clear()
     expect((await CommunicationsService.getLifecycleMetrics()).nudgesFailed).toBe(false)
