@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { Eye } from 'lucide-react'
+import { emailName } from '@/components/admin/communications/automation-copy'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { apiPost } from '@/lib/api/client'
 import type { AdminLifecyclePreviewResponse } from '@/lib/api/contracts/admin'
@@ -9,30 +10,25 @@ import { formatNumber, pluralize } from '@/lib/admin/format'
 
 export const LIFECYCLE_PREVIEW_PATH = '/api/admin/automations/lifecycle-preview?force=true'
 
-function PreviewList({ title, rows }: { title: string; rows: Array<[label: string, count: number]> }) {
+function PreviewList({ title, counts, off }: { title: string; counts: Record<string, number>; off: string[] }) {
   return (
     <div>
       <p className="mb-1 text-xs font-medium text-admin-fg-muted">{title}</p>
-      {rows.length === 0 ? (
-        <p className="text-admin-fg-muted">Nobody</p>
-      ) : (
-        <dl className="space-y-1">
-          {rows.map(([label, count]) => (
-            <div key={label} className="flex items-baseline justify-between gap-3">
-              <dt className="min-w-0 [overflow-wrap:anywhere]">{label}</dt>
-              <dd className="font-medium tabular-nums">{formatNumber(count)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      <dl className="space-y-1">
+        {Object.entries(counts).map(([key, count]) => (
+          <div key={key} className="flex items-baseline justify-between gap-3">
+            <dt className="min-w-0 [overflow-wrap:anywhere]">{emailName(key)}</dt>
+            <dd className="text-right font-medium tabular-nums">
+              {off.includes(key) ? `off now, would reach ${formatNumber(count)}` : formatNumber(count)}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   )
 }
 
-function PreviewResult({ result, names }: { result: AdminLifecyclePreviewResponse; names?: Record<string, string> }) {
-  const named = (counts: Record<string, number>) =>
-    Object.entries(counts).map(([key, count]): [string, number] => [names?.[key] ?? key, count])
-
+function PreviewResult({ result }: { result: AdminLifecyclePreviewResponse }) {
   return (
     <div
       data-testid="lifecycle-preview-result"
@@ -40,24 +36,19 @@ function PreviewResult({ result, names }: { result: AdminLifecyclePreviewRespons
     >
       <p className="text-xs leading-relaxed text-admin-fg-muted">
         This is what a run would do today, for everyone at once. Nothing was sent or saved.
-        {result.paused && ' Optional email is paused, so a real run would send nothing.'}
       </p>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <PreviewList title="Would get a come-back email" rows={named(result.queuedBySequence)} />
-        <PreviewList title="Would get a next-step email" rows={named(result.nudges)} />
-        <PreviewList
-          title="Totals"
-          rows={[
-            ['Come-back emails', result.lifecycleQueued],
-            ['Come-back emails left out on purpose', result.heldOut],
-            ['Next-step emails left out on purpose', result.nudgesHeldOut],
-            ['Does not match any come-back email', result.skippedNoSegment],
-          ]}
-        />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <PreviewList title="Would get a come-back email" counts={result.queuedBySequence} off={result.switchedOff} />
+        <PreviewList title="Would get a next-step email" counts={result.nudges} off={result.switchedOff} />
       </div>
-      {result.nudgePagesSkipped > 0 && (
+      {result.skippedFrequencyCapped > 0 && (
+        <p className="text-xs text-admin-fg-muted">
+          Left out because of the email limit: {pluralize(result.skippedFrequencyCapped, 'learner')}.
+        </p>
+      )}
+      {(!result.complete || result.pagesSkipped > 0) && (
         <p className="text-xs text-admin-warning">
-          {pluralize(result.nudgePagesSkipped, 'group')} of learners could not be read, so the real numbers are higher.
+          This count is not complete, because not all learners could be checked. The real numbers may be higher.
         </p>
       )}
     </div>
@@ -65,7 +56,7 @@ function PreviewResult({ result, names }: { result: AdminLifecyclePreviewRespons
 }
 
 /** Works out who today's come-back emails would go to, without sending any. */
-export function AdminLifecyclePreviewButton({ names }: { names?: Record<string, string> }) {
+export function AdminLifecyclePreviewButton() {
   const [isLoading, setIsLoading] = React.useState(false)
   const [result, setResult] = React.useState<AdminLifecyclePreviewResponse | null>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -91,7 +82,7 @@ export function AdminLifecyclePreviewButton({ names }: { names?: Record<string, 
             {error}
           </p>
         )}
-        {result && <PreviewResult result={result} names={names} />}
+        {result && <PreviewResult result={result} />}
       </div>
     </div>
   )

@@ -13,7 +13,7 @@ import crypto from 'crypto'
  *     turns the recut off for everyone (full lesson + 15-question quiz) without a code deploy.
  *   - `RECUT_EXPERIMENT_TREATMENT_PCT` is still honoured (0 to 100) for a partial split.
  *   - Assignment is a pure function of a stable user id and the key, using the same construction
- *     as the lifecycle email holdouts (`lib/notifications/lifecycle/holdout.ts`). The server
+ *     as the old lifecycle email holdouts. The server
  *     reconstructs the same variant everywhere it is needed (the lesson RSC that samples the quiz,
  *     the theory-read route that picks Core vs full reading time) with no cookie and no column.
  */

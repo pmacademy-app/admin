@@ -9,7 +9,6 @@ import {
   EmailAutomationsService,
 } from '../notifications/automations/service'
 import { CommunicationsService } from '../admin/communications-service'
-import { DEFAULT_LIFECYCLE_HOLDOUT_PERCENT } from '../notifications/lifecycle/holdout'
 
 const LIFECYCLE_KEYS = [
   'lifecycle.d1_never_started',
@@ -117,7 +116,7 @@ describe('Phase 1 Admin Panel — lifecycle automation controls', () => {
 describe('Phase 1 Admin Panel — lifecycle metrics data sources', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it('derives treated/delivered/failed from email_queue and holdout from notification_events', async () => {
+  it('derives treated/delivered/failed from email_queue and lists every lifecycle email', async () => {
     const emailRows = [
       // d1: 5 treated (3 delivered, 1 dead_letter, 1 pending)
       { template_key: 'lifecycle.d1_never_started', status: 'delivered' },
@@ -131,24 +130,19 @@ describe('Phase 1 Admin Panel — lifecycle metrics data sources', () => {
       // unrelated template must never be counted
       { template_key: 'learning.daily_reminder', status: 'delivered' },
     ]
-    const eventRows = [
-      { skipped_reason: 'lifecycle_holdout:lifecycle.d1_never_started' },
-      { skipped_reason: 'lifecycle_holdout:lifecycle.d1_never_started' },
-      { skipped_reason: 'lifecycle_holdout:lifecycle.streak_broken' },
-      { skipped_reason: 'user_preference_disabled:learning' }, // must not count
-    ]
     vi.spyOn(supabaseModule, 'createServiceRoleClient').mockReturnValue({
-      from: (table: string) =>
-        table === 'notification_events' ? countBuilder(eventRows) : countBuilder(emailRows),
+      from: (table: string) => (table === 'notification_events' ? countBuilder([]) : countBuilder(emailRows)),
     } as never)
 
     const metrics = await CommunicationsService.getLifecycleMetrics()
-    expect(metrics.holdoutPercent).toBe(DEFAULT_LIFECYCLE_HOLDOUT_PERCENT)
+    expect(metrics.sequences.map((s) => s.key)).toEqual(
+      AUTOMATION_METADATA.filter((a) => a.key.startsWith('lifecycle.')).map((a) => a.key)
+    )
 
     const byKey = new Map(metrics.sequences.map((s) => [s.key, s]))
-    expect(byKey.get('lifecycle.d1_never_started')).toMatchObject({ treated: 5, delivered: 3, failed: 1, holdout: 2 })
-    expect(byKey.get('lifecycle.d3_started_not_finished')).toMatchObject({ treated: 2, delivered: 2, failed: 0, holdout: 0 })
-    expect(byKey.get('lifecycle.streak_broken')).toMatchObject({ treated: 0, delivered: 0, failed: 0, holdout: 1 })
+    expect(byKey.get('lifecycle.d1_never_started')).toMatchObject({ treated: 5, delivered: 3, failed: 1 })
+    expect(byKey.get('lifecycle.d3_started_not_finished')).toMatchObject({ treated: 2, delivered: 2, failed: 0 })
+    expect(byKey.get('lifecycle.streak_broken')).toMatchObject({ treated: 0, delivered: 0, failed: 0 })
   })
 
   it('renders a clean zero/empty state when there is no lifecycle data yet', async () => {
@@ -157,10 +151,9 @@ describe('Phase 1 Admin Panel — lifecycle metrics data sources', () => {
     } as never)
 
     const metrics = await CommunicationsService.getLifecycleMetrics()
-    expect(metrics.holdoutPercent).toBe(DEFAULT_LIFECYCLE_HOLDOUT_PERCENT)
-    expect(metrics.sequences).toHaveLength(4)
+    expect(metrics.sequences.length).toBeGreaterThan(3)
     for (const s of metrics.sequences) {
-      expect(s).toMatchObject({ treated: 0, delivered: 0, failed: 0, holdout: 0 })
+      expect(s).toMatchObject({ treated: 0, delivered: 0, failed: 0 })
     }
   })
 
@@ -184,12 +177,7 @@ describe('Phase 1 Admin Panel — lifecycle metrics data sources', () => {
     } as never)
     const degraded = await CommunicationsService.getLifecycleMetrics()
     expect(degraded.nudgesFailed).toBe(true)
-    expect(degraded.retireReady).toBe(false)
-    expect(degraded.nudges.every((n) => n.sent === 0 && n.heldOut === 0)).toBe(true)
-  })
-
-  it('holdout information reflects the actual code constant (30%)', () => {
-    expect(DEFAULT_LIFECYCLE_HOLDOUT_PERCENT).toBe(30)
+    expect(degraded.nudges.every((n) => n.sent === 0 && n.reminded === 0)).toBe(true)
   })
 })
 

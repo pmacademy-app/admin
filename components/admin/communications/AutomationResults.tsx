@@ -1,5 +1,5 @@
 import { AdminLifecyclePreviewButton } from '@/components/admin/communications/AdminLifecyclePreviewButton'
-import { EMAIL_COPY, emailName } from '@/components/admin/communications/automation-copy'
+import { emailName } from '@/components/admin/communications/automation-copy'
 import { AdminNudgeReadoutCard } from '@/components/admin/dashboard/AdminNudgeReadoutCard'
 import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
@@ -9,7 +9,7 @@ import { formatNumber } from '@/lib/admin/format'
 
 const countColumn = (
   header: string,
-  key: 'treated' | 'delivered' | 'failed' | 'holdout'
+  key: 'treated' | 'delivered' | 'failed'
 ): Column<AdminLifecycleSequenceMetric> => ({
   header,
   headerClassName: 'text-right',
@@ -22,19 +22,16 @@ const COLUMNS: Column<AdminLifecycleSequenceMetric>[] = [
   countColumn('Queued', 'treated'),
   countColumn('Delivered', 'delivered'),
   countColumn('Failed', 'failed'),
-  countColumn('Left out on purpose', 'holdout'),
 ]
-
-const NAMES = Object.fromEntries(Object.entries(EMAIL_COPY).map(([key, { name }]) => [key, name]))
 
 /** Did the come-back emails and the nudges do anything? */
 export function AutomationResults({ metrics }: { metrics: AdminLifecycleMetrics | null }) {
   return (
     <AdminSection
       title="Do these emails work?"
-      description={`${metrics ? `${metrics.holdoutPercent}%` : 'Some'} of the people who qualify are left out on purpose, so the two groups can be compared.`}
+      description="How many emails went out, and what people did after the next-step ones."
     >
-      <AdminLifecyclePreviewButton names={NAMES} />
+      <AdminLifecyclePreviewButton />
       {!metrics || metrics.sequencesFailed ? (
         <AdminLoadWarning message="The numbers of the come-back emails could not be loaded." />
       ) : (
@@ -49,7 +46,6 @@ export function AutomationResults({ metrics }: { metrics: AdminLifecycleMetrics 
       {metrics && (
         <AdminNudgeReadoutCard
           nudges={metrics.nudges.map((nudge) => ({ ...nudge, name: emailName(nudge.key) }))}
-          retireReady={metrics.retireReady}
           failed={metrics.nudgesFailed}
         />
       )}

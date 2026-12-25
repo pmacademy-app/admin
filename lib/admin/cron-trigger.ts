@@ -62,9 +62,12 @@ export function cronRequestBody(name: LearnerCronName, options: { deleteRows?: b
   return '{}'
 }
 
+/** Query a job accepts. `dryRun` cannot be false or left out, so asking for a query never asks for a real run. */
+export type LearnerCronQuery = { dryRun: true; force?: boolean }
+
 export async function triggerLearnerCron(
   name: string,
-  options: { deleteRows?: boolean; timeoutMs?: number } = {}
+  options: { deleteRows?: boolean; timeoutMs?: number; query?: LearnerCronQuery } = {}
 ): Promise<CronTriggerResult> {
   if (!isLearnerCronName(name)) return { ok: false, reason: 'unknown_job' }
   const url = learnerCronUrl(name)
@@ -73,7 +76,10 @@ export async function triggerLearnerCron(
 
   let res: Response
   try {
-    res = await fetch(url, {
+    const query = options.query
+      ? `?${new URLSearchParams({ dryRun: 'true', ...(options.query.force ? { force: 'true' } : {}) })}`
+      : ''
+    res = await fetch(`${url}${query}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
       body: cronRequestBody(name, options),

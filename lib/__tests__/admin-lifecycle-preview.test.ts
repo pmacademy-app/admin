@@ -1,19 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 
-// Admin R6 C2: the admin lifecycle preview runs the cron's evaluation as a dry run. It must
-// write nothing (no enqueue, no insert, no update) and report the lifecycle and nudge counts.
+// Admin R6 C2: the admin lifecycle preview asks the learner site's lifecycle job for a dry run.
+// It must never ask for a real run, and a failure must read as a failure, not as zeros.
 
 const mocks = vi.hoisted(() => ({
   requireAdminUser: vi.fn(),
-  enqueue: vi.fn(),
-  runNudges: vi.fn(),
-  holdout: vi.fn(),
-  isGlobalPause: vi.fn(),
-  writes: [] as Array<{ table: string; op: string }>,
-  usersError: null as { message: string } | null,
-  progressError: null as { message: string } | null,
-  logSystemError: vi.fn(),
   buckets: new Map<string, number>(),
 }))
 
@@ -25,75 +17,11 @@ vi.mock('@/lib/rate-limit', () => ({
     return { success: used <= opts.limit, remaining: Math.max(0, opts.limit - used), resetInMs: opts.windowMs }
   }),
 }))
-vi.mock('@/lib/monitoring/logger', () => ({ logSystemError: mocks.logSystemError }))
-
+vi.mock('@/lib/monitoring/logger', () => ({ logSystemError: vi.fn() }))
 vi.mock('@/lib/admin/guard', () => ({
   requireAdminUser: (req: Request) => mocks.requireAdminUser(req),
   logAdminAction: vi.fn(),
 }))
-vi.mock('@/lib/notifications/queue/processor', () => ({ enqueueNotificationItem: mocks.enqueue }))
-vi.mock('@/lib/growth/proof-nudges-run', () => ({ runProofNudgesForPage: mocks.runNudges }))
-vi.mock('@/lib/growth/proof-state-db', () => ({ loadProofStates: vi.fn(async () => new Map()) }))
-vi.mock('@/lib/notifications/lifecycle/holdout', () => ({ isLifecycleHoldout: mocks.holdout }))
-vi.mock('@/lib/notifications/preferences/defaults', () => ({ getBatchUserNotificationPreferences: vi.fn(async () => new Map()) }))
-vi.mock('@/lib/notifications/automations/service', () => ({
-  EmailAutomationsService: {
-    isGlobalPauseActive: () => mocks.isGlobalPause(),
-    getDigestSchedules: vi.fn(async () => ({ dailyReminder: { hourUtc: 9 } })),
-  },
-}))
-vi.mock('@/lib/supabase', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>()
-  return { ...actual, createServiceRoleClient: () => fakeSupabase() }
-})
-
-/** Three D+1 users (signed up ~1.5 days ago, no progress). */
-const USERS = ['u-1', 'u-2', 'u-3'].map((id) => ({
-  id,
-  email: `${id}@example.com`,
-  name: id,
-  created_at: new Date(Date.now() - 1.5 * 86400000).toISOString(),
-  current_streak: 0,
-  longest_streak: 0,
-  last_streak_date: null,
-  timezone: 'UTC',
-}))
-
-function fakeSupabase() {
-  const recordWrite = (table: string, op: string) => async () => {
-    mocks.writes.push({ table, op })
-    return { error: null }
-  }
-  return {
-    from(table: string) {
-      const writes = {
-        insert: recordWrite(table, 'insert'),
-        update: recordWrite(table, 'update'),
-        upsert: recordWrite(table, 'upsert'),
-        delete: recordWrite(table, 'delete'),
-      }
-      if (table === 'users') {
-        const b: Record<string, unknown> = { ...writes }
-        b.select = () => b
-        b.not = () => b
-        b.gt = () => b
-        b.order = () => b
-        b.limit = async () => (mocks.usersError ? { data: null, error: mocks.usersError } : { data: USERS, error: null })
-        return b
-      }
-      if (table === 'user_lesson_progress') {
-        // The run pages this read: select().in().order().order().range().
-        const b: Record<string, unknown> = { ...writes }
-        b.select = () => b
-        b.in = () => b
-        b.order = () => b
-        b.range = async () => (mocks.progressError ? { data: null, error: mocks.progressError } : { data: [], error: null })
-        return b
-      }
-      return writes
-    },
-  }
-}
 
 const { POST } = await import('../../app/api/admin/automations/lifecycle-preview/route')
 
@@ -104,148 +32,122 @@ const preview = (query = '?force=true') =>
     params: Promise.resolve({}),
   })
 
+const ANSWER = {
+  success: true,
+  dryRun: true,
+  lifecycleQueued: 4,
+  queuedBySequence: { 'lifecycle.d1_never_started': 4, 'lifecycle.streak_at_risk': 9 },
+  switchedOff: ['lifecycle.streak_at_risk'],
+  complete: false,
+  skippedFrequencyCapped: 2,
+  pagesSkipped: 0,
+  proofNudges: { dryRun: true, sent: { 'nudge.portfolio_ready': 2 }, heldOut: 0, pagesSkipped: 1 },
+}
+
+const fetchMock = vi.fn()
+const realFetch = global.fetch
+const savedSecret = process.env.CRON_SECRET
+const answers = (body: unknown, status = 200) =>
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify(body), { status }))
+
 beforeEach(() => {
-  mocks.writes = []
-  mocks.usersError = null
-  mocks.progressError = null
   mocks.buckets.clear()
-  mocks.logSystemError.mockReset()
   mocks.requireAdminUser.mockReset().mockResolvedValue(ADMIN)
-  mocks.enqueue.mockReset()
-  mocks.isGlobalPause.mockReset().mockResolvedValue(false)
-  mocks.holdout.mockReset().mockImplementation((userId: string) => userId === 'u-3')
-  mocks.runNudges
-    .mockReset()
-    .mockResolvedValue({ sent: { 'nudge.portfolio_ready': 2, 'nudge.fellow_eligible': 1 }, heldOut: 1, skipped: false })
+  fetchMock.mockReset()
+  answers(ANSWER)
+  global.fetch = fetchMock as unknown as typeof fetch
+  process.env.LEARNER_SITE_URL = 'https://learner.example.com'
+  process.env.CRON_SECRET = 'cron-secret-for-tests'
 })
 
+afterEach(() => {
+  global.fetch = realFetch
+  delete process.env.LEARNER_SITE_URL
+  process.env.CRON_SECRET = savedSecret
+})
+
+const calledUrl = () => String(fetchMock.mock.calls[0][0])
+
 describe('POST /api/admin/automations/lifecycle-preview', () => {
-  it('reports lifecycle, holdout and per-key nudge counts without writing anything', async () => {
+  it('asks the learner site for a forced dry run and passes its counts on', async () => {
     const res = await preview()
-    const body = await res.json()
 
     expect(res.status).toBe(200)
-    expect(body).toMatchObject({
+    expect(calledUrl()).toBe('https://learner.example.com/api/cron/lifecycle?dryRun=true&force=true')
+    expect(await res.json()).toEqual({
       success: true,
       dryRun: true,
       force: true,
-      paused: false,
-      lifecycleQueued: 2,
-      heldOut: 1,
-      queuedBySequence: { 'lifecycle.d1_never_started': 2 },
-      nudges: { 'nudge.portfolio_ready': 2, 'nudge.fellow_eligible': 1 },
-      nudgesHeldOut: 1,
-      pagesSkipped: 0,
-      nudgePagesSkipped: 0,
+      queuedBySequence: ANSWER.queuedBySequence,
+      nudges: { 'nudge.portfolio_ready': 2 },
+      switchedOff: ['lifecycle.streak_at_risk'],
+      complete: false,
+      skippedFrequencyCapped: 2,
+      pagesSkipped: 1,
     })
-    expect(mocks.enqueue).not.toHaveBeenCalled()
-    expect(mocks.writes).toEqual([])
-    expect(mocks.runNudges.mock.calls[0][2]).toMatchObject({ dryRun: true })
   })
 
-  it('always dry-runs, even when the caller asks otherwise', async () => {
-    const body = await (await preview('?force=true&dryRun=false')).json()
+  it.each(['?dryRun=false', '?force=false&dryRun=false', ''])('always asks for a dry run (%s)', async (query) => {
+    await preview(query)
 
-    expect(body.dryRun).toBe(true)
-    expect(mocks.enqueue).not.toHaveBeenCalled()
-    expect(mocks.writes).toEqual([])
+    expect(calledUrl()).toBe('https://learner.example.com/api/cron/lifecycle?dryRun=true')
   })
 
-  it('reports a paused run with zero counts', async () => {
-    mocks.isGlobalPause.mockResolvedValue(true)
+  it('reads the answer of an older learner site without the new fields', async () => {
+    answers({
+      success: true,
+      dryRun: true,
+      queuedBySequence: { 'lifecycle.d1_never_started': 3 },
+      pagesSkipped: 0,
+      proofNudges: { sent: { 'nudge.fellow_eligible': 1 }, heldOut: 2, pagesSkipped: 0 },
+    })
 
     const body = await (await preview()).json()
 
-    expect(body).toMatchObject({ paused: true, lifecycleQueued: 0, heldOut: 0 })
-    expect(mocks.runNudges).not.toHaveBeenCalled()
+    expect(body).toMatchObject({ switchedOff: [], complete: true, skippedFrequencyCapped: 0, pagesSkipped: 0 })
   })
 
-  it('refuses a non-admin with 403 and runs nothing', async () => {
-    mocks.requireAdminUser.mockResolvedValue({ authorized: false, error: 'Access denied', statusCode: 403 })
+  it.each([
+    ['paused', () => answers({ success: true, isGlobalPause: true, lifecycleQueued: 0 }), 409, /paused/],
+    ['rejected', () => answers({ error: 'secret detail' }, 401), 502, /refused the request \(error 401\)/],
+    ['not dry', () => answers({ ...ANSWER, dryRun: false }), 502, /does not understand/],
+    ['unexpected body', () => answers({ ok: true }), 502, /does not understand/],
+    ['unreachable', () => fetchMock.mockRejectedValue(new TypeError('fetch failed')), 502, /could not be reached/],
+    ['timed out', () => fetchMock.mockRejectedValue(new DOMException('slow', 'TimeoutError')), 504, /took too long/],
+    ['not configured', () => delete process.env.CRON_SECRET, 503, /not connected to the learner site/],
+    [
+      'nobody read',
+      () => answers({ ...ANSWER, queuedBySequence: { 'lifecycle.d1_never_started': 0 }, proofNudges: { sent: {} } }),
+      502,
+      /could not read all learners/,
+    ],
+  ])('answers with an error, not zeros, when the learner site is %s', async (_name, arrange, status, message) => {
+    arrange()
 
     const res = await preview()
+    const body = await res.json()
 
-    expect(res.status).toBe(403)
-    expect((await res.json()).code).toBe('FORBIDDEN')
-    expect(mocks.runNudges).not.toHaveBeenCalled()
+    expect(res.status).toBe(status)
+    expect(body.error).toMatch(message)
+    expect(JSON.stringify(body)).not.toContain('secret detail')
+    expect(body).not.toHaveProperty('queuedBySequence')
   })
 
-  it('allows two previews per admin per minute, then answers 429 without running', async () => {
+  it('refuses a non-admin with 403 and calls nothing', async () => {
+    mocks.requireAdminUser.mockResolvedValue({ authorized: false, error: 'Access denied', statusCode: 403 })
+
+    expect((await preview()).status).toBe(403)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('allows two previews per admin per minute, then answers 429', async () => {
     expect((await preview()).status).toBe(200)
     expect((await preview()).status).toBe(200)
-    const third = await preview()
+    expect((await preview()).status).toBe(429)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
 
-    expect(third.status).toBe(429)
-    expect((await third.json()).code).toBe('RATE_LIMITED')
-    expect(mocks.runNudges).toHaveBeenCalledTimes(2)
-
-    // The bucket is per admin: another admin is not throttled by the first one.
+    // The bucket is per admin.
     mocks.requireAdminUser.mockResolvedValue({ ...ADMIN, userId: 'admin-2' })
     expect((await preview()).status).toBe(200)
-  })
-
-  it('logs a failed preview as the admin preview, not as the cron', async () => {
-    mocks.usersError = { message: 'users unavailable' }
-
-    expect((await preview()).status).toBe(200)
-
-    expect(mocks.logSystemError).toHaveBeenCalledTimes(1)
-    const entry = mocks.logSystemError.mock.calls[0][0]
-    expect(entry.operation).toBe('admin_lifecycle_preview_query')
-    expect(entry.message).toContain('/api/admin/automations/lifecycle-preview')
-    expect(entry.message).not.toContain('/api/cron/lifecycle')
-  })
-
-  it('reports a page skipped by a failed progress read, logged as the admin preview', async () => {
-    mocks.progressError = { message: 'progress unavailable' }
-
-    const body = await (await preview()).json()
-
-    expect(body).toMatchObject({ lifecycleQueued: 0, heldOut: 0, pagesSkipped: 1, nudgePagesSkipped: 1 })
-    expect(mocks.runNudges).not.toHaveBeenCalled()
-    expect(mocks.writes).toEqual([])
-    expect(mocks.logSystemError.mock.calls[0][0].operation).toBe('admin_lifecycle_preview_progress_query')
-  })
-
-  it('prefixes its console output as the admin preview, not as the cron', async () => {
-    mocks.runNudges.mockRejectedValue(new Error('nudges down'))
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-
-    expect((await preview()).status).toBe(200)
-
-    expect(error).toHaveBeenCalledWith('[admin/lifecycle-preview] Proof nudges failed for a page:', expect.any(Error))
-    error.mockRestore()
-  })
-
-  it('refuses the cron secret: the preview is admin only', async () => {
-    process.env.CRON_SECRET = 'test-cron-secret'
-    mocks.requireAdminUser.mockResolvedValue({ authorized: false, error: 'Authentication required', statusCode: 401 })
-
-    const res = await POST(
-      new NextRequest('https://prodily.app/api/admin/automations/lifecycle-preview', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer test-cron-secret' },
-      }),
-      { params: Promise.resolve({}) },
-    )
-
-    expect([401, 403]).toContain(res.status)
-    expect(mocks.runNudges).not.toHaveBeenCalled()
-  })
-})
-
-describe('lifecycle preview response contract', () => {
-  it('the route and the button share one response type from the admin contracts', async () => {
-    const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    const read = (rel: string) => readFileSync(resolve(import.meta.dirname, '../..', rel), 'utf8')
-
-    expect(read('lib/api/contracts/admin.ts')).toContain('export interface AdminLifecyclePreviewResponse')
-    expect(read('app/api/admin/automations/lifecycle-preview/route.ts')).toMatch(
-      /NextResponse\.json<AdminLifecyclePreviewResponse>\(/
-    )
-    const button = read('components/admin/communications/AdminLifecyclePreviewButton.tsx')
-    expect(button).toContain("from '@/lib/api/contracts/admin'")
-    expect(button).not.toMatch(/interface LifecyclePreviewResponse/)
   })
 })

@@ -10,7 +10,6 @@
 import { createServiceRoleClient } from '@/lib/supabase'
 import { EMAIL_TEMPLATE_MAP, renderEmailTemplate } from '@/emails'
 import { AUTOMATION_METADATA, EmailAutomationsService } from '@/lib/notifications/automations/service'
-import { DEFAULT_LIFECYCLE_HOLDOUT_PERCENT } from '@/lib/notifications/lifecycle/holdout'
 import type { AdminAttentionItem } from './types'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { formatDateKey } from './format'
@@ -146,28 +145,19 @@ export interface AdminLifecycleSequenceMetric {
   delivered: number
   /** Failed + dead-lettered treatment sends. */
   failed: number
-  /** Recorded holdout assignments (notification_events, reason `lifecycle_holdout:<key>`). */
-  holdout: number
 }
 
 export interface AdminLifecycleMetrics {
-  /** Configured holdout share (read-only; code-controlled, not editable from Admin). */
-  holdoutPercent: number
   sequences: AdminLifecycleSequenceMetric[]
   /** True when the counts could not be read. `sequences` is empty then, not zero. */
   sequencesFailed: boolean
   /**
-   * Proof-nudge readout (treated vs holdout, distinct users). portfolio_ready's outcome is
-   * "currently public" (not time-bound); fellow_eligible's is a request within 14 days.
+   * Proof-nudge readout (distinct users). portfolio_ready's outcome is "currently public"
+   * (not time-bound); fellow_eligible's is a request within 14 days.
    */
   nudges: AdminNudgeReadout[]
   /**
-   * Both nudges have ≥ NUDGE_RETIRE_MIN_TREATED treated users and positive lift, i.e.
-   * the manual campaign scripts are ready to retire. The holdout stays either way.
-   */
-  retireReady: boolean
-  /**
-   * True when the nudge readout failed to load and `nudges` / `retireReady` are the zeroed
+   * True when the nudge readout failed to load and `nudges` is the zeroed
    * fallback, so the UI must not present them as real data.
    */
   nudgesFailed: boolean
@@ -544,17 +534,10 @@ export class CommunicationsService {
    * Read-only operational metrics for the Phase 1 lifecycle reactivation sequences.
    *
    * Every number is derived directly from existing production data — no analytics
-   * are invented:
-   *   - treated / delivered / failed come from `email_queue` filtered by the
-   *     sequence's `template_key` (treatment sends that entered the queue).
-   *   - holdout comes from the `notification_events` rows the lifecycle cron writes
-   *     with `skipped_reason = 'lifecycle_holdout:<key>'`.
+   * are invented: treated (queued) / delivered / failed come from `email_queue` filtered by the
+   * sequence's `template_key`. Every `lifecycle.*` automation is listed.
    *
-   * The `holdoutPercent` is the code-controlled constant, surfaced read-only so an
-   * admin can see the experiment design without being able to alter it here.
-   *
-   * It also carries the proof-nudge readout (see `nudge-readout.ts`): sent / held out /
-   * reminded per nudge, treated vs holdout outcome rates and lift, cached 120s under the
+   * It also carries the proof-nudge readout (see `nudge-readout.ts`), cached 120s under the
    * `admin-automations` tag.
    */
   public static async getLifecycleMetrics(): Promise<AdminLifecycleMetrics> {
@@ -648,18 +631,12 @@ export class CommunicationsService {
       supabase.from('email_queue').select('id', { count: 'exact', head: true }).eq('template_key', key)
     const sequencesPromise = Promise.all(
       sequencesMeta.map(async ({ key, name }): Promise<AdminLifecycleSequenceMetric> => {
-        const [treated, delivered, failed, holdout] = await Promise.all([
+        const [treated, delivered, failed] = await Promise.all([
           count(emails(key)),
           count(emails(key).eq('status', 'delivered')),
           count(emails(key).in('status', [...FAILED_EMAIL_STATUSES])),
-          count(
-            supabase
-              .from('notification_events')
-              .select('id', { count: 'exact', head: true })
-              .eq('skipped_reason', `lifecycle_holdout:${key}`)
-          ),
         ])
-        return { key, name, treated, delivered, failed, holdout }
+        return { key, name, treated, delivered, failed }
       })
     ).catch((err) => {
       console.warn('[CommunicationsService] lifecycle counts failed:', err)
@@ -668,7 +645,6 @@ export class CommunicationsService {
 
     const [sequences, readout] = await Promise.all([sequencesPromise, nudgeReadoutPromise])
     return {
-      holdoutPercent: DEFAULT_LIFECYCLE_HOLDOUT_PERCENT,
       sequences: sequences ?? [],
       sequencesFailed: sequences === null,
       ...readout,
