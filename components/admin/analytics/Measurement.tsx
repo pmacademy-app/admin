@@ -84,7 +84,7 @@ const stage = (header: string, at: number) => column<LessonStops>(header, (row) 
 const STOP_COLUMNS: Column<LessonStops>[] = [
   named('Lesson', (row) => row.title),
   column('Learners', (row) => formatNumber(row.learners)),
-  column('Stopped before the end', (row) => countOf(row.stopped, row.learners)),
+  column('Did not finish or open the quiz', (row) => countOf(row.stopped, row.learners)),
   stage('Only opened', 0),
   stage('A quarter', 1),
   stage('Half', 2),
@@ -132,7 +132,7 @@ function ViewTable({ label, heading, rows }: { label: string; heading: string; r
 
 export function PageViewsSection({ views, dates }: { views: Measured<PageViews> | null; dates: string }) {
   return (
-    <AdminSection title="Public page views" description={`${dates}. Days are UTC days.`}>
+    <AdminSection title="Public page views" description={`${dates}. Days are in India time.`}>
       <p className="text-xs text-admin-fg-muted">These are views, not unique people, and not every bot is filtered out.</p>
       <MeasuredBody value={views}>
         {({ total: all, daily, pages, groups, sources }) => (
@@ -148,7 +148,7 @@ export function PageViewsSection({ views, dates }: { views: Measured<PageViews> 
               unit="Views per day"
             />
             <ViewTable label="Views by group" heading="Group" rows={groups} />
-            <ViewTable label="Top pages" heading="Page" rows={pages} />
+            <ViewTable label="Views by page" heading="Page" rows={pages} />
             <ViewTable label="Where visitors came from" heading="Came from" rows={sources} />
           </>
         )}

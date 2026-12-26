@@ -5,6 +5,7 @@
 import { fetchAllRows, type PageResult } from '@/lib/db/pagination'
 import type { createServiceRoleClient } from '@/lib/supabase'
 import { optionalRows } from './measurement'
+import { isMissingTableError } from './ops-signals'
 
 export const RESULT_DAYS = 30
 /** Both "studied" and the unsubscribe attribution look this far after a delivery. */
@@ -19,6 +20,10 @@ const NOT_STUDY = '(referral,user_reset,admin_reset)'
 export interface EmailResultCounts {
   delivered: number
   failed: number
+  /** Delivered since we record visits: what clicks and sign-ins are counted out of. */
+  tracked: number
+  /** Of those, delivered at least three days ago. */
+  trackedJudged: number
   /** Our own visit record or a Brevo click. Null when neither has anything to go by. */
   clicked: number | null
   unsubscribed: number
@@ -38,7 +43,7 @@ export interface EmailResultCounts {
 export function noEmailResults(tracked: boolean, visitsCollected: boolean): EmailResultCounts {
   const visit = visitsCollected ? 0 : null
   return {
-    delivered: 0, failed: 0, clicked: tracked ? 0 : null, unsubscribed: 0, judged: 0, cameBack: 0,
+    delivered: 0, failed: 0, tracked: 0, trackedJudged: 0, clicked: tracked ? 0 : null, unsubscribed: 0, judged: 0, cameBack: 0,
     judged14: 0, studiedSecondWeek: 0, signedIn: visit, neverSignedIn: visit, signedInNoStudy: visit,
     cameBackWithoutClick: visit,
   }
@@ -60,9 +65,12 @@ export function computeEmailResults(input: {
   xp: ReadonlyArray<{ user_id: string | null; created_at: string }>
   /** 'missing' while the table of visits does not exist. */
   visits: ReadonlyArray<{ email_queue_id: string; signed_in_at: string | null }> | 'missing'
+  /** When visits began to be recorded. Emails from before it can show no click. Null while they are not. */
+  trackedFrom: number | null
   now: Date
 }): Map<string, EmailResultCounts> {
-  const collected = input.visits !== 'missing'
+  const { trackedFrom } = input
+  const collected = input.visits !== 'missing' && trackedFrom !== null
   const visits = new Map((input.visits === 'missing' ? [] : input.visits).map((visit) => [visit.email_queue_id, visit]))
   const tracked = collected || input.clicks.length > 0
   const clickedIds = new Set(input.clicks.map((event) => event.email_queue_id))
@@ -88,15 +96,17 @@ export function computeEmailResults(input: {
   for (const email of input.delivered) {
     const row = of(email.template_key)
     row.delivered += 1
+    const sent = Date.parse(email.delivered_at)
+    const measured = collected ? sent >= trackedFrom! : tracked
     const visit = visits.get(email.id)
     const clicked = Boolean(visit) || clickedIds.has(email.id)
-    if (row.clicked !== null && clicked) row.clicked += 1
-    if (visit) {
+    if (measured) row.tracked += 1
+    if (measured && clicked) row.clicked! += 1
+    if (collected && measured && visit) {
       if (visit.signed_in_at) row.signedIn! += 1
       else row.neverSignedIn! += 1
     }
 
-    const sent = Date.parse(email.delivered_at)
     const studied = (from: number, to: number) =>
       Boolean(xpTimes.get(email.user_id ?? '')?.some((at) => at > from && at <= to))
     const until = sent + FOLLOW_DAYS * DAY_MS
@@ -104,7 +114,8 @@ export function computeEmailResults(input: {
       const soon = studied(sent + SAME_SITTING_MS, until)
       row.judged += 1
       if (soon) row.cameBack += 1
-      if (collected) {
+      if (measured) row.trackedJudged += 1
+      if (collected && measured) {
         if (soon && !clicked) row.cameBackWithoutClick! += 1
         if (visit?.signed_in_at && !soon) row.signedInNoStudy! += 1
       }
@@ -144,7 +155,7 @@ export async function loadEmailResults(
   const all = <T>(build: (from: number, to: number) => unknown) =>
     fetchAllRows<T>((from, to) => build(from, to) as PromiseLike<PageResult<T>>)
 
-  const [delivered, failed, clicks, suppressions, visits] = await Promise.all([
+  const [delivered, failed, clicks, suppressions, visits, firstView] = await Promise.all([
     all<DeliveredEmail>((from, to) =>
       supabase
         .from('email_queue')
@@ -189,6 +200,7 @@ export async function loadEmailResults(
         .order('email_queue_id')
         .range(from, to)
     ),
+    (async () => supabase.from('page_views').select('view_date').order('view_date').limit(1).maybeSingle())(),
   ])
 
   const ids = [...new Set(delivered.flatMap((email) => (email.user_id ? [email.user_id] : [])))]
@@ -209,5 +221,8 @@ export async function loadEmailResults(
     )
   }
 
-  return computeEmailResults({ delivered, failed, clicks, suppressions, xp, visits, now })
+  if (firstView.error && !isMissingTableError(firstView.error)) throw new Error(firstView.error.message)
+  // Page views and email visits began together, and the first page view is kept for good.
+  const trackedFrom = firstView.data ? Date.parse(`${firstView.data.view_date}T00:00:00+05:30`) + DAY_MS : null
+  return computeEmailResults({ delivered, failed, clicks, suppressions, xp, visits, trackedFrom, now })
 }

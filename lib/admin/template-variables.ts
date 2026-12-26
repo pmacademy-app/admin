@@ -51,6 +51,16 @@ export const TEMPLATE_SAMPLE_VARIABLES: Record<string, unknown> = {
   nextModuleUrl: `${BRAND.siteUrl}/academy`,
   certificateTitle: 'Foundations',
   linkedInUrl: 'https://www.linkedin.com/profile/add',
+  question: 'How would you find out why users stop at sign-up?',
+  options: ['Ask five of them', 'Add a tooltip', 'Change the button color', 'Launch and see'],
+  doneCount: 3,
+  tagline: 'Turn numbers and quotes into one clear problem.',
+  estimatedHours: '2 to 3 hrs',
+  workUrl: `${BRAND.siteUrl}/p/aditya`,
+  frameworkTitle: 'Kano Model',
+  whenToUse: 'Use it to sort features by how much they please users.',
+  frameworkUrl: `${BRAND.siteUrl}/frameworks`,
+  entries: [{ title: 'Something new', url: BRAND.siteUrl, excerpt: 'One line about it.' }],
 }
 
 const CAMPAIGN_SAMPLE = {
@@ -99,6 +109,14 @@ export const TEMPLATE_VARIABLE_CATALOG: AdminTemplateVariable[] = [
   { name: 'daysStudiedThisWeek', description: 'Days studied this week', sample: '5' },
   { name: 'lessonsCompletedThisWeek', description: 'Lessons completed this week', sample: '8' },
   { name: 'xpEarnedThisWeek', description: 'XP earned this week', sample: '450' },
+  { name: 'question', description: 'Interview or quiz question', sample: 'How would you find out why users stop at sign-up?' },
+  { name: 'doneCount', description: 'Lessons finished so far', sample: '3' },
+  { name: 'tagline', description: 'Capstone brief in one line', sample: 'Turn numbers and quotes into one clear problem.' },
+  { name: 'estimatedHours', description: 'Time a capstone takes', sample: '2 to 3 hrs' },
+  { name: 'workUrl', description: 'Link to a public finished capstone', sample: `${BRAND.siteUrl}/p/aditya` },
+  { name: 'frameworkTitle', description: 'Framework name', sample: 'Kano Model' },
+  { name: 'whenToUse', description: 'When to use the framework', sample: 'Use it to sort features.' },
+  { name: 'frameworkUrl', description: 'Link to the framework', sample: `${BRAND.siteUrl}/frameworks` },
   { name: 'unsubscribeToken', description: 'Per-recipient unsubscribe token', sample: '…' },
 ]
 

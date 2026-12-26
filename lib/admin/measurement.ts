@@ -13,7 +13,7 @@ export type Measured<T> = T | 'missing'
 
 const DAY_MS = 86_400_000
 const STOP_DAYS = 30
-const TOP_PAGES = 10
+const TOP_PAGES = 100
 
 /** Every row, or 'missing' when the table does not exist. Other failures throw. */
 export async function optionalRows<T>(build: (from: number, to: number) => unknown): Promise<Measured<T[]>> {
@@ -109,8 +109,7 @@ export async function loadLessonStops(
   titles: ReadonlyMap<string, string>,
   now = new Date()
 ): Promise<Measured<LessonStops[]>> {
-  // study_date is a UTC day.
-  const since = new Date(now.getTime() - (STOP_DAYS - 1) * DAY_MS).toISOString().slice(0, 10)
+  const since = toDateKey(addDays(startOfDay(now, DASHBOARD_TIME_ZONE), 1 - STOP_DAYS), DASHBOARD_TIME_ZONE)
   const rows = await optionalRows<{ user_id: string; lesson_id: string; stage: number }>((from, to) =>
     supabase.from('lesson_study').select('user_id, lesson_id, stage').gte('study_date', since).order('id').range(from, to)
   )
@@ -169,7 +168,9 @@ export function summarizePageViews(rows: readonly PageViewRow[], fromKey: string
     if (row.landings > 0) count(sources, row.source, row)
   }
   const daily: PageViews['daily'] = []
-  for (let at = Date.parse(fromKey); at <= Date.parse(toKey); at += DAY_MS) {
+  // A day before the first one counted is unknown, not zero.
+  const firstKey = [...days.keys()].sort()[0] ?? fromKey
+  for (let at = Date.parse(firstKey); at <= Date.parse(toKey); at += DAY_MS) {
     const date = new Date(at).toISOString().slice(0, 10)
     const day = days.get(date)
     daily.push({ date, label: date, views: day?.views ?? 0, landings: day?.landings ?? 0, inProgress: date === todayKey })

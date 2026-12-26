@@ -15,12 +15,12 @@ type Email = AdminLifecycleSequenceMetric
 const ENOUGH_TO_JUDGE = 30
 const NOT_YET = 'Not collected yet'
 
-const share = (count: number | null, of: number) =>
-  count === null ? NOT_YET : of === 0 ? '0' : `${formatNumber(count)} (${Math.round((count / of) * 100)}%)`
-
-/** `of` 0 with emails delivered means none is old enough. */
-const after = (count: number | null, of: number, delivered: number) =>
-  of === 0 && delivered > 0 && count !== null ? 'Too soon to say' : share(count, of)
+/** `of` 0 with emails delivered means none is old enough, or all are from before we recorded visits. */
+const share = (count: number | null, of: number, delivered: number) => {
+  if (count === null) return NOT_YET
+  if (of === 0) return delivered > 0 ? 'Too soon to say' : '0'
+  return countOf(count, of)
+}
 
 function column<T>(header: string, cell: (row: T) => string): Column<T> {
   return { header, headerClassName: 'text-right', className: 'text-right tabular-nums', cell }
@@ -41,20 +41,20 @@ const NAME: Column<Email> = {
 const COLUMNS: Column<Email>[] = [
   NAME,
   column('Delivered', (email) => formatNumber(email.delivered)),
-  column('Clicked', (email) => share(email.clicked, email.delivered)),
-  column('Signed in', (email) => share(email.signedIn, email.delivered)),
-  column('Studied within 3 days', (email) => after(email.cameBack, email.judged, email.delivered)),
-  column('Studying in week 2', (email) => after(email.studiedSecondWeek, email.judged14, email.delivered)),
+  column('Clicked', (email) => share(email.clicked, email.tracked, email.delivered)),
+  column('Signed in', (email) => share(email.signedIn, email.tracked, email.delivered)),
+  column('Studied within 3 days', (email) => share(email.cameBack, email.judged, email.delivered)),
+  column('Studying in week 2', (email) => share(email.studiedSecondWeek, email.judged14, email.delivered)),
   column('Unsubscribed', (email) => formatNumber(email.unsubscribed)),
   column('Failed', (email) => formatNumber(email.failed)),
 ]
 
 const GROUP_COLUMNS: Column<Email>[] = [
   NAME,
-  column('Clicked and signed in', (email) => share(email.signedIn, email.delivered)),
-  column('Clicked, never signed in', (email) => share(email.neverSignedIn, email.delivered)),
-  column('Signed in, did not study', (email) => after(email.signedInNoStudy, email.judged, email.delivered)),
-  column('Studied without clicking', (email) => after(email.cameBackWithoutClick, email.judged, email.delivered)),
+  column('Clicked and signed in', (email) => share(email.signedIn, email.tracked, email.delivered)),
+  column('Clicked, never signed in', (email) => share(email.neverSignedIn, email.tracked, email.delivered)),
+  column('Signed in, did not study', (email) => share(email.signedInNoStudy, email.trackedJudged, email.delivered)),
+  column('Studied without clicking', (email) => share(email.cameBackWithoutClick, email.trackedJudged, email.delivered)),
 ]
 
 const signedIn = (row: WeeklyRow) => {
@@ -119,8 +119,8 @@ export function AutomationResults({ metrics }: { metrics: AdminLifecycleMetrics 
           <p className="max-w-prose text-xs leading-relaxed text-admin-fg-muted">
             Clicked is a visit we recorded or a click Brevo reported. Sign-ins come from our record only, so the two
             sign-in groups can add up to less than Clicked. Studied means XP, not counting referrals and resets,
-            between 1 hour and 3 days after delivery, and week 2 is 7 to 14 days after. Percentages of clicks and
-            sign-ins are of delivered emails. Study percentages are of the emails old enough to judge. An unsubscribe
+            between 1 hour and 3 days after delivery, and week 2 is 7 to 14 days after. Clicks and
+            sign-ins are out of the emails sent since we record visits. Study is out of the emails old enough to judge. An unsubscribe
             or spam report counts for the last email delivered to that address in the 3 days before it.
           </p>
         </>
