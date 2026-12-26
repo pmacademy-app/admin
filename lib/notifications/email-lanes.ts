@@ -1,3 +1,4 @@
+import { WEEKLY_EMAIL_KEYS } from '@/lib/growth/weekly-emails'
 import type { EmailProviderName } from './config'
 
 /**
@@ -10,7 +11,7 @@ import type { EmailProviderName } from './config'
  *   marketing      "regular" mail: broadcasts, reminders, recaps, lifecycle, proof nudges,
  *                  badge, level up, module complete and portfolio notices. Brevo up to 280,
  *                  then Resend up to 70 (350 a day), so 20 + 30 = 50 sends a day stay free
- *                  for important mail. Broadcasts and the weekly digest use Brevo only.
+ *                  for important mail. Broadcasts and the weekly emails to quiet learners use Brevo only.
  *
  * Both lanes draw on the same per-provider counter (email_provider_quota, one row per
  * provider per UTC day). Regular mail simply stops at a lower ceiling. Counters reset at
@@ -59,7 +60,7 @@ export interface LaneStep {
 
 /**
  * Providers to try in order, with the ceiling each may use, for a lane. `priority` is a
- * regular email's queue priority: broadcasts and the digest may not use Resend.
+ * regular email's queue priority: broadcasts and the weekly emails may not use Resend.
  */
 export function laneProviders(lane: EmailLane, priority?: number): LaneStep[] {
   if (lane === 'transactional') {
@@ -126,7 +127,7 @@ const REGULAR_PRIORITIES: Record<string, number> = {
   'nudge.fellow_eligible': 15,
   'learning.weekly_recap': 16,
   'marketing.campaign': BROADCAST_PRIORITY,
-  'lifecycle.weekly_digest': 18,
+  ...Object.fromEntries(WEEKLY_EMAIL_KEYS.map((key) => [key, 18])),
 }
 
 const MARKETING_TEMPLATE_PREFIXES = ['marketing.', 'lifecycle.', 'nudge.']

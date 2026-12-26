@@ -4,6 +4,7 @@ import React from 'react'
 import { BookOpen, GraduationCap, HelpCircle, TrendingUp } from 'lucide-react'
 import { AnalyticsLead } from '@/components/admin/analytics/AnalyticsLead'
 import { EmptyPeriod } from '@/components/admin/analytics/EmptyPeriod'
+import { LessonStopsTable, WeeklyStudy } from '@/components/admin/analytics/Measurement'
 import type { TabContext } from '@/components/admin/analytics/tab-data'
 import { BarList, toLargest } from '@/components/admin/dashboard/BarList'
 import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
@@ -151,6 +152,9 @@ export function AnalyticsLearningTab({ data, range, read }: { data: AdminLearnin
           <QuizResults stats={quizStats} read={read} />
         </AdminSection>
       </div>
+
+      <WeeklyStudy weeks={data.weeklyTotals ?? null} />
+      <LessonStopsTable lessons={data.lessonStops ?? null} />
     </div>
   )
 }

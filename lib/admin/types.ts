@@ -4,6 +4,8 @@ import type { CronJobHealth } from './cron-jobs'
  * Prodily Admin Console Data Types & Interfaces
  */
 
+import type { LessonStops, Measured, PageViews, WeeklyRow } from './measurement'
+
 export type AdminModuleKey =
   | 'dashboard'
   | 'users'
@@ -879,6 +881,8 @@ export interface AdminLearnerDemographics {
   growthSeries: AdminTimeSeriesPoint[]
   /** Learners tab only. Null when it could not be read. */
   stateWeeks?: AdminLearnerStateWeek[] | null
+  /** Learners tab only. Null when it could not be read. */
+  weeklyTotals?: Measured<WeeklyRow[]> | null
 }
 
 /** Everyone signed up by the end of one week, each in exactly one state. */
@@ -906,6 +910,9 @@ export interface AdminLearningDeepAnalytics {
   quizStats: AdminQuizPerformanceStats
   moduleDropOffs: AdminModuleDropOff[]
   learningSeries: AdminTimeSeriesPoint[]
+  /** Learning tab only. Null when they could not be read. */
+  weeklyTotals?: Measured<WeeklyRow[]> | null
+  lessonStops?: Measured<LessonStops[]> | null
 }
 
 export interface AdminEngagementAnalytics {
@@ -942,6 +949,7 @@ export interface AdminExecutiveOverview {
 export interface AdminAnalyticsGrowthData {
   /** Null when it could not be read. */
   signupSources?: AdminSignupSource[] | null
+  pageViews?: Measured<PageViews> | null
   celebrations: {
     /** Celebratable achievement notifications (certificate, capstone, Fellow, module) created in range. */
     created: number

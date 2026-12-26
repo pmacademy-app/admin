@@ -1,24 +1,47 @@
-/** What each email did in the last 30 days: delivered, clicked, unsubscribed, came back. */
+/**
+ * What each email did in the last 30 days. The study and sign-in rules are those of `emailWeeks`
+ * in the learner site's lib/growth/weekly-totals.ts, which saves the weekly history.
+ */
 import { fetchAllRows, type PageResult } from '@/lib/db/pagination'
 import type { createServiceRoleClient } from '@/lib/supabase'
+import { optionalRows } from './measurement'
 
 export const RESULT_DAYS = 30
-/** Both "came back" and the unsubscribe attribution look this far after a delivery. */
+/** Both "studied" and the unsubscribe attribution look this far after a delivery. */
 export const FOLLOW_DAYS = 3
 const DAY_MS = 86_400_000
 /** XP this soon after a delivery is the same sitting, e.g. the lesson after the one that earned the badge. */
 const SAME_SITTING_MS = 3_600_000
 const ID_CHUNK = 100
+/** XP that says nothing about studying. */
+const NOT_STUDY = '(referral,user_reset,admin_reset)'
 
 export interface EmailResultCounts {
   delivered: number
   failed: number
-  /** Null when no click was recorded at all in the period: tracking may be off. */
+  /** Our own visit record or a Brevo click. Null when neither has anything to go by. */
   clicked: number | null
   unsubscribed: number
-  /** Delivered at least three days ago, so "came back" can be judged. */
+  /** Delivered at least three days ago, so studying can be judged. */
   judged: number
   cameBack: number
+  /** Delivered at least 14 days ago. */
+  judged14: number
+  studiedSecondWeek: number
+  /** The four below need our own visit record. Null while it is not collected. */
+  signedIn: number | null
+  neverSignedIn: number | null
+  signedInNoStudy: number | null
+  cameBackWithoutClick: number | null
+}
+
+export function noEmailResults(tracked: boolean, visitsCollected: boolean): EmailResultCounts {
+  const visit = visitsCollected ? 0 : null
+  return {
+    delivered: 0, failed: 0, clicked: tracked ? 0 : null, unsubscribed: 0, judged: 0, cameBack: 0,
+    judged14: 0, studiedSecondWeek: 0, signedIn: visit, neverSignedIn: visit, signedInNoStudy: visit,
+    cameBackWithoutClick: visit,
+  }
 }
 
 export interface DeliveredEmail {
@@ -35,15 +58,19 @@ export function computeEmailResults(input: {
   clicks: ReadonlyArray<{ email_queue_id: string | null }>
   suppressions: ReadonlyArray<{ email: string; suppressed_at: string }>
   xp: ReadonlyArray<{ user_id: string | null; created_at: string }>
+  /** 'missing' while the table of visits does not exist. */
+  visits: ReadonlyArray<{ email_queue_id: string; signed_in_at: string | null }> | 'missing'
   now: Date
 }): Map<string, EmailResultCounts> {
-  const tracked = input.clicks.length > 0
+  const collected = input.visits !== 'missing'
+  const visits = new Map((input.visits === 'missing' ? [] : input.visits).map((visit) => [visit.email_queue_id, visit]))
+  const tracked = collected || input.clicks.length > 0
   const clickedIds = new Set(input.clicks.map((event) => event.email_queue_id))
   const results = new Map<string, EmailResultCounts>()
   const of = (key: string) => {
     let row = results.get(key)
     if (!row) {
-      row = { delivered: 0, failed: 0, clicked: tracked ? 0 : null, unsubscribed: 0, judged: 0, cameBack: 0 }
+      row = noEmailResults(tracked, collected)
       results.set(key, row)
     }
     return row
@@ -61,13 +88,30 @@ export function computeEmailResults(input: {
   for (const email of input.delivered) {
     const row = of(email.template_key)
     row.delivered += 1
-    if (row.clicked !== null && clickedIds.has(email.id)) row.clicked += 1
+    const visit = visits.get(email.id)
+    const clicked = Boolean(visit) || clickedIds.has(email.id)
+    if (row.clicked !== null && clicked) row.clicked += 1
+    if (visit) {
+      if (visit.signed_in_at) row.signedIn! += 1
+      else row.neverSignedIn! += 1
+    }
 
     const sent = Date.parse(email.delivered_at)
+    const studied = (from: number, to: number) =>
+      Boolean(xpTimes.get(email.user_id ?? '')?.some((at) => at > from && at <= to))
     const until = sent + FOLLOW_DAYS * DAY_MS
     if (until <= input.now.getTime()) {
+      const soon = studied(sent + SAME_SITTING_MS, until)
       row.judged += 1
-      if (xpTimes.get(email.user_id ?? '')?.some((at) => at > sent + SAME_SITTING_MS && at <= until)) row.cameBack += 1
+      if (soon) row.cameBack += 1
+      if (collected) {
+        if (soon && !clicked) row.cameBackWithoutClick! += 1
+        if (visit?.signed_in_at && !soon) row.signedInNoStudy! += 1
+      }
+    }
+    if (sent + 14 * DAY_MS <= input.now.getTime()) {
+      row.judged14 += 1
+      if (studied(sent + 7 * DAY_MS, sent + 14 * DAY_MS)) row.studiedSecondWeek += 1
     }
 
     const address = email.to_email.toLowerCase()
@@ -100,7 +144,7 @@ export async function loadEmailResults(
   const all = <T>(build: (from: number, to: number) => unknown) =>
     fetchAllRows<T>((from, to) => build(from, to) as PromiseLike<PageResult<T>>)
 
-  const [delivered, failed, clicks, suppressions] = await Promise.all([
+  const [delivered, failed, clicks, suppressions, visits] = await Promise.all([
     all<DeliveredEmail>((from, to) =>
       supabase
         .from('email_queue')
@@ -137,6 +181,14 @@ export async function loadEmailResults(
         .order('id')
         .range(from, to)
     ),
+    optionalRows<{ email_queue_id: string; signed_in_at: string | null }>((from, to) =>
+      supabase
+        .from('email_visits')
+        .select('email_queue_id, signed_in_at')
+        .gte('first_visit_at', since)
+        .order('email_queue_id')
+        .range(from, to)
+    ),
   ])
 
   const ids = [...new Set(delivered.flatMap((email) => (email.user_id ? [email.user_id] : [])))]
@@ -149,6 +201,7 @@ export async function loadEmailResults(
           .from('xp_events')
           .select('user_id, created_at')
           .in('user_id', chunk)
+          .not('source_type', 'in', NOT_STUDY)
           .gte('created_at', since)
           .order('id')
           .range(from, to)
@@ -156,5 +209,5 @@ export async function loadEmailResults(
     )
   }
 
-  return computeEmailResults({ delivered, failed, clicks, suppressions, xp, now })
+  return computeEmailResults({ delivered, failed, clicks, suppressions, xp, visits, now })
 }

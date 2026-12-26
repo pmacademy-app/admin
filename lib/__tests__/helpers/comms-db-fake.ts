@@ -68,6 +68,11 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null; count
   gte(c: string, v: unknown) { return this.where((r) => r[c] != null && compare(r[c], v) >= 0) }
   lt(c: string, v: unknown) { return this.where((r) => r[c] != null && compare(r[c], v) < 0) }
   lte(c: string, v: unknown) { return this.where((r) => r[c] != null && compare(r[c], v) <= 0) }
+  /** Only `not(column, 'in', '(a,b)')`. */
+  not(c: string, _op: 'in', list: string) {
+    const values = list.slice(1, -1).split(',')
+    return this.where((r) => !values.includes(String(r[c])))
+  }
   is(c: string, v: unknown) { return this.where((r) => (r[c] ?? null) === v) }
   in(c: string, values: readonly unknown[]) {
     if (values.length > MAX_IN_LIST) this.longList = true

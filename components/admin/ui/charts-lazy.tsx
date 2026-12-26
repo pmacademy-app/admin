@@ -32,6 +32,11 @@ export const AdminLearningActivityChartLazy = dynamic(
   { ssr: false, loading: () => <ChartSkeleton className="h-[22rem]" label="learning activity chart" /> },
 )
 
+export const TimeSeriesChartLazy = dynamic(
+  () => import('@/components/admin/dashboard/TimeSeriesChart').then((mod) => mod.TimeSeriesChart),
+  { ssr: false, loading: () => <ChartSkeleton className="h-[18rem]" label="chart" /> },
+)
+
 export const AdminEmailDashboardLazy = dynamic(
   () => import('@/components/admin/communications/AdminEmailDashboard').then((mod) => mod.AdminEmailDashboard),
   { ssr: false, loading: () => <ChartSkeleton className="h-[48rem]" label="email dashboard" /> },

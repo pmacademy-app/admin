@@ -29,12 +29,14 @@ const budget = {
   resendThisMonth: 1,
   resendPerMonth: 3000,
 }
+const counts = { judged14: 0, studiedSecondWeek: 0, signedIn: null, neverSignedIn: null, signedInNoStudy: null, cameBackWithoutClick: null }
 const metrics = {
   sequences: [
-    { key: 'lifecycle.d1_never_started', name: 'd1', delivered: 4, failed: 0, clicked: null, unsubscribed: 1, judged: 2, cameBack: 1 },
-    { key: 'auth.welcome', name: 'w', delivered: 2, failed: 0, clicked: 1, unsubscribed: 0, judged: 0, cameBack: 0 },
+    { ...counts, key: 'lifecycle.d1_never_started', name: 'd1', delivered: 4, failed: 0, clicked: null, unsubscribed: 1, judged: 2, cameBack: 1 },
+    { ...counts, key: 'auth.welcome', name: 'w', delivered: 2, failed: 0, clicked: 1, unsubscribed: 0, judged: 0, cameBack: 0 },
   ],
   sequencesFailed: false,
+  history: 'missing' as const,
   nudges: [],
   nudgesFailed: false,
 }
@@ -85,10 +87,13 @@ describe('email allowance history', () => {
 describe('email results table', () => {
   it('shows clicks, unsubscribes and who came back', async () => {
     await render(<AutomationResults metrics={metrics} />)
-    expect(cells().map((row) => row.slice(1))).toEqual([
-      ['4', 'Click tracking may be off in Brevo', '1', '1 (50%)', '0'],
-      ['2', '1 (50%)', '0', 'Too soon to say', '0'],
+    // The first table is the funnel, the second the groups.
+    expect(cells().slice(0, 2).map((row) => row.slice(1))).toEqual([
+      ['4', 'Not collected yet', 'Not collected yet', '1 (50%)', 'Too soon to say', '1', '0'],
+      ['2', '1 (50%)', 'Not collected yet', 'Too soon to say', 'Too soon to say', '0', '0'],
     ])
+    expect(text()).toContain('Too few to judge')
+    expect(text()).toContain('Weekly history')
   })
   it('handles empty and unreadable', async () => {
     await render(<AutomationResults metrics={{ ...metrics, sequences: [] }} />)

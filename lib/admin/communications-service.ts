@@ -14,7 +14,8 @@ import type { AdminAttentionItem } from './types'
 import { fetchAllRows } from '@/lib/db/pagination'
 import { formatDateKey } from './format'
 import { readNumberedPage } from './numbered-page'
-import { loadEmailResults, type EmailResultCounts } from './email-results'
+import { loadEmailResults, noEmailResults, type EmailResultCounts } from './email-results'
+import { loadWeeklyTotals, type Measured, type WeeklyRow } from './measurement'
 import { buildAttentionItems, FAILED_EMAIL_STATUSES, loadOpsSignals } from './ops-signals'
 import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
@@ -147,6 +148,8 @@ export interface AdminLifecycleMetrics {
   sequences: AdminLifecycleSequenceMetric[]
   /** True when the counts could not be read. `sequences` is empty then, not zero. */
   sequencesFailed: boolean
+  /** Saved weekly counts per email. Null when they could not be read. */
+  history: Measured<WeeklyRow[]> | null
   /**
    * Proof-nudge readout (distinct users). portfolio_ready's outcome is "currently public"
    * (not time-bound); fellow_eligible's is a request within 14 days.
@@ -624,11 +627,12 @@ export class CommunicationsService {
       .then((results): AdminLifecycleSequenceMetric[] => {
         const names = new Map(AUTOMATION_METADATA.map((a) => [a.key as string, a.name]))
         const keys = new Set<string>([...sequencesMeta.map((a) => a.key), ...[...results.keys()].sort()])
-        const nothing = [...results.values()].some((row) => row.clicked !== null) ? 0 : null
+        const rows = [...results.values()]
+        const nothing = noEmailResults(rows.some((row) => row.clicked !== null), rows.some((row) => row.signedIn !== null))
         return [...keys].map((key) => ({
           key,
           name: names.get(key) ?? templateDisplayName(key),
-          ...(results.get(key) ?? { delivered: 0, failed: 0, clicked: nothing, unsubscribed: 0, judged: 0, cameBack: 0 }),
+          ...(results.get(key) ?? nothing),
         }))
       })
       .catch((err) => {
@@ -636,10 +640,16 @@ export class CommunicationsService {
         return null
       })
 
-    const [sequences, readout] = await Promise.all([sequencesPromise, nudgeReadoutPromise])
+    const historyPromise = loadWeeklyTotals(createServiceRoleClient(), 'email:%').catch((err) => {
+      console.warn('[CommunicationsService] weekly email history failed:', err)
+      return null
+    })
+
+    const [sequences, readout, history] = await Promise.all([sequencesPromise, nudgeReadoutPromise, historyPromise])
     return {
       sequences: sequences ?? [],
       sequencesFailed: sequences === null,
+      history,
       ...readout,
     }
   }
