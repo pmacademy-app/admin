@@ -123,7 +123,7 @@ export async function sendEmail({
   if (!isCritical) {
     try {
       const { globalFeatureFlagService } = await import('@/lib/notifications/feature-flags/service')
-      const emailEnabled = globalFeatureFlagService.isEnabled('EMAIL_ENABLED')
+      const emailEnabled = await globalFeatureFlagService.isEnabledAsync('EMAIL_ENABLED')
       if (!emailEnabled) {
         console.warn(`[email] Direct send blocked: EMAIL_ENABLED kill switch is active (target: ${maskEmail(to)})`)
         return {

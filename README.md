@@ -101,6 +101,7 @@ be merged by hand. Protected files:
 - `lib/notifications/queue/processor.ts` (only adds to the queue, the learner site sends)
 - `lib/notifications/automations/service.ts` (refuses to save when the current settings could not
   be read)
+- `lib/settings/settings-service.ts` (an admin reset also clears capstones, reflections and flashcards)
 - `lib/auth/revoke-session.ts` (a network failure is not reported as a revoked session)
 - the monitoring files: `lib/monitoring/{logger,redaction,client-error-beacon,client-error-listeners,release}.ts`,
   `lib/api/with-route.ts`, `lib/errors/api-response.ts`, `instrumentation.ts`,

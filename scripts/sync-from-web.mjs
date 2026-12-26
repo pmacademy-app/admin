@@ -100,6 +100,7 @@ export const PROTECTED = [
   'lib/notifications/automations/types.ts',
   'lib/certificates/presentation.ts',
   'lib/academy/module-completion.ts',
+  'lib/settings/settings-service.ts', // an admin reset also clears capstones, reflections and flashcards
   // Self-hosted error monitoring (the shared details contract: stack, release, app, runtime,
   // source, user id, ignore list, regression, dedup on updated_at). The web repo implements the
   // same contract with app 'web', so these must not be overwritten with the web copies; the
