@@ -12,7 +12,7 @@ describe('direct email and the EMAIL_ENABLED switch', () => {
     vi.spyOn(globalFeatureFlagService, 'isEnabled').mockReturnValue(true)
     vi.spyOn(globalFeatureFlagService, 'isEnabledAsync').mockResolvedValue(false)
 
-    const result = await sendEmail({ to: 'learner@example.com', subject: 'Test', html: '<p>Hi</p>' })
+    const result = await sendEmail({ to: 'learner@example.com', subject: 'Test', html: '<p>Hi</p>', text: 'Hi' })
 
     expect(result).toMatchObject({ success: false, statusCode: 503 })
   })
