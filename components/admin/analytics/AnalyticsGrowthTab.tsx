@@ -3,7 +3,6 @@
 import React from 'react'
 import { Globe, PartyPopper, Sparkles, UserPlus } from 'lucide-react'
 import { AnalyticsLead } from '@/components/admin/analytics/AnalyticsLead'
-import { PageViewsSection } from '@/components/admin/analytics/Measurement'
 import { SignupSources } from '@/components/admin/analytics/SignupSources'
 import type { TabContext } from '@/components/admin/analytics/tab-data'
 import { BarList, toLargest, type BarRow } from '@/components/admin/dashboard/BarList'
@@ -57,8 +56,6 @@ export function AnalyticsGrowthTab({ data, range, read }: { data?: AdminAnalytic
       </div>
 
       <SignupSources sources={data.signupSources ?? null} dates={range.dates} />
-
-      <PageViewsSection views={data.pageViews ?? null} dates={range.dates} />
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
         <AdminSection title="Invites" description="People who signed up with a learner's invite link." icon={UserPlus}>

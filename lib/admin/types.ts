@@ -1,10 +1,11 @@
+import type { AdminTrafficData } from './traffic'
 import type { CronJobHealth } from './cron-jobs'
 
 /**
  * Prodily Admin Console Data Types & Interfaces
  */
 
-import type { LessonStops, Measured, PageViews, WeeklyRow } from './measurement'
+import type { LessonStops, Measured, WeeklyRow } from './measurement'
 
 export type AdminModuleKey =
   | 'dashboard'
@@ -287,7 +288,8 @@ export interface AdminEmailQueueOverview {
 /* ─── Phase 2 — Dashboard / Operations Center ─────────────────────────────── */
 
 /** Date range presets supported by the dashboard header selector. */
-export type AdminDateRangeKey = 'today' | '7d' | '30d' | '90d' | 'custom'
+/** `all` is offered only by the Page views, Journey and Clicks tabs. */
+export type AdminDateRangeKey = 'today' | '7d' | '30d' | '90d' | 'all' | 'custom'
 
 /** Resolved inclusive window for a dashboard query. */
 export interface AdminDateRange {
@@ -808,7 +810,7 @@ export interface SettingsResponse<T> {
 
 /* ─── Phase 9 — Analytics & Insights Workspace ────────────────────────────── */
 
-export type AdminAnalyticsTab = 'overview' | 'learners' | 'learning' | 'engagement' | 'outcomes' | 'growth'
+export type AdminAnalyticsTab = 'overview' | 'page-views' | 'journey' | 'clicks' | 'learners' | 'learning' | 'engagement' | 'outcomes' | 'growth'
 
 export interface AdminXpSourceDistribution {
   source: string
@@ -949,7 +951,6 @@ export interface AdminExecutiveOverview {
 export interface AdminAnalyticsGrowthData {
   /** Null when it could not be read. */
   signupSources?: AdminSignupSource[] | null
-  pageViews?: Measured<PageViews> | null
   celebrations: {
     /** Celebratable achievement notifications (certificate, capstone, Fellow, module) created in range. */
     created: number
@@ -993,6 +994,8 @@ export interface AdminAnalyticsWorkspaceData {
   learning: AdminLearningDeepAnalytics
   engagement: AdminEngagementAnalytics
   outcomes: AdminOutcomesAnalytics
+  /** Present only on the Page views, Journey and Clicks tabs, which load nothing else. */
+  traffic?: AdminTrafficData
   /** Present only when tab === 'growth'. */
   growth?: AdminAnalyticsGrowthData
   failed?: boolean

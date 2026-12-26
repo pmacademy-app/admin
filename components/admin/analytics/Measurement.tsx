@@ -1,10 +1,9 @@
 import React from 'react'
 import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
 import { AdminSection } from '@/components/admin/ui/AdminSection'
-import { TimeSeriesChartLazy } from '@/components/admin/ui/charts-lazy'
 import { MeasuredBody, countOf, countOrNone, total, weekName } from '@/components/admin/ui/measured'
-import { formatNumber, pluralize } from '@/lib/admin/format'
-import type { LessonStops, Measured, PageViews, ViewCount, WeeklyRow } from '@/lib/admin/measurement'
+import { formatNumber } from '@/lib/admin/format'
+import type { LessonStops, Measured, WeeklyRow } from '@/lib/admin/measurement'
 
 function column<T>(header: string, cell: (row: T) => string): Column<T> {
   return { header, headerClassName: 'text-right', className: 'text-right tabular-nums', cell }
@@ -108,49 +107,6 @@ export function LessonStopsTable({ lessons }: { lessons: Measured<LessonStops[]>
             keyExtractor={(row) => row.lessonId}
             emptyTitle="No lessons opened in the last 30 days"
           />
-        )}
-      </MeasuredBody>
-    </AdminSection>
-  )
-}
-
-function ViewTable({ label, heading, rows }: { label: string; heading: string; rows: ViewCount[] }) {
-  return (
-    <AdminDataTable
-      label={label}
-      columns={[
-        named<ViewCount>(heading, (row) => row.name.replaceAll('_', ' ')),
-        column<ViewCount>('Views', (row) => formatNumber(row.views)),
-        column<ViewCount>('Visits started', (row) => formatNumber(row.landings)),
-      ]}
-      data={rows}
-      keyExtractor={(row) => row.name}
-      emptyTitle="No views in this period"
-    />
-  )
-}
-
-export function PageViewsSection({ views, dates }: { views: Measured<PageViews> | null; dates: string }) {
-  return (
-    <AdminSection title="Public page views" description={`${dates}. Days are in India time.`}>
-      <p className="text-xs text-admin-fg-muted">These are views, not unique people, and not every bot is filtered out.</p>
-      <MeasuredBody value={views}>
-        {({ total: all, daily, pages, groups, sources }) => (
-          <>
-            <p className="text-sm text-admin-fg">
-              {pluralize(all.views, 'view')}, {pluralize(all.landings, 'visit')} started.
-            </p>
-            <TimeSeriesChartLazy
-              points={daily}
-              series={[{ key: 'views', label: 'Views', color: 'var(--admin-accent)' }]}
-              details={[{ key: 'landings', label: 'Visits started' }]}
-              kind="line"
-              unit="Views per day"
-            />
-            <ViewTable label="Views by group" heading="Group" rows={groups} />
-            <ViewTable label="Views by page" heading="Page" rows={pages} />
-            <ViewTable label="Where visitors came from" heading="Came from" rows={sources} />
-          </>
         )}
       </MeasuredBody>
     </AdminSection>

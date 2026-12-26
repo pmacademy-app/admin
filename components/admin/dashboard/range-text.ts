@@ -7,6 +7,7 @@ const PRESETS: Partial<Record<AdminDateRange['key'], string>> = {
   '7d': 'last 7 days',
   '30d': 'last 30 days',
   '90d': 'last 90 days',
+  all: 'all time',
 }
 
 export interface RangeText {
@@ -36,7 +37,7 @@ export function describeRange(range: AdminDateRange): RangeText {
 
   return {
     window: preset ?? dates,
-    during: range.key === 'today' ? 'today' : preset ? `in the ${preset}` : dates.includes(' to ') ? `from ${dates}` : `on ${dates}`,
+    during: range.key === 'today' ? 'today' : range.key === 'all' ? 'since the start' : preset ? `in the ${preset}` : dates.includes(' to ') ? `from ${dates}` : `on ${dates}`,
     dates,
     comparison: stillRunning
       ? `${dates} so far, compared with ${before} up to the same time of day.`

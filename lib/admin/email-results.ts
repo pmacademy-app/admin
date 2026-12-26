@@ -200,7 +200,9 @@ export async function loadEmailResults(
         .order('email_queue_id')
         .range(from, to)
     ),
-    (async () => supabase.from('page_views').select('view_date').order('view_date').limit(1).maybeSingle())(),
+    // Imported Google Analytics days are older than click tracking, so they must not move its start.
+    (async () =>
+      supabase.from('page_views').select('view_date').neq('source', 'google_analytics').order('view_date').limit(1).maybeSingle())(),
   ])
 
   const ids = [...new Set(delivered.flatMap((email) => (email.user_id ? [email.user_id] : [])))]

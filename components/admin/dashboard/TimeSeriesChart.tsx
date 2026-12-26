@@ -30,6 +30,8 @@ export interface TimeSeriesChartProps {
   unit: string
   /** Numbers listed in the tooltip and the table but not drawn. */
   details?: ReadonlyArray<Omit<ChartSeries, 'color'>>
+  /** What one point covers, when it is not a day. */
+  periodName?: 'day' | 'week' | 'month'
 }
 
 export const CHART_ACCENT = 'var(--admin-accent)'
@@ -109,7 +111,7 @@ function DayBar(props: BarShapeProps) {
 }
 
 /** Numbers per day, drawn as lines or bars, with one scale, a key and the same numbers as a table. */
-export function TimeSeriesChart({ points, series, kind, unit, details = [] }: TimeSeriesChartProps) {
+export function TimeSeriesChart({ points, series, kind, unit, details = [], periodName = 'day' }: TimeSeriesChartProps) {
   const rows = toPlotRows(points, series.map((item) => item.key))
   const listed = [...series, ...details]
   const hasRunningDay = points.some(isRunning)
@@ -122,7 +124,7 @@ export function TimeSeriesChart({ points, series, kind, unit, details = [] }: Ti
         <p>{unit}</p>
         <ul className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {series.length > 1 && series.map((item) => <Key key={item.key} kind={kind} color={item.color} label={item.label} />)}
-          {hasRunningDay && <Key kind={kind} color="var(--admin-neutral)" label="Today so far" running />}
+          {hasRunningDay && <Key kind={kind} color="var(--admin-neutral)" label={periodName === 'day' ? 'Today so far' : `This ${periodName} so far`} running />}
         </ul>
       </div>
 
@@ -179,9 +181,9 @@ export function TimeSeriesChart({ points, series, kind, unit, details = [] }: Ti
 
       <ChartTable
         label={unit}
-        columns={['Day', ...listed.map((item) => item.label)]}
+        columns={[periodName === 'day' ? 'Day' : periodName === 'week' ? 'Week' : 'Month', ...listed.map((item) => item.label)]}
         rows={points.map((point) => [
-          `${dayName(point, 'full')}${isRunning(point) ? ' (so far)' : ''}`,
+          `${dayName(point, 'full')}${isRunning(point) && periodName === 'day' ? ' (so far)' : ''}`,
           ...listed.map((item) => formatNumber(numberAt(point, item.key))),
         ])}
       />

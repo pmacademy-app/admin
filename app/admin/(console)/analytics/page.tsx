@@ -8,7 +8,7 @@ export const revalidate = 0
 export const metadata = pageMetadata('/admin/analytics')
 
 /** Known tabs. `?tab=` is validated against this so cache keys stay bounded. */
-const ANALYTICS_TABS = ['overview', 'learners', 'learning', 'engagement', 'outcomes', 'growth'] as const satisfies readonly AdminAnalyticsTab[]
+const ANALYTICS_TABS = ['overview', 'page-views', 'journey', 'clicks', 'learners', 'learning', 'engagement', 'outcomes', 'growth'] as const satisfies readonly AdminAnalyticsTab[]
 
 function parseTab(value: string | string[] | undefined): AdminAnalyticsTab {
   return typeof value === 'string' && (ANALYTICS_TABS as readonly string[]).includes(value)
@@ -17,7 +17,7 @@ function parseTab(value: string | string[] | undefined): AdminAnalyticsTab {
 }
 
 /** Known ranges. `?range=` is validated the same way; anything else is the default 30 days. */
-const ANALYTICS_RANGES = ['today', '7d', '30d', '90d', 'custom'] as const satisfies readonly AdminDateRangeKey[]
+const ANALYTICS_RANGES = ['today', '7d', '30d', '90d', 'all', 'custom'] as const satisfies readonly AdminDateRangeKey[]
 
 function parseRange(value: string | string[] | undefined): AdminDateRangeKey {
   return typeof value === 'string' && (ANALYTICS_RANGES as readonly string[]).includes(value)

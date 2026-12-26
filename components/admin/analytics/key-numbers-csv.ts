@@ -2,7 +2,25 @@ import { tabContext } from '@/components/admin/analytics/tab-data'
 import { toDateKey } from '@/lib/admin/dashboard-aggregation'
 import type { AdminAnalyticsWorkspaceData } from '@/lib/admin/types'
 
-const quote = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`
+/** Text that starts like a formula gets a leading apostrophe: page addresses and click labels come from visitors. */
+const quote = (value: string | number) => {
+  const text = typeof value === 'string' && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value)
+  return `"${text.replaceAll('"', '""')}"`
+}
+
+export const toCsv = (rows: ReadonlyArray<ReadonlyArray<string | number>>) => rows.map((row) => row.map(quote).join(',')).join('\r\n')
+
+export function downloadCsvText(name: string, content: string) {
+  // The byte order mark tells Excel the file is UTF-8.
+  const address = URL.createObjectURL(new Blob([`\uFEFF${content}`], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = address
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(address)
+}
+
+export const downloadCsv = (name: string, rows: Parameters<typeof toCsv>[0]) => downloadCsvText(name, toCsv(rows))
 
 /** The overview numbers as a file a spreadsheet opens, one row per number with its period. */
 export function keyNumbersCsv(data: AdminAnalyticsWorkspaceData): { name: string; content: string } {
@@ -22,8 +40,6 @@ export function keyNumbersCsv(data: AdminAnalyticsWorkspaceData): { name: string
   ]
   return {
     name: `prodily-key-numbers-${from}-to-${to}.csv`,
-    content: [['Number', 'Value', 'Period'], ...rows.map(([label, value, when]) => [label, read(value) ?? 'Unavailable', when])]
-      .map((row) => row.map(quote).join(','))
-      .join('\r\n'),
+    content: toCsv([['Number', 'Value', 'Period'], ...rows.map(([label, value, when]) => [label, read(value) ?? 'Unavailable', when])]),
   }
 }
