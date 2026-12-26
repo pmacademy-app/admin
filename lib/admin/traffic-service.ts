@@ -7,7 +7,7 @@ import { readCount } from './count-rows'
 import { optionalRows, type Measured, type PageViewRow } from './measurement'
 import { isMissingTableError } from './ops-signals'
 import { fetchRowsByPerson } from './rows-by-person'
-import { TOUR_FROM, type AdminTrafficData, ClickRow, Counted, JourneyData, JourneyDay } from './traffic'
+import { TOUR_FROM, type AdminTrafficData, type ClickRow, type Counted, type JourneyData, type JourneyDay } from './traffic'
 import type { AdminDateRange } from './types'
 
 type Client = ReturnType<typeof createServiceRoleClient>
@@ -35,8 +35,8 @@ const pageViewRows = (supabase: Client, fromKey: string, toKey: string) =>
       .range(from, to)
   )
 
-// shortcut: 20,000 click rows per range, all sent to the browser; add up in SQL when real ranges pass it.
-const CLICK_ROW_LIMIT = 20_000
+// shortcut: 15,000 click rows (the cache holds 2 MB) per range, all sent to the browser; add up in SQL when real ranges pass it.
+const CLICK_ROW_LIMIT = 15_000
 
 /** Counted first, so a range over the limit is not read at all. Only for a table known to exist. */
 async function clickRows(supabase: Client, fromKey: string, toKey: string): Promise<Measured<ClickRow[]> | 'too-many'> {

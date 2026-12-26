@@ -80,7 +80,7 @@ describe('loadTraffic', () => {
   })
 
   it('reads no click rows and says so when a range holds more than the limit', async () => {
-    const click_counts = Array.from({ length: 20_001 }, (_, index) => ({
+    const click_counts = Array.from({ length: 15_001 }, (_, index) => ({
       click_date: now.toISOString().slice(0, 10), path: '/', target: `t${index}`, kind: 'link', clicks: 1,
     }))
     const db = new CommsDb({ click_counts })
