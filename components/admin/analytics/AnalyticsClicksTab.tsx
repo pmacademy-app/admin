@@ -54,7 +54,8 @@ function ClicksBody({ counted, traffic }: { counted: Counted<ClickRow>; traffic:
   const next = page
     ? totalsBy(
         counted.rows.filter((row) => row.path === page && row.kind === 'link' && row.target.startsWith('to /')),
-        (row) => row.target.slice(3),
+        // The website cuts a target at 80 characters.
+        (row) => row.target.slice(3) + (row.target.length === 80 ? '…' : ''),
         clicks
       )
     : []

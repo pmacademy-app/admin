@@ -58,6 +58,7 @@ export type JourneyUser = Pick<BaselineUserRow, 'id' | 'created_at' | 'onboardin
  * Sign-ups per day with how far each day's people have got, counted by the Activation funnel's
  * own function. `tourFrom` is the first day a tour was saved: someone who signed up before it
  * and has nothing saved is "not recorded", not "not opened".
+ * shortcut: a replayed tour gets a new date, so this day can move later; save a fixed start if it does.
  */
 export function journeyDays(
   users: readonly JourneyUser[],

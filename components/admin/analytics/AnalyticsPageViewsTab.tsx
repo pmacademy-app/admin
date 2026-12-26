@@ -58,7 +58,8 @@ function PageViewsBody({ counted, traffic }: { counted: Counted<PageViewRow>; tr
       ...period,
       views: counts[index],
       visits: visitsText(byPeriod.get(period.start)?.second ?? 0, period.from, period.to),
-      change: changeFrom(periods, counts, index),
+      // Google counted only visitors who accepted cookies, so growth across the switch is not real.
+      change: index > 0 && periods[index - 1].start < VISITS_FROM && period.to >= VISITS_FROM ? null : changeFrom(periods, counts, index),
     }))
     .reverse()
 

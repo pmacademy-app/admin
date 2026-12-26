@@ -54,7 +54,8 @@ function stagesFor(journey: JourneyData, from: string, to: string): Stage[] {
     {
       label: LABELS[1],
       text: sinceText(signupViews, from, to, viewsFrom),
-      count: viewsFrom !== null && from >= viewsFrom ? signupViews : null,
+      // Earlier views left out visitors who refused cookies, so they are shown but not compared.
+      count: viewsFrom !== null && from >= viewsFrom && from >= VISITS_FROM ? signupViews : null,
     },
   ]
   return [
@@ -159,6 +160,12 @@ function JourneyBody({ journey, traffic }: { journey: JourneyData; traffic: Admi
             }
           })}
         />
+        {from < VISITS_FROM && (
+          <p className="text-xs text-admin-fg-muted">
+            Before {formatDateKey(VISITS_FROM)}, visits were not recorded, and sign-up page views come from Google Analytics, which
+            counts only visitors who accepted cookies. So stages 1 to 3 are not compared for this period.
+          </p>
+        )}
         <p className="text-xs text-admin-fg-muted">
           Percentages between stages 1, 2 and 3 compare two counts, not the same people, so they can pass 100%.
         </p>

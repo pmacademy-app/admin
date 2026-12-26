@@ -42,6 +42,26 @@ describe('traffic tabs', () => {
     expect(one('table[aria-label="Views by page"]').textContent).toContain('/blog/a8100%Not recorded')
   })
 
+  it('gives no change figure from Google months to our own', async () => {
+    await render(
+      <AnalyticsPageViewsTab
+        traffic={{
+          from: '2026-11-01', to: '2027-02-28', today: '2027-03-05',
+          pageViews: {
+            firstDay: '2026-08-12',
+            rows: ['2026-11-02', '2026-12-02', '2027-01-02', '2027-02-02'].map((view_date, index) => ({
+              view_date, path: '/', source: index < 2 ? 'google_analytics' : 'direct', views: [10, 20, 100, 150][index], landings: 0,
+            })),
+          },
+        }}
+      />
+    )
+    const months = one('table[aria-label="Views by month"]').textContent
+    expect(months).toContain('Feb 2027150+50%')
+    expect(months).toContain('Jan 2027100-')
+    expect(months).toContain('Dec 202620-')
+  })
+
   it('shows the journey stages and leaves uncomparable ones without a percentage', async () => {
     await render(
       <AnalyticsJourneyTab
@@ -60,7 +80,7 @@ describe('traffic tabs', () => {
         }}
       />
     )
-    expect(one('ol[aria-label="Journey"]').textContent).toContain('1. Visits started5 (from 26 Dec only)2.')
+    expect(one('ol[aria-label="Journey"]').textContent).toContain('1. Visits started5 (from 26 Dec only)2. Opened the sign-up page403.')
     expect(text()).toContain('The biggest drop is from "opened a first lesson" to "finished a first lesson"')
   })
 
