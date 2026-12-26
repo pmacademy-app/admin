@@ -24,6 +24,11 @@ describe('grouping by period', () => {
     expect(changeFrom(whole, [10, 15], 1)).toBe('+50%')
   })
 
+  it('gives no change figure against the day counting began, which was only part of a day', () => {
+    const days = periodsBetween('2026-12-27', '2026-12-29', '2027-01-05', 'day')
+    expect([1, 2].map((index) => changeFrom(days, [10, 20, 30], index, '2026-12-27'))).toEqual([null, '+50%'])
+  })
+
   it('picks the grouping by the length of the range', () => {
     expect([31, 32, 182, 183].map(defaultGroup)).toEqual(['day', 'week', 'week', 'month'])
   })
@@ -46,14 +51,13 @@ describe('journeyDays', () => {
     const days = journeyDays(
       [
         user('a', '2026-12-26T19:00:00Z', { onboarding_completed: true, tour_status: 'skipped', tour_step: 3 }),
-        user('b', '2026-12-27T05:00:00Z'),
+        user('b', '2026-12-27T05:00:00Z', { tour_status: null }),
         user('old', '2026-12-01T05:00:00Z'),
       ],
       [
         { user_id: 'a', status: 'completed' },
         { user_id: 'b', status: 'in_progress' },
-      ],
-      '2026-12-27'
+      ]
     )
     expect(days.map((day) => day.date)).toEqual(['2026-12-01', '2026-12-27'])
     expect(days[0].tour.notRecorded).toBe(1)
@@ -73,6 +77,15 @@ describe('loadTraffic', () => {
     const loaded = await loadTraffic(db as never, 'page-views', { ...range, key: 'all' }, now)
     expect(loaded.traffic.from).toBe('2026-08-12')
     expect(loaded.traffic.pageViews).toMatchObject({ firstDay: '2026-08-12', rows: [{ views: 4 }] })
+  })
+
+  it('reads no click rows and says so when a range holds more than the limit', async () => {
+    const click_counts = Array.from({ length: 15_001 }, (_, index) => ({
+      click_date: now.toISOString().slice(0, 10), path: '/', target: `t${index}`, kind: 'link', clicks: 1,
+    }))
+    const db = new CommsDb({ click_counts })
+    const loaded = await loadTraffic(db as never, 'clicks', { ...range, end: new Date(now.getTime() + 86_400_000) }, now)
+    expect(loaded.traffic.clicks).toMatchObject({ rows: [], tooMany: true })
   })
 
   it('says not collected yet while the clicks table is missing', async () => {

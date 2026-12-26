@@ -3,7 +3,7 @@
 import React, { useState } from 'react'
 import { Download } from 'lucide-react'
 import { downloadCsv } from '@/components/admin/analytics/key-numbers-csv'
-import { GroupSwitch, PagedTable, nameColumn, numberColumn, useGroup } from '@/components/admin/analytics/TrafficParts'
+import { GroupSwitch, PagedTable, nameColumn, numberColumn, share, useGroup } from '@/components/admin/analytics/TrafficParts'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminSelect } from '@/components/admin/ui/AdminControls'
 import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
@@ -13,6 +13,7 @@ import { TimeSeriesChartLazy } from '@/components/admin/ui/charts-lazy'
 import { MeasuredBody } from '@/components/admin/ui/measured'
 import { formatDateKey, formatNumber, pluralize } from '@/lib/admin/format'
 import {
+  CLICKS_FROM,
   changeFrom,
   periodStart,
   periodsBetween,
@@ -24,17 +25,27 @@ import {
 
 const clicks = (row: ClickRow) => row.clicks
 const sum = (rows: readonly ClickRow[]) => rows.reduce((total, row) => total + row.clicks, 0)
-const share = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 1000) / 10}%` : '-')
 
 function ClicksBody({ counted, traffic }: { counted: Counted<ClickRow>; traffic: AdminTrafficData }) {
   const { to, today } = traffic
   const from = counted.firstDay && counted.firstDay > traffic.from ? counted.firstDay : traffic.from
   const [group, setGroup] = useGroup(from, to)
-  const [page, setPage] = useState('')
+  const [picked, setPage] = useState('')
   const [search, setSearch] = useState('')
 
-  if (!counted.firstDay || from > to) return <p className="text-sm text-admin-fg">No clicks were recorded in this period.</p>
+  if (!counted.firstDay) return <p className="text-sm text-admin-fg">No clicks were recorded in this period.</p>
+  if (to < counted.firstDay) return <p className="text-sm text-admin-fg">Not collected before {formatDateKey(counted.firstDay)}.</p>
+  if (counted.tooMany) {
+    return (
+      <p className="text-sm text-admin-fg" role="status">
+        This range holds too many click rows to add up. Choose a shorter range.
+      </p>
+    )
+  }
 
+  const pageNames = totalsBy(counted.rows, (row) => row.path, clicks).map((t) => t.name)
+  // A page picked under another range may have no rows in this one.
+  const page = pageNames.includes(picked) ? picked : ''
   const query = search.trim().toLowerCase()
   const rows = counted.rows.filter(
     (row) => (!page || row.path === page) && `${row.path} ${row.target}`.toLowerCase().includes(query)
@@ -45,11 +56,10 @@ function ClicksBody({ counted, traffic }: { counted: Counted<ClickRow>; traffic:
   const byPeriod = new Map(totalsBy(rows, (row) => periodStart(row.click_date, group), clicks).map((t) => [t.name, t.count]))
   const counts = periods.map((period) => byPeriod.get(period.start) ?? 0)
   const periodRows = periods
-    .map((period, index) => ({ ...period, clicks: counts[index], change: changeFrom(periods, counts, index) }))
+    .map((period, index) => ({ ...period, clicks: counts[index], change: changeFrom(periods, counts, index, CLICKS_FROM) }))
     .reverse()
 
   const top = totalsBy(rows, (row) => JSON.stringify([row.path, row.target, row.kind]), clicks)
-  const pageNames = totalsBy(counted.rows, (row) => row.path, clicks).map((t) => t.name)
   // Where the links on this page lead, whatever is typed in the search box.
   const next = page
     ? totalsBy(
@@ -61,6 +71,7 @@ function ClicksBody({ counted, traffic }: { counted: Counted<ClickRow>; traffic:
     : []
   const nextTotal = next.reduce((all, row) => all + row.count, 0)
   type Total = (typeof top)[number]
+  const filters = JSON.stringify([from, to, page, query])
 
   const download = () =>
     downloadCsv(`prodily-clicks-${from}-to-${to}.csv`, [
@@ -106,6 +117,7 @@ function ClicksBody({ counted, traffic }: { counted: Counted<ClickRow>; traffic:
 
       <PagedTable
         key={group}
+        resetKey={filters}
         label={`Clicks by ${group}`}
         columns={[
           nameColumn<(typeof periodRows)[number]>('Period', (row) => row.label),
@@ -119,6 +131,7 @@ function ClicksBody({ counted, traffic }: { counted: Counted<ClickRow>; traffic:
         <>
           <h3 className="text-sm font-semibold text-admin-fg">Where people go next from this page</h3>
           <PagedTable
+            resetKey={filters}
             label="Where people go next from this page"
             columns={[
               nameColumn<Total>('Next page', (row) => row.name),
@@ -133,6 +146,7 @@ function ClicksBody({ counted, traffic }: { counted: Counted<ClickRow>; traffic:
       )}
       <h3 className="text-sm font-semibold text-admin-fg">Most clicked</h3>
       <PagedTable
+        resetKey={filters}
         label="Most clicked"
         columns={[
           nameColumn<Total>('What was clicked', (row) => row.row.target),

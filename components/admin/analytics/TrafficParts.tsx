@@ -59,14 +59,24 @@ export function numberColumn<T>(header: string, cell: (row: T) => string): Colum
   return { header, headerClassName: 'text-right', className: 'text-right tabular-nums', cell }
 }
 
+export const share = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 1000) / 10}%` : '-')
+
 export const nameColumn = <T,>(header: string, cell: (row: T) => string): Column<T> => ({
   header,
   cell: (row) => <span className="break-all font-medium text-admin-fg">{cell(row)}</span>,
 })
 
-/** The console's table with its pager, for lists that are already in the browser. */
-export function PagedTable<T>(props: React.ComponentProps<typeof AdminDataTable<T>>) {
+/**
+ * The console's table with its pager, for lists that are already in the browser.
+ * A new `resetKey` (the search and filters) goes back to the first page.
+ */
+export function PagedTable<T>({ resetKey, ...props }: React.ComponentProps<typeof AdminDataTable<T>> & { resetKey?: string }) {
   const [page, setPage] = useState(1)
+  const [seenKey, setSeenKey] = useState(resetKey)
+  if (resetKey !== seenKey) {
+    setSeenKey(resetKey)
+    setPage(1)
+  }
   const pages = Math.max(1, Math.ceil(props.data.length / PAGE_SIZE))
   const current = Math.min(page, pages)
   return (

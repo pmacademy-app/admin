@@ -3,10 +3,11 @@ import { fetchAllRows, type PageResult } from '@/lib/db/pagination'
 import type { createServiceRoleClient } from '@/lib/supabase'
 import { computeActivationFunnel, type BaselineProgressRow, type BaselineUserRow } from './baseline-aggregation'
 import { dateKeyReader, parseLocalDateKey, toDateKey } from './dashboard-aggregation'
+import { readCount } from './count-rows'
 import { optionalRows, type Measured, type PageViewRow } from './measurement'
 import { isMissingTableError } from './ops-signals'
 import { fetchRowsByPerson } from './rows-by-person'
-import type { AdminTrafficData, ClickRow, Counted, JourneyData, JourneyDay } from './traffic'
+import { TOUR_FROM, type AdminTrafficData, type ClickRow, type Counted, type JourneyData, type JourneyDay } from './traffic'
 import type { AdminDateRange } from './types'
 
 type Client = ReturnType<typeof createServiceRoleClient>
@@ -20,8 +21,7 @@ async function firstDayOf(supabase: Client, table: 'page_views' | 'click_counts'
   return ((data as Record<string, string> | null)?.[column] as string | undefined) ?? null
 }
 
-// shortcut: every row of the range goes to the browser, which filters and groups it. Add up in
-// SQL instead once a range passes a few tens of thousands of rows (the cache holds 2 MB).
+// shortcut: every page view row of the range goes to the browser; add up in SQL past a few tens of thousands.
 const pageViewRows = (supabase: Client, fromKey: string, toKey: string) =>
   optionalRows<PageViewRow>((from, to) =>
     supabase
@@ -35,8 +35,18 @@ const pageViewRows = (supabase: Client, fromKey: string, toKey: string) =>
       .range(from, to)
   )
 
-const clickRows = (supabase: Client, fromKey: string, toKey: string) =>
-  optionalRows<ClickRow>((from, to) =>
+// shortcut: 15,000 click rows (the cache holds 2 MB) per range, all sent to the browser; add up in SQL when real ranges pass it.
+const CLICK_ROW_LIMIT = 15_000
+
+/** Counted first, so a range over the limit is not read at all. Only for a table known to exist. */
+async function clickRows(supabase: Client, fromKey: string, toKey: string): Promise<Measured<ClickRow[]> | 'too-many'> {
+  const count = await supabase
+    .from('click_counts')
+    .select('click_date', { count: 'exact', head: true })
+    .gte('click_date', fromKey)
+    .lte('click_date', toKey)
+  if (readCount(count, 'click rows') > CLICK_ROW_LIMIT) return 'too-many'
+  return optionalRows<ClickRow>((from, to) =>
     supabase
       .from('click_counts')
       .select('click_date, path, target, kind, clicks')
@@ -48,6 +58,7 @@ const clickRows = (supabase: Client, fromKey: string, toKey: string) =>
       .order('kind')
       .range(from, to)
   )
+}
 
 export type JourneyUser = Pick<BaselineUserRow, 'id' | 'created_at' | 'onboarding_completed'> & {
   tour_status?: string | null
@@ -56,14 +67,12 @@ export type JourneyUser = Pick<BaselineUserRow, 'id' | 'created_at' | 'onboardin
 
 /**
  * Sign-ups per day with how far each day's people have got, counted by the Activation funnel's
- * own function. `tourFrom` is the first day a tour was saved: someone who signed up before it
- * and has nothing saved is "not recorded", not "not opened".
- * shortcut: a replayed tour gets a new date, so this day can move later; save a fixed start if it does.
+ * own function. Nothing saved means "not opened" from TOUR_FROM on and "not recorded" before it,
+ * or when the tour was not read at all (`tour_status` undefined).
  */
 export function journeyDays(
   users: readonly JourneyUser[],
-  progress: ReadonlyArray<Pick<BaselineProgressRow, 'user_id' | 'status'>>,
-  tourFrom: string | null
+  progress: ReadonlyArray<Pick<BaselineProgressRow, 'user_id' | 'status'>>
 ): JourneyDay[] {
   const dayOf = dateKeyReader()
   const days = new Map<string, { users: JourneyUser[]; progress: typeof progress[number][] }>()
@@ -90,7 +99,7 @@ export function journeyDays(
       else if (tour_status === 'skipped') {
         tour.skipped += 1
         skippedAt[tour_step ?? 0] = (skippedAt[tour_step ?? 0] ?? 0) + 1
-      } else if (tourFrom !== null && date >= tourFrom) tour.notOpened += 1
+      } else if (tour_status !== undefined && date >= TOUR_FROM) tour.notOpened += 1
       else tour.notRecorded += 1
     }
     return {
@@ -109,7 +118,7 @@ export function journeyDays(
 const isMissingColumn = (error: { code?: string; message?: string } | null) =>
   Boolean(error) && (error!.code === '42703' || error!.code === 'PGRST204' || /column .* does not exist/i.test(error!.message ?? ''))
 
-async function signUps(supabase: Client, range: AdminDateRange): Promise<{ users: JourneyUser[]; tourFrom: string | null }> {
+async function signUps(supabase: Client, range: AdminDateRange): Promise<JourneyUser[]> {
   const read = (columns: string, onError: (error: unknown) => void) =>
     fetchAllRows<JourneyUser>(async (from, to) => {
       const page = await supabase
@@ -126,21 +135,17 @@ async function signUps(supabase: Client, range: AdminDateRange): Promise<{ users
   const BASE = 'id, created_at, onboarding_completed'
   let missing = false
   try {
-    const users = await read(`${BASE}, tour_status, tour_step`, (error) => {
+    return await read(`${BASE}, tour_status, tour_step`, (error) => {
       missing = isMissingColumn(error as { code?: string; message?: string } | null)
     })
-    const first = await supabase.from('users').select('tour_at').gte('tour_at', '2020-01-01').order('tour_at').limit(1).maybeSingle()
-    if (first.error) throw new Error(first.error.message)
-    const tourAt = (first.data as { tour_at: string } | null)?.tour_at
-    return { users, tourFrom: tourAt ? toDateKey(new Date(tourAt)) : null }
   } catch (err) {
     if (!missing) throw err
-    return { users: await read(BASE, () => {}), tourFrom: null }
+    return read(BASE, () => {})
   }
 }
 
 async function loadJourney(supabase: Client, range: AdminDateRange, firstViewDay: Measured<string | null>, fromKey: string, toKey: string): Promise<JourneyData> {
-  const [{ users, tourFrom }, progress, rows] = await Promise.all([
+  const [users, progress, rows] = await Promise.all([
     signUps(supabase, range),
     fetchRowsByPerson<{ status: string }>(supabase, { table: 'user_lesson_progress', columns: ['lesson_id', 'status'] }),
     firstViewDay === 'missing' ? ('missing' as const) : pageViewRows(supabase, fromKey, toKey),
@@ -157,7 +162,7 @@ async function loadJourney(supabase: Client, range: AdminDateRange, firstViewDay
     views = [...byDay.values()]
   }
   return {
-    days: journeyDays(users, progress, tourFrom),
+    days: journeyDays(users, progress),
     views,
     firstViewDay: firstViewDay === 'missing' ? null : firstViewDay,
   }
@@ -193,7 +198,12 @@ export async function loadTraffic(
     traffic.journey = await loadJourney(supabase, range, firstDay, from, to)
   } else {
     const rows = firstDay === 'missing' ? firstDay : await (tab === 'clicks' ? clickRows : pageViewRows)(supabase, from, to)
-    const counted = rows === 'missing' || firstDay === 'missing' ? ('missing' as const) : { firstDay, rows }
+    const counted =
+      rows === 'missing' || firstDay === 'missing'
+        ? ('missing' as const)
+        : rows === 'too-many'
+          ? { firstDay, rows: [], tooMany: true }
+          : { firstDay, rows }
     if (tab === 'clicks') traffic.clicks = counted as Measured<Counted<ClickRow>>
     else traffic.pageViews = counted as Measured<Counted<PageViewRow>>
   }
