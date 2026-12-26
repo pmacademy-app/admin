@@ -60,7 +60,8 @@ describe('email results', () => {
     const db = new CommsDb({
       email_queue: [email(1, 'a', daysAgo(20)), email(2, 'a', daysAgo(5)), email(3, 'old', daysAgo(20))],
       email_visits: [{ email_queue_id: uuid(2), signed_in_at: null, first_visit_at: daysAgo(4) }],
-      page_views: [{ view_date: '2026-12-10' }],
+      // The earlier imported day must not move the start of click tracking.
+      page_views: [{ view_date: '2026-08-12', source: 'google_analytics' }, { view_date: '2026-12-10', source: 'direct' }],
       xp_events: [xp(1, daysAgo(19))],
     })
     const results = await run(db)

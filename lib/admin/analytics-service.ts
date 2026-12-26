@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '../supabase'
 import { fetchCurriculumData } from '../lesson-loader'
 import { computeTrend, mergeSeries, resolveRange } from './dashboard-aggregation'
+import { loadTraffic, type TrafficTab } from './traffic-service'
 import { LEVEL_LABELS, buildLevelDistribution, computeModuleCompletionPct } from './analytics-aggregation'
 import {
   fetchActiveUsers,
@@ -15,7 +16,7 @@ import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
 import { readCount } from './count-rows'
 import { loadLearnerStates } from './learner-states'
-import { loadLessonStops, loadPageViews, loadWeeklyTotals } from './measurement'
+import { loadLessonStops, loadWeeklyTotals } from './measurement'
 import { loadSignupSources } from './signup-sources'
 import { getOrderedModuleSlugs } from './curriculum-aggregation'
 import { CURRICULUM_MODULE_META } from './curriculum-meta'
@@ -229,6 +230,7 @@ export function normalizeAnalyticsRange(
   to?: string | null
 ): AnalyticsRangeInput {
   const fallback: AnalyticsRangeInput = { rangeKey: '30d', from: null, to: null }
+  if (rangeKey === 'all') return { rangeKey, from: null, to: null }
   if (!rangeKey || !ANALYTICS_RANGE_KEYS.has(rangeKey)) return fallback
   if (rangeKey !== 'custom') return { rangeKey: rangeKey as AdminDateRangeKey, from: null, to: null }
   if (typeof from !== 'string' || typeof to !== 'string' || !DATE_KEY_RE.test(from) || !DATE_KEY_RE.test(to)) {
@@ -265,6 +267,8 @@ export function reviveAnalyticsWorkspaceData(data: AdminAnalyticsWorkspaceData):
   return { ...data, range: { ...data.range, start: new Date(data.range.start), end: new Date(data.range.end) } }
 }
 
+const isTrafficTab = (tab: AdminAnalyticsTab): tab is TrafficTab => tab === 'page-views' || tab === 'journey' || tab === 'clicks'
+
 export class AnalyticsService {
   /**
    * Returns the analytics workspace, cached for 90s under the `admin-analytics` tag. A
@@ -284,8 +288,11 @@ export class AnalyticsService {
     to?: string | null
     tab?: AdminAnalyticsTab
   }): Promise<AdminAnalyticsWorkspaceData> {
-    const { rangeKey, from, to } = normalizeAnalyticsRange(params?.rangeKey, params?.from, params?.to)
+    const asked = normalizeAnalyticsRange(params?.rangeKey, params?.from, params?.to)
     const tab = params?.tab || 'overview'
+    const { from, to } = asked
+    // Only the traffic tabs can show all time.
+    const rangeKey = asked.rangeKey === 'all' && !isTrafficTab(tab) ? '30d' : asked.rangeKey
     const compute = () => this.computeWorkspaceData({ rangeKey, from, to, tab })
     const rangeParts = rangeKey === 'custom' ? [rangeKey, from ?? '', to ?? ''] : [rangeKey]
 
@@ -296,7 +303,7 @@ export class AnalyticsService {
           if (data.failed) throw new UncachedAnalyticsFailure(data)
           return data
         },
-        ['admin-analytics', ...rangeParts, tab === 'growth' || tab === 'learners' || tab === 'learning' ? tab : 'base'],
+        ['admin-analytics', ...rangeParts, tab === 'growth' || tab === 'learners' || tab === 'learning' || isTrafficTab(tab) ? tab : 'base'],
         { revalidate: ANALYTICS_CACHE_SECONDS, tags: [ADMIN_CACHE_TAGS.analytics] }
       )
       return { ...reviveAnalyticsWorkspaceData(await cached()), tab }
@@ -330,6 +337,11 @@ export class AnalyticsService {
 
     try {
       const supabase = createServiceRoleClient()
+      if (isTrafficTab(tab)) {
+        const loaded = await loadTraffic(supabase, tab, range)
+        const empty = this.getFallbackWorkspaceData(loaded.range, tab)
+        return { ...empty, failed: undefined, traffic: loaded.traffic }
+      }
       const curriculum = await fetchCurriculumData()
       const lessons = curriculum?.lessons || []
 
@@ -368,7 +380,6 @@ export class AnalyticsService {
         stateWeeks,
         weeklyTotals,
         lessonStops,
-        pageViews,
       ] = await Promise.all([
         // #1 Streaks, total users, public portfolios
         fetchUserStats(supabase),
@@ -402,7 +413,6 @@ export class AnalyticsService {
         tab === 'learners' ? loadLearnerStates(supabase) : Promise.resolve(undefined),
         tab === 'learners' || tab === 'learning' ? orNull(loadWeeklyTotals(supabase, 'learning')) : undefined,
         tab === 'learning' ? orNull(loadLessonStops(supabase, new Map(lessons.map((l) => [l.id, l.title])))) : undefined,
-        tab === 'growth' ? orNull(loadPageViews(supabase, range)) : undefined,
       ])
 
       const badgesAwarded = badgesAwardedRes.error ? null : badgesAwardedRes.count
@@ -422,8 +432,7 @@ export class AnalyticsService {
         signupSources === null ||
         stateWeeks === null ||
         weeklyTotals === null ||
-        lessonStops === null ||
-        pageViews === null
+        lessonStops === null
 
       // ── Process Learner Demographics ─────────────────────────────────────────
       const totalUsersCount = userStats?.total ?? 0
@@ -525,7 +534,7 @@ export class AnalyticsService {
         learning,
         engagement,
         outcomes,
-        ...(growth ? { growth: { ...growth, signupSources, pageViews } } : {}),
+        ...(growth ? { growth: { ...growth, signupSources } } : {}),
         ...(failed ? { failed: true } : {}),
       }
     } catch (err) {

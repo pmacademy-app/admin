@@ -2,18 +2,21 @@
 
 import React, { useOptimistic } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
-import { Award, BookOpen, Download, LayoutDashboard, TrendingUp, Users, Zap } from 'lucide-react'
+import { Award, BookOpen, Download, Eye, LayoutDashboard, MousePointerClick, Route, TrendingUp, Users, Zap } from 'lucide-react'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminLoadWarning } from '@/components/admin/ui/AdminLoadWarning'
 import { AdminPageHeader } from '@/components/admin/ui/AdminPageHeader'
 import { AdminRangeSelector } from '@/components/admin/ui/AdminRangeSelector'
 import { AdminLinkTabs } from '@/components/admin/ui/AdminTabs'
+import { AnalyticsClicksTab } from '@/components/admin/analytics/AnalyticsClicksTab'
+import { AnalyticsJourneyTab } from '@/components/admin/analytics/AnalyticsJourneyTab'
+import { AnalyticsPageViewsTab } from '@/components/admin/analytics/AnalyticsPageViewsTab'
 import { AnalyticsGrowthTab } from '@/components/admin/analytics/AnalyticsGrowthTab'
 import { AnalyticsLearnersTab } from '@/components/admin/analytics/AnalyticsLearnersTab'
 import { AnalyticsLearningTab } from '@/components/admin/analytics/AnalyticsLearningTab'
 import { AnalyticsOverviewTab } from '@/components/admin/analytics/AnalyticsOverviewTab'
-import { keyNumbersCsv } from '@/components/admin/analytics/key-numbers-csv'
+import { downloadCsvText, keyNumbersCsv } from '@/components/admin/analytics/key-numbers-csv'
 import { nothingLoaded, tabContext } from '@/components/admin/analytics/tab-data'
 import {
   AnalyticsEngagementTabLazy as AnalyticsEngagementTab,
@@ -24,6 +27,9 @@ import { cn } from '@/lib/utils'
 
 const TABS: Array<{ id: AdminAnalyticsTab; label: string; icon: React.ReactElement }> = [
   { id: 'overview', label: 'Overview', icon: <LayoutDashboard /> },
+  { id: 'page-views', label: 'Page views', icon: <Eye /> },
+  { id: 'journey', label: 'Journey', icon: <Route /> },
+  { id: 'clicks', label: 'Clicks', icon: <MousePointerClick /> },
   { id: 'learners', label: 'Learners', icon: <Users /> },
   { id: 'learning', label: 'Learning', icon: <BookOpen /> },
   { id: 'engagement', label: 'XP and habits', icon: <Zap /> },
@@ -33,18 +39,21 @@ const TABS: Array<{ id: AdminAnalyticsTab; label: string; icon: React.ReactEleme
 
 function downloadKeyNumbers(data: AdminAnalyticsWorkspaceData) {
   const { name, content } = keyNumbersCsv(data)
-  // The byte order mark tells Excel the file is UTF-8.
-  const address = URL.createObjectURL(new Blob([`\uFEFF${content}`], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = address
-  link.download = name
-  link.click()
-  URL.revokeObjectURL(address)
+  downloadCsvText(name, content)
 }
+
+/** These read their own tables, can show all time, and have their own downloads. */
+const TRAFFIC_TABS: ReadonlySet<AdminAnalyticsTab> = new Set(['page-views', 'journey', 'clicks'])
 
 function TabContent({ tab, data }: { tab: AdminAnalyticsTab; data: AdminAnalyticsWorkspaceData }) {
   const context = tabContext(data)
   switch (tab) {
+    case 'page-views':
+      return <AnalyticsPageViewsTab traffic={data.traffic} />
+    case 'journey':
+      return <AnalyticsJourneyTab traffic={data.traffic} />
+    case 'clicks':
+      return <AnalyticsClicksTab traffic={data.traffic} />
     case 'overview':
       return <AnalyticsOverviewTab data={data.overview} {...context} />
     case 'learners':
@@ -70,8 +79,12 @@ export function AnalyticsWorkspace({ data }: { data: AdminAnalyticsWorkspaceData
   const tabs = TABS.map((tab) => {
     const params = new URLSearchParams(searchParams.toString())
     params.set('tab', tab.id)
+    if (!TRAFFIC_TABS.has(tab.id) && params.get('range') === 'all') params.delete('range')
     return { ...tab, href: `${pathname}?${params}` }
   })
+
+  // These tabs load nothing for the others, so until the next one arrives the loaded one stays.
+  const shown = data.traffic || TRAFFIC_TABS.has(current) ? data.tab : current
 
   return (
     <div className="space-y-6">
@@ -81,8 +94,8 @@ export function AnalyticsWorkspace({ data }: { data: AdminAnalyticsWorkspaceData
         icon={TrendingUp}
         actions={
           <>
-            <AdminRangeSelector />
-            {!nothingLoaded(data) && (
+            <AdminRangeSelector allTime={TRAFFIC_TABS.has(current)} />
+            {!nothingLoaded(data) && !TRAFFIC_TABS.has(shown) && (
               <AdminButton icon={Download} onClick={() => downloadKeyNumbers(data)}>
                 {/* On a phone the range needs the row, so only the icon shows. */}
                 <span className="max-sm:sr-only">Export key numbers</span>
@@ -102,7 +115,7 @@ export function AnalyticsWorkspace({ data }: { data: AdminAnalyticsWorkspaceData
         ) : (
           <>
             {data.failed && <AdminLoadWarning message="Some numbers could not be loaded. They are marked as unavailable." />}
-            <TabContent tab={current} data={data} />
+            <TabContent tab={shown} data={data} />
           </>
         )}
       </div>

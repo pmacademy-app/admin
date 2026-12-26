@@ -62,7 +62,7 @@ function CustomRange({
 }
 
 /** The period a page's numbers cover, kept in the URL as `range`, `from` and `to`. */
-export function AdminRangeSelector() {
+export function AdminRangeSelector({ allTime = false }: { allTime?: boolean }) {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -95,9 +95,9 @@ export function AdminRangeSelector() {
       <div
         role="group"
         aria-label="Date range"
-        className="flex items-center gap-0.5 rounded-lg border border-admin-border-strong bg-admin-surface p-0.5 max-sm:w-full"
+        className="flex items-center gap-0.5 rounded-lg border border-admin-border-strong bg-admin-surface p-0.5 max-sm:w-full max-sm:flex-wrap"
       >
-        {PRESETS.map(({ key, label }) => {
+        {[...PRESETS, ...(allTime ? [{ key: 'all' as const, label: 'All time' }] : [])].map(({ key, label }) => {
           const isSelected = !choosingDates && selected === key
           return (
             <button

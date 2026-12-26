@@ -11,9 +11,7 @@ type Client = ReturnType<typeof createServiceRoleClient>
 
 export type Measured<T> = T | 'missing'
 
-const DAY_MS = 86_400_000
 const STOP_DAYS = 30
-const TOP_PAGES = 100
 
 /** Every row, or 'missing' when the table does not exist. Other failures throw. */
 export async function optionalRows<T>(build: (from: number, to: number) => unknown): Promise<Measured<T[]>> {
@@ -124,84 +122,4 @@ export interface PageViewRow {
   source: string
   views: number
   landings: number
-}
-
-export interface ViewCount {
-  name: string
-  views: number
-  landings: number
-}
-
-export interface PageViews {
-  total: ViewCount
-  daily: Array<{ date: string; label: string; views: number; landings: number; inProgress: boolean }>
-  pages: ViewCount[]
-  groups: ViewCount[]
-  /** Visits that started from each source. */
-  sources: ViewCount[]
-}
-
-const GROUPS = ['Blog', 'Curriculum and lessons', 'Glossary', 'Frameworks', 'Home', 'Other'] as const
-
-function groupOf(path: string): (typeof GROUPS)[number] {
-  if (path === '/') return 'Home'
-  const section = path.split('/')[1]
-  if (section === 'blog') return 'Blog'
-  if (section === 'curriculum' || section === 'lessons') return 'Curriculum and lessons'
-  if (section === 'glossary') return 'Glossary'
-  return section === 'frameworks' ? 'Frameworks' : 'Other'
-}
-
-export function summarizePageViews(rows: readonly PageViewRow[], fromKey: string, toKey: string, todayKey: string): PageViews {
-  const count = (map: Map<string, ViewCount>, name: string, row: PageViewRow) => {
-    const entry = map.get(name) ?? { name, views: 0, landings: 0 }
-    entry.views += row.views
-    entry.landings += row.landings
-    map.set(name, entry)
-  }
-  const [all, days, pages, groups, sources] = Array.from({ length: 5 }, () => new Map<string, ViewCount>())
-  for (const row of rows) {
-    count(all, 'all', row)
-    count(days, row.view_date, row)
-    count(pages, row.path, row)
-    count(groups, groupOf(row.path), row)
-    if (row.landings > 0) count(sources, row.source, row)
-  }
-  const daily: PageViews['daily'] = []
-  // A day before the first one counted is unknown, not zero.
-  const firstKey = [...days.keys()].sort()[0] ?? fromKey
-  for (let at = Date.parse(firstKey); at <= Date.parse(toKey); at += DAY_MS) {
-    const date = new Date(at).toISOString().slice(0, 10)
-    const day = days.get(date)
-    daily.push({ date, label: date, views: day?.views ?? 0, landings: day?.landings ?? 0, inProgress: date === todayKey })
-  }
-  const byViews = (a: ViewCount, b: ViewCount) => b.views - a.views || a.name.localeCompare(b.name)
-  return {
-    total: all.get('all') ?? { name: 'all', views: 0, landings: 0 },
-    daily,
-    pages: [...pages.values()].sort(byViews).slice(0, TOP_PAGES),
-    groups: GROUPS.map((name) => groups.get(name) ?? { name, views: 0, landings: 0 }),
-    sources: [...sources.values()].sort((a, b) => b.landings - a.landings || a.name.localeCompare(b.name)),
-  }
-}
-
-export async function loadPageViews(
-  supabase: Client,
-  range: { start: Date; end: Date; timeZone: string },
-  now = new Date()
-): Promise<Measured<PageViews>> {
-  const fromKey = toDateKey(range.start, range.timeZone)
-  const toKey = toDateKey(range.end, range.timeZone)
-  const rows = await optionalRows<PageViewRow>((from, to) =>
-    supabase
-      .from('page_views')
-      .select('view_date, path, source, views, landings')
-      .gte('view_date', fromKey)
-      .lte('view_date', toKey)
-      .order('view_date')
-      .order('path')
-      .order('source')
-      .range(from, to)
-  )
-  return rows === 'missing' ? rows : summarizePageViews(rows, fromKey, toKey, toDateKey(now, range.timeZone))
 }

@@ -35,7 +35,9 @@ interface AdminDashboardPageProps {
  */
 export default async function AdminDashboardPage({ searchParams }: AdminDashboardPageProps) {
   const params = await searchParams
-  const rangeKey = ((typeof params.range === 'string' && params.range) || '30d') as AdminDateRangeKey
+  // 'all' belongs to three Analytics tabs; here it would load 30 days under the wrong name.
+  const asked = typeof params.range === 'string' && params.range !== 'all' ? params.range : ''
+  const rangeKey = (asked || '30d') as AdminDateRangeKey
   const from = typeof params.from === 'string' ? params.from : null
   const to = typeof params.to === 'string' ? params.to : null
   const range = { rangeKey, from, to }

@@ -109,6 +109,30 @@ export type Database = {
           },
         ]
       }
+      click_counts: {
+        Row: {
+          click_date: string
+          clicks: number
+          kind: string
+          path: string
+          target: string
+        }
+        Insert: {
+          click_date: string
+          clicks?: number
+          kind: string
+          path: string
+          target: string
+        }
+        Update: {
+          click_date?: string
+          clicks?: number
+          kind?: string
+          path?: string
+          target?: string
+        }
+        Relationships: []
+      }
       page_views: {
         Row: {
           landings: number
@@ -1831,6 +1855,9 @@ export type Database = {
       }
       users: {
         Row: {
+          tour_at: string | null
+          tour_status: string | null
+          tour_step: number | null
           age_confirmed_at: string | null
           age_confirmed_minimum: number | null
           auth_provider: string
@@ -1874,6 +1901,9 @@ export type Database = {
           weekly_goal_lessons: number | null
         }
         Insert: {
+          tour_at?: string | null
+          tour_status?: string | null
+          tour_step?: number | null
           age_confirmed_at?: string | null
           age_confirmed_minimum?: number | null
           auth_provider?: string
@@ -1917,6 +1947,9 @@ export type Database = {
           weekly_goal_lessons?: number | null
         }
         Update: {
+          tour_at?: string | null
+          tour_status?: string | null
+          tour_step?: number | null
           age_confirmed_at?: string | null
           age_confirmed_minimum?: number | null
           auth_provider?: string
