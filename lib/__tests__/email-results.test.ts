@@ -27,9 +27,45 @@ describe('email results', () => {
       // 1 came back on the last moment, 2 in the same sitting and one moment too late, 3 cannot be judged yet.
       xp_events: [xp(1, daysAgo(0)), xp(2, daysAgo(7, 1)), xp(3, daysAgo(1)), { ...xp(2, daysAgo(10, 1_800_000)), id: uuid(4) }],
     })
+    db.fail('email_visits', 'select', { code: 'PGRST205', message: 'Could not find the table' })
     expect((await run(db)).get('a')).toEqual({
-      delivered: 3, failed: 1, clicked: null, unsubscribed: 0, judged: 2, cameBack: 1,
+      delivered: 3, failed: 1, tracked: 0, trackedJudged: 0, clicked: null, unsubscribed: 0, judged: 2, cameBack: 1,
+      judged14: 0, studiedSecondWeek: 0, signedIn: null, neverSignedIn: null, signedInNoStudy: null,
+      cameBackWithoutClick: null,
     })
+  })
+
+  it('splits clicked, signed in and studied, and ignores XP that is not study', async () => {
+    const visit = (n: number, signed_in_at: string | null) => ({ email_queue_id: uuid(n), signed_in_at, first_visit_at: daysAgo(19) })
+    const db = new CommsDb({
+      email_queue: [1, 2, 3, 4, 5].map((n) => email(n, 'a', daysAgo(20))),
+      email_visits: [visit(1, daysAgo(19)), visit(2, null), visit(3, daysAgo(19))],
+      page_views: [{ view_date: '2026-11-01' }],
+      email_delivery_events: [{ id: uuid(1), event_type: 'email.clicked', email_queue_id: uuid(4), occurred_at: daysAgo(19) }],
+      // 1 studied in both weeks, 3 only got a referral reward, 5 studied without a click.
+      xp_events: [
+        xp(1, daysAgo(19)),
+        { ...xp(1, daysAgo(10)), id: uuid(7) },
+        { ...xp(3, daysAgo(19)), source_type: 'referral' },
+        xp(5, daysAgo(19)),
+      ],
+    })
+    expect((await run(db)).get('a')).toMatchObject({
+      delivered: 5, clicked: 4, signedIn: 2, neverSignedIn: 1, signedInNoStudy: 1, cameBack: 2,
+      cameBackWithoutClick: 1, judged14: 5, studiedSecondWeek: 1,
+    })
+  })
+
+  it('leaves emails from before visits were recorded out of the clicks', async () => {
+    const db = new CommsDb({
+      email_queue: [email(1, 'a', daysAgo(20)), email(2, 'a', daysAgo(5)), email(3, 'old', daysAgo(20))],
+      email_visits: [{ email_queue_id: uuid(2), signed_in_at: null, first_visit_at: daysAgo(4) }],
+      page_views: [{ view_date: '2026-12-10' }],
+      xp_events: [xp(1, daysAgo(19))],
+    })
+    const results = await run(db)
+    expect(results.get('a')).toMatchObject({ delivered: 2, tracked: 1, trackedJudged: 1, clicked: 1, neverSignedIn: 1, cameBack: 1, cameBackWithoutClick: 0 })
+    expect(results.get('old')).toMatchObject({ delivered: 1, tracked: 0, clicked: 0 })
   })
 
   it('counts clicks per email once, and 0 rather than unknown when tracking works', async () => {

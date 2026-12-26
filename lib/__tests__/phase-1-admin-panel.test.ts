@@ -109,6 +109,7 @@ describe('Phase 1 Admin Panel — lifecycle metrics data sources', () => {
         email('learning.daily_reminder', 'delivered', 4),
       ],
     })
+    db.fail('email_visits', 'select', { code: 'PGRST205', message: 'Could not find the table' })
     vi.spyOn(supabaseModule, 'createServiceRoleClient').mockReturnValue(db as never)
 
     const metrics = await CommunicationsService.getLifecycleMetrics()

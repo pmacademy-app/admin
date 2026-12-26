@@ -15,6 +15,7 @@ import { ADMIN_CACHE_TAGS } from './cache-tags'
 import { cacheWithMaxAge } from './bounded-cache'
 import { readCount } from './count-rows'
 import { loadLearnerStates } from './learner-states'
+import { loadLessonStops, loadPageViews, loadWeeklyTotals } from './measurement'
 import { loadSignupSources } from './signup-sources'
 import { getOrderedModuleSlugs } from './curriculum-aggregation'
 import { CURRICULUM_MODULE_META } from './curriculum-meta'
@@ -165,6 +166,13 @@ export async function fetchGrowthData(
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+/** A measurement that could not be read is null: shown as unknown, the rest still loads. */
+const orNull = <T>(read: Promise<T>): Promise<T | null> =>
+  read.catch((err) => {
+    console.error('[AnalyticsService] measurement read failed:', err)
+    return null
+  })
+
 /**
  * People with XP in the last day, week and month up to now, whatever the range (DAU, WAU, MAU).
  * Null when one of them could not be read.
@@ -263,8 +271,8 @@ export class AnalyticsService {
    * result with `failed: true` is never cached, and a stale entry is recomputed before it
    * is returned (see ./bounded-cache).
    *
-   * The key is the normalized range plus the tab for growth and learners: only those two
-   * change what is computed, so the other four share one entry. The `tab` echoed in the
+   * The key is the normalized range plus the tab for growth, learners and learning: only those
+   * three change what is computed, so the others share one entry. The `tab` echoed in the
    * payload is set after the cache read, so it is always the tab that was asked for.
    *
    * The cached function uses the service-role client only; it must never read request
@@ -288,7 +296,7 @@ export class AnalyticsService {
           if (data.failed) throw new UncachedAnalyticsFailure(data)
           return data
         },
-        ['admin-analytics', ...rangeParts, tab === 'growth' || tab === 'learners' ? tab : 'base'],
+        ['admin-analytics', ...rangeParts, tab === 'growth' || tab === 'learners' || tab === 'learning' ? tab : 'base'],
         { revalidate: ANALYTICS_CACHE_SECONDS, tags: [ADMIN_CACHE_TAGS.analytics] }
       )
       return { ...reviveAnalyticsWorkspaceData(await cached()), tab }
@@ -358,6 +366,9 @@ export class AnalyticsService {
         growth,
         signupSources,
         stateWeeks,
+        weeklyTotals,
+        lessonStops,
+        pageViews,
       ] = await Promise.all([
         // #1 Streaks, total users, public portfolios
         fetchUserStats(supabase),
@@ -389,6 +400,9 @@ export class AnalyticsService {
         tab === 'growth' ? fetchGrowthData(supabase, rangeStartIso, rangeEndIso) : Promise.resolve(undefined),
         tab === 'growth' ? loadSignupSources(supabase, rangeStartIso, rangeEndIso) : Promise.resolve(undefined),
         tab === 'learners' ? loadLearnerStates(supabase) : Promise.resolve(undefined),
+        tab === 'learners' || tab === 'learning' ? orNull(loadWeeklyTotals(supabase, 'learning')) : undefined,
+        tab === 'learning' ? orNull(loadLessonStops(supabase, new Map(lessons.map((l) => [l.id, l.title])))) : undefined,
+        tab === 'growth' ? orNull(loadPageViews(supabase, range)) : undefined,
       ])
 
       const badgesAwarded = badgesAwardedRes.error ? null : badgesAwardedRes.count
@@ -406,7 +420,10 @@ export class AnalyticsService {
         badgesAwarded === null ||
         Boolean(growth?.failed) ||
         signupSources === null ||
-        stateWeeks === null
+        stateWeeks === null ||
+        weeklyTotals === null ||
+        lessonStops === null ||
+        pageViews === null
 
       // ── Process Learner Demographics ─────────────────────────────────────────
       const totalUsersCount = userStats?.total ?? 0
@@ -426,6 +443,7 @@ export class AnalyticsService {
         streakDistribution,
         growthSeries: consolidatedSeries,
         ...(stateWeeks !== undefined ? { stateWeeks } : {}),
+        ...(tab === 'learners' ? { weeklyTotals } : {}),
       }
 
       // ── Process Learning Deep Analytics ──────────────────────────────────────
@@ -444,6 +462,7 @@ export class AnalyticsService {
         quizStats: answers.quizStats,
         moduleDropOffs,
         learningSeries: consolidatedSeries,
+        ...(tab === 'learning' ? { weeklyTotals, lessonStops } : {}),
       }
 
       // ── Process Engagement Analytics ─────────────────────────────────────────
@@ -506,7 +525,7 @@ export class AnalyticsService {
         learning,
         engagement,
         outcomes,
-        ...(growth ? { growth: { ...growth, signupSources } } : {}),
+        ...(growth ? { growth: { ...growth, signupSources, pageViews } } : {}),
         ...(failed ? { failed: true } : {}),
       }
     } catch (err) {

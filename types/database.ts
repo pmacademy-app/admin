@@ -39,6 +39,121 @@ export type Database = {
   }
   public: {
     Tables: {
+      email_visits: {
+        Row: {
+          already_signed_in: boolean
+          email_queue_id: string
+          first_visit_at: string
+          signed_in_at: string | null
+          template_key: string
+          user_id: string | null
+        }
+        Insert: {
+          already_signed_in?: boolean
+          email_queue_id: string
+          first_visit_at?: string
+          signed_in_at?: string | null
+          template_key: string
+          user_id?: string | null
+        }
+        Update: {
+          already_signed_in?: boolean
+          email_queue_id?: string
+          first_visit_at?: string
+          signed_in_at?: string | null
+          template_key?: string
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "email_visits_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      lesson_study: {
+        Row: {
+          active_seconds: number
+          id: string
+          lesson_id: string
+          stage: number
+          study_date: string
+          user_id: string
+        }
+        Insert: {
+          active_seconds?: number
+          id?: string
+          lesson_id: string
+          stage?: number
+          study_date: string
+          user_id: string
+        }
+        Update: {
+          active_seconds?: number
+          id?: string
+          lesson_id?: string
+          stage?: number
+          study_date?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lesson_study_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      page_views: {
+        Row: {
+          landings: number
+          path: string
+          source: string
+          view_date: string
+          views: number
+        }
+        Insert: {
+          landings?: number
+          path: string
+          source: string
+          view_date: string
+          views?: number
+        }
+        Update: {
+          landings?: number
+          path?: string
+          source?: string
+          view_date?: string
+          views?: number
+        }
+        Relationships: []
+      }
+      weekly_totals: {
+        Row: {
+          name: string
+          totals: Json
+          updated_at: string
+          week_start: string
+        }
+        Insert: {
+          name: string
+          totals: Json
+          updated_at?: string
+          week_start: string
+        }
+        Update: {
+          name?: string
+          totals?: Json
+          updated_at?: string
+          week_start?: string
+        }
+        Relationships: []
+      }
       email_broadcasts: {
         Row: {
           batch_size: number

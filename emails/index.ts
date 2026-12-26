@@ -34,6 +34,12 @@ const followUp = (sequence: string, subjectLine: string): TemplateEntry => ({
   derive: () => ({ sequence }),
 })
 
+/** A weekly email, whose subject is made from its own content. */
+const weekly = (sequence: string, subject: (variables: Record<string, unknown>) => string): TemplateEntry => ({
+  ...followUp(sequence, '{{weeklySubject}}'),
+  derive: (variables) => ({ sequence, weeklySubject: subject(variables) }),
+})
+
 export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   // Critical Auth (Always On - Direct / Hook)
   'auth.verify_email': {
@@ -161,13 +167,24 @@ export const EMAIL_TEMPLATE_MAP: Record<string, TemplateEntry> = {
   'lifecycle.capstone_changes': followUp('lifecycle.capstone_changes', 'Your capstone review asks for changes'),
   'lifecycle.next_module': followUp('lifecycle.next_module', 'Your next module is ready'),
   'lifecycle.certificate_followup': followUp('lifecycle.certificate_followup', 'Add your certificate to LinkedIn'),
-  'lifecycle.weekly_digest': {
-    ...followUp('lifecycle.weekly_digest', '{{newestPostTitle}}'),
-    derive: ({ posts }) => ({
-      sequence: 'lifecycle.weekly_digest',
-      newestPostTitle: (Array.isArray(posts) && posts[0]?.title) || `This week on ${BRAND.shortName}`,
-    }),
-  },
+  'lifecycle.weekly_digest': weekly('lifecycle.weekly_digest', ({ posts }) =>
+    (Array.isArray(posts) && posts[0]?.title) || `This week on ${BRAND.shortName}`),
+  'lifecycle.weekly_next_lesson': weekly('lifecycle.weekly_next_lesson', ({ lessonTitle }) =>
+    lessonTitle ? `Your next lesson: ${lessonTitle}` : 'Your next lesson is ready'),
+  'lifecycle.weekly_interview_question': weekly('lifecycle.weekly_interview_question', ({ lessonTitle }) =>
+    lessonTitle ? `An interview question on ${lessonTitle}` : 'One interview question for you'),
+  'lifecycle.weekly_where_you_stopped': weekly('lifecycle.weekly_where_you_stopped', ({ lessonTitle }) =>
+    lessonTitle ? `Next up for you: ${lessonTitle}` : 'Where you stopped'),
+  'lifecycle.weekly_capstone_brief': weekly('lifecycle.weekly_capstone_brief', ({ capstoneTitle }) =>
+    capstoneTitle ? `A capstone brief: ${capstoneTitle}` : 'A capstone brief to read'),
+  'lifecycle.weekly_finished_work': weekly('lifecycle.weekly_finished_work', ({ moduleTitle }) =>
+    moduleTitle ? `A finished ${moduleTitle} capstone to read` : 'A finished capstone to read'),
+  'lifecycle.weekly_framework': weekly('lifecycle.weekly_framework', ({ frameworkTitle }) =>
+    frameworkTitle ? `One framework: ${frameworkTitle}` : 'One framework to keep'),
+  'lifecycle.weekly_quiz_question': weekly('lifecycle.weekly_quiz_question', ({ lessonTitle }) =>
+    lessonTitle ? `Quiz question: ${lessonTitle}` : 'One quiz question for you'),
+  'lifecycle.weekly_whats_new': weekly('lifecycle.weekly_whats_new', () => `What is new on ${BRAND.shortName}`),
+  'lifecycle.weekly_keep_writing': weekly('lifecycle.weekly_keep_writing', () => 'Should we keep writing?'),
 
   'marketing.campaign': {
     component: CampaignEmail as unknown as React.ComponentType<Record<string, unknown>>,

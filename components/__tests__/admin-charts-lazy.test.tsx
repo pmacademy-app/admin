@@ -40,6 +40,7 @@ function stub(name: string) {
   return StubChart
 }
 
+vi.mock('@/components/admin/dashboard/TimeSeriesChart', () => ({ TimeSeriesChart: stub('series-chart') }))
 vi.mock('@/components/admin/dashboard/AdminLearnerActivityChart', () => ({
   AdminLearnerActivityChart: stub('learner-chart'),
 }))
@@ -62,6 +63,7 @@ import {
   AdminLearningActivityChartLazy,
   AnalyticsEngagementTabLazy,
   AnalyticsOutcomesTabLazy,
+  TimeSeriesChartLazy,
 } from '@/components/admin/ui/charts-lazy'
 
 type AnyComponent = React.ComponentType<Record<string, unknown>>
@@ -77,6 +79,7 @@ const cases: Array<[string, AnyComponent, string, Record<string, unknown>]> = [
   ],
   ['AnalyticsEngagementTabLazy', AnalyticsEngagementTabLazy as unknown as AnyComponent, 'engagement-tab', { data: {} }],
   ['AnalyticsOutcomesTabLazy', AnalyticsOutcomesTabLazy as unknown as AnyComponent, 'outcomes-tab', { data: {} }],
+  ['TimeSeriesChartLazy', TimeSeriesChartLazy as unknown as AnyComponent, 'series-chart', { points: [] }],
 ]
 
 let root: Root | null = null
@@ -112,7 +115,7 @@ afterEach(() => {
 
 describe('admin charts-lazy wrappers (Admin R6 B2)', () => {
   it('declares every wrapper client-only with a loading skeleton', () => {
-    expect(dynamicCalls).toHaveLength(5)
+    expect(dynamicCalls).toHaveLength(6)
     for (const call of dynamicCalls) {
       expect(call.ssr).toBe(false)
       expect(call.hasLoading).toBe(true)

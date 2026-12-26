@@ -83,7 +83,7 @@ describe('AnalyticsService.getAnalyticsWorkspaceData cache', () => {
       rangeKey: 'custom',
       from: '2026-09-01',
       to: '2026-09-30',
-      tab: 'learning',
+      tab: 'engagement',
     })
     expect(ANALYTICS_CACHE_SECONDS).toBe(90)
     expect(cacheState.calls).toHaveLength(1)
@@ -121,7 +121,7 @@ describe('AnalyticsService.getAnalyticsWorkspaceData cache', () => {
   })
 
   it('shares one entry across the tabs without data of their own and still echoes the requested tab', async () => {
-    const tabs = ['overview', 'learning', 'engagement', 'outcomes'] as const
+    const tabs = ['overview', 'engagement', 'outcomes'] as const
     for (const tab of tabs) {
       const data = await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '30d', tab })
       expect(data.tab).toBe(tab)
@@ -129,7 +129,7 @@ describe('AnalyticsService.getAnalyticsWorkspaceData cache', () => {
     expect(compute).toHaveBeenCalledTimes(1)
     expect(cacheState.store.size).toBe(1)
 
-    // Growth and learners carry extra data, so each has its own entry and its own tab echo.
+    // Growth, learners and learning carry extra data, so each has its own entry and its own tab echo.
     expect((await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '30d', tab: 'growth' })).tab).toBe('growth')
     expect(compute).toHaveBeenCalledTimes(2)
     expect((await AnalyticsService.getAnalyticsWorkspaceData({ rangeKey: '30d', tab: 'learners' })).tab).toBe('learners')

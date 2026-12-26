@@ -1,3 +1,5 @@
+import type { WeeklyEmailKey } from '@/lib/growth/weekly-emails'
+
 export type EmailAutomationKey =
   | 'auth.welcome'
   | 'auth.verify_email'
@@ -32,7 +34,8 @@ export type EmailAutomationKey =
   | 'lifecycle.capstone_changes'
   | 'lifecycle.next_module'
   | 'lifecycle.certificate_followup'
-  | 'lifecycle.weekly_digest'
+  // The ten weekly emails to quiet learners
+  | WeeklyEmailKey
   | 'contact.auto_reply'
   | 'marketing.campaign'
   // Internal mail to the site owner, never to a learner

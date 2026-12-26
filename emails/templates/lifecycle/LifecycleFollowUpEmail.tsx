@@ -2,6 +2,7 @@ import React from 'react'
 import { EmailWrapper } from '../../components/EmailWrapper'
 import { Button } from '../../components/Button'
 import { BRAND } from '@/lib/brand'
+import type { WeeklyEmailKey } from '@/lib/growth/weekly-emails'
 
 /** Follow-up lifecycle emails (automation batch 2). Every URL passed in is absolute. */
 export type FollowUpSequence =
@@ -13,7 +14,7 @@ export type FollowUpSequence =
   | 'lifecycle.capstone_changes'
   | 'lifecycle.next_module'
   | 'lifecycle.certificate_followup'
-  | 'lifecycle.weekly_digest'
+  | WeeklyEmailKey
 
 interface Post {
   title: string
@@ -40,6 +41,16 @@ export interface LifecycleFollowUpEmailProps {
   verificationUrl?: string | null
   inviteUrl?: string | null
   testimonialUrl?: string | null
+  question?: string | null
+  options?: string[] | null
+  doneCount?: number | null
+  tagline?: string | null
+  estimatedHours?: string | null
+  workUrl?: string | null
+  frameworkTitle?: string | null
+  whenToUse?: string | null
+  frameworkUrl?: string | null
+  entries?: Post[] | null
 }
 
 interface Content {
@@ -49,6 +60,8 @@ interface Content {
   cta: string
   href: string
   posts?: Post[]
+  /** Lines under the body, such as quiz options. */
+  lines?: string[]
   links?: Array<[string, string]>
 }
 
@@ -63,10 +76,13 @@ function build(props: LifecycleFollowUpEmailProps, appUrl: string): Content {
     return tagged.toString()
   }
   const link = (url: string | null | undefined, fallback: string) => tag(url || `${appUrl}${fallback}`)
-  const posts = (props.posts ?? [])
-    .filter((post) => post?.title && post.url)
-    .slice(0, 3)
-    .map((post) => ({ ...post, url: tag(post.url) }))
+  const cards = (list: Post[] | null | undefined) =>
+    (list ?? [])
+      .filter((post) => post?.title && post.url)
+      .slice(0, 3)
+      .map((post) => ({ ...post, url: tag(post.url) }))
+  const posts = cards(props.posts)
+  const title = props.lessonTitle ? `"${props.lessonTitle}"` : null
   const lesson: Array<[string, string]> = props.lessonUrl
     ? [[props.lessonTitle ? `Lesson to try: ${props.lessonTitle}` : 'A lesson to try', tag(props.lessonUrl)]]
     : []
@@ -150,6 +166,100 @@ function build(props: LifecycleFollowUpEmailProps, appUrl: string): Content {
         posts,
         links: posts.length ? lesson : [],
       }
+    case 'lifecycle.weekly_next_lesson':
+      return {
+        preview: 'One lesson, ready when you are',
+        heading: props.lessonTitle || 'Your next lesson',
+        body: `${title ? `your next lesson is ${title}.` : 'your next lesson is ready.'} It is a good size for one sitting, and your progress is saved.`,
+        cta: 'Open the lesson',
+        href: link(props.lessonUrl, '/dashboard'),
+      }
+    case 'lifecycle.weekly_interview_question':
+      return {
+        preview: props.question || 'One question to think about',
+        heading: 'How would you answer this?',
+        body: `here is one interview question${title ? ` from the lesson ${title}` : ''}. Give it two minutes and say your answer out loud before you read on.`,
+        lines: props.question ? [props.question] : [],
+        cta: 'Read the lesson',
+        href: link(props.lessonUrl, '/academy'),
+      }
+    case 'lifecycle.weekly_where_you_stopped': {
+      const count = props.doneCount ?? 0
+      const so = count > 0 ? `you finished ${count} ${count === 1 ? 'lesson' : 'lessons'}.` : 'you have started your first lessons.'
+      return {
+        preview: props.lessonTitle ? `Next: ${props.lessonTitle}` : 'Your progress is saved',
+        heading: 'Where you stopped',
+        body: `${so} ${title ? `Next is ${title}.` : 'Your next lesson is ready.'}`,
+        cta: 'Carry on from here',
+        href: link(props.lessonUrl, '/dashboard'),
+      }
+    }
+    case 'lifecycle.weekly_capstone_brief':
+      return {
+        preview: props.tagline || 'A real product task to read',
+        heading: props.capstoneTitle || 'A capstone brief',
+        body: `here is one capstone brief. ${props.tagline || ''}${props.estimatedHours ? ` Plan on ${props.estimatedHours}.` : ''} Read it to see how a product task is set up.`,
+        cta: 'Read the brief',
+        href: link(props.capstoneUrl, '/capstones'),
+      }
+    case 'lifecycle.weekly_finished_work':
+      return {
+        preview: 'See how another learner did it',
+        heading: props.moduleTitle ? `A finished ${props.moduleTitle} capstone` : 'A finished capstone',
+        body: 'another learner finished this capstone and made it public. Read it and ask yourself what you would do differently.',
+        cta: 'Read the work',
+        href: link(props.workUrl, '/capstones'),
+      }
+    case 'lifecycle.weekly_framework':
+      return {
+        preview: 'When to use it, in a few lines',
+        heading: props.frameworkTitle || 'One framework',
+        body: 'here is one framework worth keeping.',
+        lines: props.whenToUse ? [props.whenToUse] : [],
+        cta: 'See a worked example',
+        href: link(props.frameworkUrl, '/frameworks'),
+      }
+    case 'lifecycle.weekly_quiz_question':
+      return {
+        preview: props.question || 'Pick your answer first',
+        heading: 'One quiz question',
+        body: `pick your answer first, then check it in the lesson${title ? ` ${title}` : ''}.`,
+        lines: props.question ? [props.question, ...(props.options ?? []).map((option, i) => `${String.fromCharCode(65 + i)}. ${option}`)] : [],
+        cta: 'Check my answer',
+        href: link(props.lessonUrl, '/academy'),
+      }
+    case 'lifecycle.weekly_whats_new': {
+      const entries = cards(props.entries)
+      return {
+        preview: entries[0]?.title ?? 'A short update',
+        heading: 'What is new on Prodily',
+        body: 'here is what is new since you last studied.',
+        cta: 'Take a look',
+        href: entries[0]?.url ?? link(null, '/dashboard'),
+        posts: entries,
+      }
+    }
+    case 'lifecycle.weekly_keep_writing': {
+      // No token, no pace links: the button then opens the settings page.
+      const pace = (value: string) =>
+        props.unsubscribeToken
+          ? tag(`${appUrl}/api/email/pace?token=${encodeURIComponent(props.unsubscribeToken)}&pace=${value}`)
+          : null
+      const keep = pace('weekly')
+      return {
+        preview: 'You choose how often',
+        heading: 'Should we keep writing?',
+        body: 'we send one short email a week while you are away. You choose: keep it weekly, get one every 3 weeks, or stop these. Other emails stay as they are.',
+        cta: keep ? 'Keep sending weekly' : 'Choose in email settings',
+        href: keep ?? link(null, '/settings?tab=notifications'),
+        links: keep
+          ? [
+              ['Send fewer, one every 3 weeks', pace('fewer')!],
+              ['Stop these weekly emails', pace('stopped')!],
+            ]
+          : [],
+      }
+    }
   }
 }
 
@@ -171,6 +281,11 @@ export const LifecycleFollowUpEmail: React.FC<LifecycleFollowUpEmailProps> = (pr
             {post.title}
           </a>
           {post.excerpt ? <><br />{post.excerpt}</> : null}
+        </p>
+      ))}
+      {content.lines?.map((line) => (
+        <p key={line} style={text}>
+          {line}
         </p>
       ))}
       <Button href={content.href}>{content.cta}</Button>

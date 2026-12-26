@@ -10,6 +10,9 @@ interface EmailCopy {
   group: AutomationGroupId
 }
 
+/** The ten weekly emails share one audience: each quiet learner gets one a week, in rotation. */
+const QUIET = 'Learners quiet for 30 days or more, one weekly email a week.'
+
 /** The emails the learner site can send, in plain words. */
 export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
   'auth.verify_email': {
@@ -170,8 +173,53 @@ export const EMAIL_COPY: Record<EmailAutomationKey, EmailCopy> = {
   },
 
   'lifecycle.weekly_digest': {
-    name: 'Weekly email to quiet learners',
-    who: 'Learners who have been quiet for 30 days or more, once a week, in a week with a new blog post and only when there is room. After 8 without a click it goes every 3 weeks.',
+    name: 'Weekly: New Blog Posts',
+    who: `${QUIET} The newest blog posts and one lesson. Only in a week with a new post.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_next_lesson': {
+    name: 'Weekly: Your Next Lesson',
+    who: `${QUIET} Their next unfinished lesson, or lesson 1 if they never started.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_interview_question': {
+    name: 'Weekly: Interview Question',
+    who: `${QUIET} One interview question from a lesson, with a link to the lesson.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_where_you_stopped': {
+    name: 'Weekly: Where You Stopped',
+    who: `${QUIET} How many lessons they finished and what comes next. Only for learners who started a lesson.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_capstone_brief': {
+    name: 'Weekly: Capstone Brief',
+    who: `${QUIET} One capstone brief with its tagline and hours.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_finished_work': {
+    name: 'Weekly: Finished Work',
+    who: `${QUIET} A link to another learner’s public finished capstone. Their name is not in the email.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_framework': {
+    name: 'Weekly: One Framework',
+    who: `${QUIET} One product framework and when to use it.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_quiz_question': {
+    name: 'Weekly: Quiz Question',
+    who: `${QUIET} One quiz question with its options. The answer is in the lesson.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_whats_new': {
+    name: 'Weekly: What Is New',
+    who: `${QUIET} What is new on Prodily since they last studied, for up to 60 days after it ships.`,
+    group: 'digests',
+  },
+  'lifecycle.weekly_keep_writing': {
+    name: 'Weekly: Keep Writing?',
+    who: `${QUIET} Asks whether to keep the weekly email, send fewer or stop.`,
     group: 'digests',
   },
   'marketing.campaign': {

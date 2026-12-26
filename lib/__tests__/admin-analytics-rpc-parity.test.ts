@@ -132,6 +132,8 @@ function tableBuilder(table: string) {
   }
 
   const run = (): Result => {
+    // The measurement tables are not applied here.
+    if (table === 'weekly_totals' || table === 'lesson_study') return { data: null, error: { code: 'PGRST205', message: 'no table' }, count: null } as Result
     const failing = [table, embedded].find((name) => name !== null && state.failTables.has(name))
     if (failing) return { data: null, error: { message: `${failing} unavailable` }, count: null }
     const rows = embedded ? withEmbedded(rowsOf(table), embedded) : rowsOf(table)
@@ -179,6 +181,9 @@ function tableBuilder(table: string) {
     lt(col: string, val: string) {
       record.filters.push(`lt:${col}`)
       preds.push({ col, test: (v) => v != null && asTime(v) < ts(val) })
+      return builder
+    },
+    like() {
       return builder
     },
     order(col: string) {
