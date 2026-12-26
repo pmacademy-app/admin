@@ -3,9 +3,12 @@
  */
 
 import * as React from 'react'
+import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, one, render } from './helpers/dom'
+import { all, button, cleanup, click, one, press, render, type } from './helpers/dom'
 
+const downloadCsv = vi.hoisted(() => vi.fn())
+vi.mock('@/components/admin/analytics/key-numbers-csv', () => ({ downloadCsv }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams('tab=page-views&group=month'),
@@ -21,6 +24,15 @@ afterEach(cleanup)
 
 const text = () => document.body.textContent ?? ''
 const range = { from: '2026-12-01', to: '2026-12-27', today: '2026-12-27' }
+const click_ = (click_date: string, path: string, target: string) => ({ click_date, path, target, kind: 'button', clicks: 1 })
+const view = (view_date: string, source: string) => ({ view_date, path: '/', source, views: 2, landings: 0 })
+
+async function choose(select: HTMLSelectElement, value: string) {
+  await act(async () => {
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
 
 describe('traffic tabs', () => {
   it('shows page views grouped as the address asks, with visits not recorded before 26 Dec', async () => {
@@ -87,5 +99,78 @@ describe('traffic tabs', () => {
   it('says not collected yet while there is no clicks table', async () => {
     await render(<AnalyticsClicksTab traffic={{ ...range, clicks: 'missing' }} />)
     expect(text()).toContain('Not collected yet')
+  })
+
+  it('falls back to all pages when the chosen page has no rows in the new range', async () => {
+    const clicks = (rows: ReturnType<typeof click_>[]) => (
+      <AnalyticsClicksTab traffic={{ ...range, clicks: { firstDay: '2026-12-01', rows } }} />
+    )
+    await render(clicks([click_('2026-12-02', '/a', 'One'), click_('2026-12-02', '/b', 'Two')]))
+    await choose(one<HTMLSelectElement>('select[aria-label="Page"]'), '/a')
+    expect(text()).toContain('1 click.')
+    await render(clicks([click_('2026-12-03', '/b', 'Two')]))
+    expect(one<HTMLSelectElement>('select[aria-label="Page"]').value).toBe('')
+    expect(text()).toContain('1 click.')
+    expect(text()).not.toContain('Where people go next')
+    await click(button('Download CSV'))
+    expect(downloadCsv.mock.lastCall?.[1]).toHaveLength(2)
+  })
+
+  it('shows no totals when a range holds too many click rows', async () => {
+    await render(<AnalyticsClicksTab traffic={{ ...range, clicks: { firstDay: '2026-12-01', rows: [], tooMany: true } }} />)
+    expect(text()).toContain('This range holds too many click rows to add up. Choose a shorter range.')
+    expect(text()).not.toContain('0 clicks')
+    expect(all('table')).toHaveLength(0)
+  })
+
+  it('says in the file and in the period table who counted each row', async () => {
+    await render(
+      <AnalyticsPageViewsTab
+        traffic={{
+          ...range,
+          pageViews: { firstDay: '2026-12-01', rows: [view('2026-12-02', 'google_analytics'), view('2026-12-26', 'direct')] },
+        }}
+      />
+    )
+    await click(button('Download CSV'))
+    const [head, ...rows] = downloadCsv.mock.lastCall?.[1] as string[][]
+    expect(head.at(-1)).toBe('Counted by')
+    expect(rows.map((row) => row.at(-1))).toEqual(['Google Analytics, only visitors who accepted cookies', 'Prodily'])
+    expect(one('table[aria-label="Views by month"]').textContent).toContain('Google Analytics and Prodily')
+  })
+
+  it('says not collected for a range that ends before the first day of data', async () => {
+    const empty = { firstDay: '2026-12-27', rows: [] }
+    await render(<AnalyticsClicksTab traffic={{ ...range, to: '2026-12-20', clicks: empty }} />)
+    expect(text()).toContain('Not collected before 27 Dec 2026')
+    await render(<AnalyticsPageViewsTab traffic={{ ...range, to: '2026-12-20', pageViews: empty }} />)
+    expect(text()).toContain('Not collected before 27 Dec 2026')
+  })
+
+  it('notes a page views range that starts before the first day of data', async () => {
+    await render(<AnalyticsPageViewsTab traffic={{ ...range, pageViews: { firstDay: '2026-12-10', rows: [] } }} />)
+    expect(text()).toContain('Page views were not collected before 10 Dec 2026.')
+  })
+
+  it('goes back to the first page of a table when the search changes', async () => {
+    const rows = Array.from({ length: 60 }, (_, index) => click_('2026-12-02', '/a', `Button ${String(index).padStart(2, '0')}`))
+    await render(<AnalyticsClicksTab traffic={{ ...range, clicks: { firstDay: '2026-12-01', rows } }} />)
+    const table = () => one('table[aria-label="Most clicked"]').textContent
+    await click(one<HTMLButtonElement>('[aria-label="Next page"]'))
+    expect(table()).not.toContain('Button 00')
+    const search = one<HTMLInputElement>('input[type="search"]')
+    await type(search, 'Button')
+    await press(search, 'Enter')
+    expect(table()).toContain('Button 00')
+  })
+
+  it('titles each page views table', async () => {
+    await render(<AnalyticsPageViewsTab traffic={{ ...range, pageViews: { firstDay: '2026-12-01', rows: [] } }} />)
+    expect(all('h3').map((heading) => heading.textContent)).toEqual([
+      'Views by month',
+      'Views by page',
+      'Views by group',
+      'Where visitors came from',
+    ])
   })
 })

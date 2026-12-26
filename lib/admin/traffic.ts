@@ -10,6 +10,9 @@ export const GROUPS: readonly Group[] = ['day', 'week', 'month']
 
 /** Earlier days were imported from Google Analytics, which gave no visits and no sources. */
 export const VISITS_FROM = '2026-12-26'
+/** The first days of our own click counts and of the saved quick tour. */
+export const CLICKS_FROM = '2026-12-27'
+export const TOUR_FROM = '2026-12-27'
 
 export interface ClickRow {
   click_date: string
@@ -50,6 +53,8 @@ export interface JourneyData {
 export interface Counted<Row> {
   firstDay: string | null
   rows: Row[]
+  /** The range holds more rows than are read, so none are sent and nothing can be added up. */
+  tooMany?: boolean
 }
 
 export interface AdminTrafficData {
@@ -126,10 +131,13 @@ export function periodsBetween(from: string, to: string, today: string, group: G
   return periods
 }
 
-/** "+12%" against the period before. Null unless both are whole and there was something before. */
-export function changeFrom(periods: readonly Period[], values: readonly number[], index: number): string | null {
+/**
+ * "+12%" against the period before. Null unless both are whole and there was something before.
+ * `began` is the day counting started: it was only part of a day, so nothing is compared with it.
+ */
+export function changeFrom(periods: readonly Period[], values: readonly number[], index: number, began?: string): string | null {
   const before = values[index - 1]
-  if (index === 0 || periods[index].partial || periods[index - 1].partial || !before) return null
+  if (index === 0 || periods[index].partial || periods[index - 1].partial || periods[index - 1].from === began || !before) return null
   const percent = Math.round(((values[index] - before) / before) * 100)
   return `${percent > 0 ? '+' : ''}${percent}%`
 }
