@@ -9,6 +9,7 @@ import { EMAIL_TEMPLATE_MAP, stripHtmlToPlainText } from '@/emails'
 import { RouteError } from '@/lib/api/with-route'
 import { AUTOMATION_METADATA, EmailAutomationsService } from '@/lib/notifications/automations/service'
 import type { EmailAutomationKey } from '@/lib/notifications/automations/types'
+import { isWeeklyEmail } from '@/lib/growth/weekly-emails'
 import { createServiceRoleClient } from '@/lib/supabase'
 import type { RecordAudit } from './comms-route'
 import { sanitizeEmailHtml } from './sanitize-email-html'
@@ -110,6 +111,10 @@ async function findEditableTemplate(key: string) {
   // A saved version would replace the text written for each campaign.
   if (key === CAMPAIGN_TEMPLATE) {
     throw new RouteError(403, 'TEMPLATE_LOCKED', 'The text of a campaign is written in the broadcast itself.')
+  }
+  // Its lesson, posts or question differ for each learner, which one saved HTML cannot do.
+  if (isWeeklyEmail(key)) {
+    throw new RouteError(403, 'TEMPLATE_LOCKED', 'Open this weekly email to change its words. Its HTML cannot be replaced.')
   }
   const template = await findTemplate(key)
   if (!template && !(key in EMAIL_TEMPLATE_MAP)) {

@@ -9,7 +9,7 @@ import { choose, field, hasButton, ok, pageText, refused, write } from './helper
 // Unread messages come first, a status change shows at once, and one that was not saved is
 // taken back instead of looking done. Another admin can work in the same inbox.
 
-const api = vi.hoisted(() => ({ apiPatch: vi.fn() }))
+const api = vi.hoisted(() => ({ apiPatch: vi.fn(), apiPost: vi.fn() }))
 vi.mock('@/lib/api/client', async (original) => ({ ...(await original<object>()), ...api }))
 vi.mock('next/navigation', () => import('./helpers/live-navigation'))
 
@@ -131,6 +131,87 @@ describe('AdminContactInbox', () => {
     expect(rows()[0].closest('.max-lg\\:hidden')).not.toBeNull()
     await click(button('All messages'))
     expect(rows()[0].closest('.max-lg\\:hidden')).toBeNull()
+  })
+
+  describe('after a status change', () => {
+    const three = () => [
+      message('a'),
+      message('b', { status: 'in_progress', createdAt: '2026-12-09T06:00:00.000Z' }),
+      message('c', { createdAt: '2026-12-08T06:00:00.000Z' }),
+    ]
+
+    it('shows the next new message, then one in progress, and moves the focus there', async () => {
+      await show(three())
+      await open('a')
+      await click(button('Mark as replied'))
+      await wait()
+      expect(heading()).toBe('Subject c')
+      expect(document.activeElement?.textContent).toBe('Subject c')
+      await click(button('Archive'))
+      await wait()
+      expect(heading()).toBe('Subject b')
+    })
+
+    it('moves on for in progress, and stays for back to new', async () => {
+      await show(three())
+      await open('a')
+      await click(button('Mark in progress'))
+      await wait()
+      expect(heading()).toBe('Subject c')
+      await open('a')
+      await click(button('Mark as new'))
+      await wait()
+      expect(heading()).toBe('Subject a')
+    })
+
+    it('stays when the notes are not saved, and when saving failed', async () => {
+      await show(three())
+      await open('a')
+      await write(notes(), 'Typed')
+      await click(button('Mark as replied'))
+      await wait()
+      expect(heading()).toBe('Subject a')
+      expect(notes().value).toBe('Typed')
+
+      await write(notes(), '')
+      api.apiPatch.mockResolvedValue(refused('NOT_SAVED', 'Try again.'))
+      await click(button('Archive'))
+      await wait()
+      expect(heading()).toBe('Subject a')
+    })
+  })
+
+  describe('many at once', () => {
+    it('changes the ticked ones, keeps the ones left alone ticked, and keeps unsaved notes', async () => {
+      api.apiPost.mockResolvedValue(ok({ changed: ['a'], left: ['b'], failed: [], message: '1 changed.' }))
+      await show([message('a'), message('b')])
+      await open('a')
+      await write(notes(), 'Typed')
+      await click(button('Select all 2 on this page'))
+      await choose(one<HTMLSelectElement>('select[aria-label="Status for the selected"]'), 'archived')
+      await click(button('Apply to 2 selected'))
+      await wait()
+      expect(api.apiPost).toHaveBeenCalledWith('/api/admin/contact/bulk', {
+        status: 'archived',
+        items: [
+          { id: 'a', expectedStatus: 'new' },
+          { id: 'b', expectedStatus: 'new' },
+        ],
+      })
+      expect(rowFor('a').textContent).toContain('Archived')
+      expect(rowFor('b').querySelector('input')!.checked).toBe(true)
+      expect(rowFor('a').querySelector('input')!.checked).toBe(false)
+      expect(notes().value).toBe('Typed')
+      expect(router.refresh).toHaveBeenCalled()
+    })
+
+    it('forgets the ticks when the filter changes', async () => {
+      await show([message('a'), message('b', { status: 'replied' })])
+      await click(rowFor('a').querySelector('input')!)
+      await choose(one<HTMLSelectElement>('select[aria-label=Status]'), 'new')
+      await choose(one<HTMLSelectElement>('select[aria-label=Status]'), '')
+      expect(rowFor('a').querySelector('input')!.checked).toBe(false)
+    })
   })
 
   describe('when another admin changed the same message', () => {

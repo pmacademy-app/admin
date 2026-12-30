@@ -6,6 +6,7 @@ import { AdminSkeleton } from '@/components/admin/ui/AdminSkeleton'
 import type { CampaignContent } from '@/lib/admin/campaign'
 import { apiPost } from '@/lib/api/client'
 import { ApiRequestError, useSWR } from '@/lib/api/hooks'
+import type { WeeklyText } from '@/lib/growth/weekly-email-text'
 import { cn } from '@/lib/utils'
 
 /** Shows email HTML the way a mail client would. The sandbox keeps scripts and links inside it dead. */
@@ -26,10 +27,11 @@ interface PreviewAnswer {
   notice?: string
 }
 
-async function loadPreview(templateKey: string, content?: CampaignContent): Promise<PreviewAnswer> {
+async function loadPreview(templateKey: string, content?: CampaignContent, weeklyText?: WeeklyText): Promise<PreviewAnswer> {
   const result = await apiPost<PreviewAnswer>('/api/admin/emails/preview', {
     template_key: templateKey,
     ...(content && { content }),
+    ...(weeklyText && { weekly_text: weeklyText }),
   })
   if (!result.ok) throw new ApiRequestError(result.error)
   return result.data
@@ -40,15 +42,18 @@ export function EmailPreview({
   templateKey,
   version,
   content,
+  weeklyText,
 }: {
   templateKey: string
   version?: string | null
   /** The text of a campaign, in place of the example text. */
   content?: CampaignContent
+  /** The words of a weekly email, saved or not. */
+  weeklyText?: WeeklyText
 }) {
   const { data, error, mutate } = useSWR(
-    ['email-preview', templateKey, version, JSON.stringify(content)],
-    () => loadPreview(templateKey, content),
+    ['email-preview', templateKey, version, JSON.stringify([content, weeklyText])],
+    () => loadPreview(templateKey, content, weeklyText),
     // The old preview stays while a changed text loads.
     { revalidateOnFocus: false, shouldRetryOnError: false, keepPreviousData: true }
   )

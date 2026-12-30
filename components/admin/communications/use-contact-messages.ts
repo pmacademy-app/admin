@@ -75,5 +75,18 @@ export function useContactMessages(loaded: ContactMessage[]) {
     return true
   }
 
-  return { messages, savingId: saving?.id ?? null, update }
+  /** Shows a status that was saved for many messages at once, before the list is read again. */
+  const applyStatus = (ids: string[], status: ContactStatus) => {
+    setNewer((current) => ({
+      ...current,
+      ...Object.fromEntries(
+        loaded
+          .filter(({ id }) => ids.includes(id))
+          .map((listed) => [listed.id, { listed, edits: { ...current[listed.id]?.edits, status } }])
+      ),
+    }))
+    router.refresh()
+  }
+
+  return { messages, savingId: saving?.id ?? null, update, applyStatus }
 }

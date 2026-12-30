@@ -1,4 +1,5 @@
 /** Changing the status and the notes of a message in the contact inbox. */
+import { updateInGroups, type BulkResult } from '@/lib/admin/bulk-status'
 import { RouteError } from '@/lib/api/with-route'
 import { createServiceRoleClient } from '@/lib/supabase'
 
@@ -74,4 +75,37 @@ export async function updateContactMessage(id: string, change: ContactChange): P
   const { data, error } = await query.select('id').maybeSingle()
   if (error) throw new Error(`The message could not be saved: ${error.message}`)
   if (!data) throw changedBySomeoneElse(status === undefined ? 'notes' : 'status', await readMessage(id))
+}
+
+/**
+ * One status for many messages. A message the inbox would no longer show with the status the
+ * admin saw is left alone. Notes are not touched.
+ */
+export async function updateContactStatuses(
+  status: ContactStatusValue,
+  items: Array<{ id: string; expectedStatus: string }>
+): Promise<BulkResult> {
+  const supabase = createServiceRoleClient()
+  const { data, error } = await supabase
+    .from('contact_messages')
+    .select('id, status')
+    .in(
+      'id',
+      items.map((item) => item.id)
+    )
+  if (error) throw new Error(`The messages could not be read: ${error.message}`)
+  const stored = new Map((data ?? []).map((row) => [row.id, row.status]))
+
+  // Grouped by the stored status, which can differ from the shown one for an old value.
+  const seen = items.flatMap(({ id, expectedStatus }) => {
+    const now = stored.get(id)
+    return now !== undefined && shownStatus(now) === expectedStatus ? [{ id, now }] : []
+  })
+  const result = await updateInGroups(
+    seen,
+    (item) => item.now,
+    (ids, { now }) => supabase.from('contact_messages').update({ status }).in('id', ids).eq('status', now).select('id')
+  )
+  const skipped = items.filter((item) => !seen.some(({ id }) => id === item.id)).map((item) => item.id)
+  return { ...result, left: [...result.left, ...skipped] }
 }

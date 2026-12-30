@@ -34,6 +34,7 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null; count
   private returning = false
   private one: 'single' | 'maybeSingle' | null = null
   private onConflict = 'id'
+  private keepsExisting = false
   private longList = false
 
   constructor(private readonly db: CommsDb, private readonly table: string) {}
@@ -52,7 +53,8 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null; count
   }
   insert(payload: unknown) { return this.write('insert', payload) }
   update(payload: unknown, options?: { count?: string }) { return this.write('update', payload, options) }
-  upsert(payload: unknown, options?: { onConflict?: string; count?: string }) {
+  upsert(payload: unknown, options?: { onConflict?: string; count?: string; ignoreDuplicates?: boolean }) {
+    this.keepsExisting = Boolean(options?.ignoreDuplicates)
     this.onConflict = options?.onConflict ?? this.db.primaryKeys[this.table] ?? 'id'
     return this.write('upsert', payload, options)
   }
@@ -127,6 +129,7 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null; count
       const saved: Row[] = []
       for (const raw of (Array.isArray(this.payload) ? this.payload : [this.payload]) as Row[]) {
         const existing = this.op === 'upsert' ? rows.find((r) => r[this.onConflict] === raw[this.onConflict]) : undefined
+        if (existing && this.keepsExisting) continue
         if (existing) {
           saved.push(Object.assign(existing, raw))
           continue

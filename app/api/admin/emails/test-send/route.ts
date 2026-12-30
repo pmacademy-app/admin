@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { campaignContentSchema } from '@/lib/admin/campaign'
 import { auditFirst, sendLimit } from '@/lib/admin/comms-route'
 import { sendTestEmail } from '@/lib/admin/test-email'
+import { weeklyTextSchema } from '@/lib/admin/weekly-text-service'
 import { requireAdmin } from '@/lib/api/actor'
 import { withRoute } from '@/lib/api/with-route'
 
@@ -16,6 +17,7 @@ const bodySchema = z.object({
   bodyText: z.string().max(100_000).optional(),
   variables: z.record(z.string().max(80), z.unknown()).optional(),
   content: campaignContentSchema.optional(),
+  weeklyText: weeklyTextSchema.optional(),
 })
 
 /** POST /api/admin/emails/test-send: a test email with sample data to any address */

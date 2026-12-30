@@ -258,7 +258,7 @@ describe('feedback', () => {
     expect(document.body.textContent).not.toContain('usage_1hr')
   })
 
-  it('sets a status and shows it in the open drawer', async () => {
+  it('sets a status and closes the drawer when it was the last one', async () => {
     await render(<FeedbackListView feedback={[feedback('f1')]} {...view} status="new" />)
     await open()
     await click(button('Resolved'))
@@ -267,10 +267,10 @@ describe('feedback', () => {
       status: 'resolved',
       expectedStatus: 'new',
     })
-    expect(toast).toHaveBeenCalledWith('Marked as resolved', 'success')
+    expect(toast).toHaveBeenCalledWith('Marked as resolved. That was the last one.', 'success')
     expect(refresh).toHaveBeenCalledTimes(1)
-    // It is resolved now, so that is not offered any more.
-    expect(all('[role="dialog"] button').map((el) => el.textContent)).not.toContain('Resolved')
+    await wait()
+    expect(all('[role="dialog"]')).toHaveLength(0)
   })
 
   it('shows the status another admin gave it, and decides from there', async () => {

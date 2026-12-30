@@ -3,6 +3,7 @@ import { EmailWrapper } from '../../components/EmailWrapper'
 import { Button } from '../../components/Button'
 import { BRAND } from '@/lib/brand'
 import type { WeeklyEmailKey } from '@/lib/growth/weekly-emails'
+import type { WeeklyText } from '@/lib/growth/weekly-email-text'
 
 /** Follow-up lifecycle emails (automation batch 2). Every URL passed in is absolute. */
 export type FollowUpSequence =
@@ -51,6 +52,8 @@ export interface LifecycleFollowUpEmailProps {
   whenToUse?: string | null
   frameworkUrl?: string | null
   entries?: Post[] | null
+  /** The owner's own words, for a weekly email. */
+  customText?: Partial<WeeklyText>
 }
 
 interface Content {
@@ -266,15 +269,22 @@ function build(props: LifecycleFollowUpEmailProps, appUrl: string): Content {
 export const LifecycleFollowUpEmail: React.FC<LifecycleFollowUpEmailProps> = (props) => {
   const appUrl = (props.appUrl || BRAND.siteUrl).replace(/\/$/, '')
   const content = build(props, appUrl)
+  const custom = props.customText ?? {}
+  const [firstLine, ...moreLines] = (custom.body ?? content.body).split(/\s*\n\s*/)
   const text = { fontSize: '14px', color: '#171A17' }
   const anchor = { color: '#1F6B4E', fontWeight: 600 }
 
   return (
-    <EmailWrapper previewText={content.preview} unsubscribeToken={props.unsubscribeToken}>
-      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>{content.heading}</h2>
+    <EmailWrapper previewText={custom.preview ?? content.preview} unsubscribeToken={props.unsubscribeToken}>
+      <h2 style={{ fontSize: '20px', color: '#171A17', marginTop: 0, fontWeight: 700 }}>{custom.heading ?? content.heading}</h2>
       <p style={{ fontSize: '14px', color: '#70685A' }}>
-        Hi {props.userName || 'Learner'}, {content.body}
+        Hi {props.userName || 'Learner'}, {firstLine}
       </p>
+      {moreLines.map((line, i) => (
+        <p key={i} style={{ fontSize: '14px', color: '#70685A' }}>
+          {line}
+        </p>
+      ))}
       {content.posts?.map((post) => (
         <p key={post.url} style={text}>
           <a href={post.url} style={anchor}>
@@ -288,7 +298,7 @@ export const LifecycleFollowUpEmail: React.FC<LifecycleFollowUpEmailProps> = (pr
           {line}
         </p>
       ))}
-      <Button href={content.href}>{content.cta}</Button>
+      <Button href={content.href}>{custom.button ?? content.cta}</Button>
       {content.links?.map(([label, href]) => (
         <p key={href} style={text}>
           <a href={href} style={anchor}>

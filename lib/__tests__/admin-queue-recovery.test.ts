@@ -29,6 +29,8 @@ vi.mock('@/lib/admin/guard', () => {
 const { POST: retryAll } = await import('@/app/api/admin/emails/queue/retry-all/route')
 const { POST: retrySelected } = await import('@/app/api/admin/emails/queue/retry-selected/route')
 const { POST: retryOne } = await import('@/app/api/admin/emails/queue/[id]/retry/route')
+const { POST: block } = await import('@/app/api/admin/emails/queue/block/route')
+const { POST: unblock } = await import('@/app/api/admin/emails/queue/[id]/unblock/route')
 const { POST: runQueue } = await import('@/app/api/admin/emails/queue/route')
 const { GET: metrics } = await import('@/app/api/admin/emails/queue/metrics/route')
 
@@ -249,6 +251,66 @@ describe('retry one', () => {
   it('answers 400 for a bad id and 404 for an unknown one', async () => {
     expect((await run('nope')).status).toBe(400)
     expect((await run(uuid(77))).status).toBe(404)
+  })
+})
+
+describe('never sending to an address again', () => {
+  const run = (...numbers: number[]) => callRoute(block, { body: { ids: numbers.map((n) => uuid(n)) } })
+  const undo = (n = 1) => callRoute(unblock, { params: { id: uuid(n) } })
+  const blocks = () => db.tables.email_suppressions.map(({ email, reason }) => ({ email, reason }))
+
+  it('blocks the address, and takes every failed email to it out of the failed list', async () => {
+    useRows(
+      email(1, { to_email: 'Asha@Example.com' }),
+      email(2, { to_email: 'Asha@Example.com', status: 'retrying' }),
+      email(3, { to_email: 'Asha@Example.com', status: 'delivered' }),
+      email(4)
+    )
+    expect(await run(1)).toMatchObject({ status: 200, body: { blocked: 1 } })
+    expect(blocks()).toEqual([{ email: 'asha@example.com', reason: 'admin_blocked' }])
+    expect([1, 2, 3, 4].map(statusOf)).toEqual(['suppressed', 'suppressed', 'delivered', 'failed'])
+    expect(state.audits).toHaveLength(1)
+    expect(state.shellRefreshes).toBe(1)
+    expect(await callRoute(retryOne, { params: { id: uuid(1) } })).toMatchObject({ body: { code: 'RECIPIENT_SUPPRESSED' } })
+  })
+
+  it('lets a sign-in email that waits for its next try go out', async () => {
+    const to_email = 'person1@example.com'
+    useRows(email(1), email(2, { to_email, status: 'retrying', template_key: 'auth.password_reset' }))
+    expect((await run(1)).status).toBe(200)
+    expect([1, 2].map(statusOf)).toEqual(['suppressed', 'retrying'])
+  })
+
+  it('takes several at once and keeps the reason of an address that was blocked before', async () => {
+    db.tables.email_suppressions.push({ email: 'person1@example.com', reason: 'spam_complaint' })
+    useRows(email(1), email(2))
+    expect((await run(1, 2)).body).toMatchObject({ blocked: 2 })
+    expect(blocks()).toEqual([
+      { email: 'person1@example.com', reason: 'spam_complaint' },
+      { email: 'person2@example.com', reason: 'admin_blocked' },
+    ])
+  })
+
+  it('changes nothing when it cannot be recorded', async () => {
+    state.auditWorks = false
+    useRows(email(1))
+    expect((await run(1)).status).toBe(503)
+    expect(blocks()).toEqual([])
+    expect(statusOf(1)).toBe('failed')
+  })
+
+  it.each(['admin_blocked', 'invalid_address'])('can take back %s', async (reason) => {
+    useRows(email(1, { status: 'suppressed' }))
+    db.tables.email_suppressions.push({ email: 'person1@example.com', reason })
+    expect((await undo()).status).toBe(200)
+    expect(blocks()).toEqual([])
+  })
+
+  it.each(['user_unsubscribe', 'spam_complaint', 'hard_bounce'])('never takes back %s', async (reason) => {
+    useRows(email(1, { status: 'suppressed' }))
+    db.tables.email_suppressions.push({ email: 'person1@example.com', reason })
+    expect(await undo()).toMatchObject({ status: 409, body: { code: 'BLOCK_STAYS' } })
+    expect(blocks()).toHaveLength(1)
   })
 })
 
