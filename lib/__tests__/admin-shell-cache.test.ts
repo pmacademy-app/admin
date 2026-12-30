@@ -170,6 +170,8 @@ describe('B4 — mutations that change a shell count expire admin-shell', () => 
     'capstones/[id]/review',
     'feedback/[id]',
     'contact',
+    'contact/bulk',
+    'feedback/bulk',
     'emails/queue',
     'emails/queue/retry-all',
     'emails/queue/retry-selected',

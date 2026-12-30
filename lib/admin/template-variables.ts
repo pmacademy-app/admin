@@ -76,6 +76,8 @@ export const sampleVariablesFor = (templateKey: string): Record<string, unknown>
   ...TEMPLATE_SAMPLE_VARIABLES,
   ...(templateKey.startsWith('lifecycle.') && { sequence: templateKey }),
   ...(templateKey.startsWith('nudge.') && { nudge: templateKey.slice('nudge.'.length) }),
+  // With a token its pace buttons show. The links do nothing in an example.
+  ...(templateKey === 'lifecycle.weekly_keep_writing' && { unsubscribeToken: 'example' }),
   ...(templateKey === 'marketing.campaign' && CAMPAIGN_SAMPLE),
   ...(templateKey === 'owner.daily_summary' && {
     date: 'Monday, 4 January',

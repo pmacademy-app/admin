@@ -1,9 +1,11 @@
 import * as React from 'react'
+import Link from 'next/link'
 import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { AdminToggle } from '@/components/admin/ui/AdminToggle'
 import { EMAIL_COPY } from '@/components/admin/communications/automation-copy'
 import type { EmailAutomationMeta } from '@/lib/notifications/automations/types'
 import { formatDateTime, formatNumber } from '@/lib/admin/format'
+import { isWeeklyEmail } from '@/lib/growth/weekly-emails'
 
 /** What an email did in the last 30 days, broadcasts left out. */
 export interface EmailActivity {
@@ -60,6 +62,15 @@ export function AutomationRow({ activity, children, ...row }: AutomationRowProps
           <p className="max-w-prose text-xs leading-relaxed text-admin-fg-muted">{who}</p>
           {!isDeferred && (
             <p className="text-xs leading-relaxed tabular-nums text-admin-fg-muted">{describeActivity(activity)}</p>
+          )}
+          {isWeeklyEmail(key) && (
+            <Link
+              href={`/admin/communications/templates/${key}`}
+              aria-label={`Edit the text of ${name}`}
+              className="inline-block py-1 text-xs font-medium text-admin-accent hover:underline"
+            >
+              Edit text
+            </Link>
           )}
         </div>
         <div className="shrink-0">

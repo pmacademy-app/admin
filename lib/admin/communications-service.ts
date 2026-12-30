@@ -29,6 +29,9 @@ import {
   type NudgeEventRow,
 } from './nudge-readout'
 import type { ProofNudgeKey } from '@/lib/growth/proof-nudges'
+import { WEEKLY_EMAIL_TEXT } from '@/lib/growth/weekly-email-text'
+import { isWeeklyEmail } from '@/lib/growth/weekly-emails'
+import { loadWeeklyTexts } from './weekly-text-service'
 import { canBroadcastTemplate, notSendableReason, requirementsOf, type PublishedVersion } from './template-gate'
 import {
   sampleVariablesFor,
@@ -359,7 +362,7 @@ export class CommunicationsService {
    */
   public static async getTemplateList(): Promise<AdminTemplateListItem[]> {
     const supabase = createServiceRoleClient()
-    const [stored, versions, published, automations] = await Promise.all([
+    const [stored, versions, published, automations, weeklyTextOf] = await Promise.all([
       fetchAllRows<{ id: string; template_key: string; category: string | null }>((from, to) =>
         supabase
           .from('notification_templates')
@@ -385,8 +388,9 @@ export class CommunicationsService {
           .order('id')
           .range(from, to)
       ),
-      // Only the paused marks depend on the settings, so the list still opens without them.
+      // Only the paused marks and the changed weekly subjects depend on the settings, so the list still opens without them.
       EmailAutomationsService.getAutomations().catch(() => null),
+      loadWeeklyTexts().catch(() => null),
     ])
 
     const storedByKey = new Map(stored.map((row) => [row.template_key, row]))
@@ -432,6 +436,10 @@ export class CommunicationsService {
         isCustom: true,
         ...flagsOf(row.template_key),
       }))
+    // Their subject is made for each learner, so the list shows the words it is made from.
+    for (const item of builtIn) {
+      if (isWeeklyEmail(item.key)) item.subjectLine = (weeklyTextOf?.(item.key) ?? WEEKLY_EMAIL_TEXT[item.key]).subject
+    }
     return [...custom, ...builtIn]
   }
 

@@ -1,6 +1,10 @@
 import { unstable_cache, revalidateTag } from 'next/cache'
 import { revalidateLearner } from '@/lib/learner-revalidate'
+import { lessonIdFromSegment, lessonPath } from '@/lib/curriculum/lesson-url'
+import { getCurriculumModuleMeta } from './curriculum-meta'
+import { fetchCurriculumData } from '../lesson-loader'
 import { createServiceRoleClient } from '../supabase'
+import { updateInGroups, type BulkResult } from './bulk-status'
 import { logAdminAction } from './guard'
 import {
   normalizeModerationPaging,
@@ -89,6 +93,10 @@ export interface AdminPrivateFeedbackItem {
   rating: number | null
   status: string
   createdAt: string
+  lesson: FeedbackLessonRef | null
+  tags: string[]
+  /** The page it was sent from, when that is a page of the learner site. */
+  pagePath: string | null
 }
 
 interface PrivateFeedbackRow {
@@ -100,11 +108,57 @@ interface PrivateFeedbackRow {
   rating: number | null
   status: string
   created_at: string
+  lesson_id?: string | null
+  tags?: string[] | null
+  page_url?: string | null
 }
 
 type FeedbackUserRow = { id: string; name?: string | null; username?: string | null; email?: string | null }
 
-const PRIVATE_FEEDBACK_COLUMNS = 'id, user_id, category, source_event, content, rating, status, created_at'
+const PRIVATE_FEEDBACK_COLUMNS =
+  'id, user_id, category, source_event, content, rating, status, created_at, lesson_id, tags, page_url'
+
+export interface FeedbackLessonRef {
+  id: string
+  /** Null for a lesson the curriculum does not have (any more). */
+  title: string | null
+  moduleName: string | null
+  /** The lesson's path on the learner site. */
+  path: string | null
+}
+
+/** `page_url` is what a browser sent: only a path on the learner site is used. */
+const sitePath = (url: string | null | undefined): string | null =>
+  url && /^\/(?![/\\])/.test(url) ? url : null
+
+function lessonIdOfPath(path: string | null): string | null {
+  const segment = path?.match(/^\/academy\/[^/?#]+\/([^/?#]+)\/?(?:[?#]|$)/)?.[1]
+  if (!segment) return null
+  try {
+    return lessonIdFromSegment(segment)
+  } catch {
+    // A broken percent escape.
+    return null
+  }
+}
+
+/** The lesson of each row that is about one, with one read of the curriculum for the page. */
+async function lessonRefs(rows: PrivateFeedbackRow[]): Promise<Array<FeedbackLessonRef | null>> {
+  const ids = rows.map((row) => row.lesson_id || lessonIdOfPath(sitePath(row.page_url)))
+  if (!ids.some(Boolean)) return ids.map(() => null)
+
+  const lessons = new Map((await fetchCurriculumData())?.lessons.map((lesson) => [lesson.id, lesson]))
+  return ids.map((id) => {
+    if (!id) return null
+    const lesson = lessons.get(id)
+    return {
+      id,
+      title: lesson?.title ?? null,
+      moduleName: lesson ? (getCurriculumModuleMeta(lesson.module)?.name ?? lesson.module) : null,
+      path: lesson ? lessonPath(lesson.module, id) : null,
+    }
+  })
+}
 
 export class FeedbackAdminService {
   /**
@@ -195,7 +249,8 @@ export class FeedbackAdminService {
       })
     }
 
-    return rows.map((f) => {
+    const lessons = await lessonRefs(rows)
+    return rows.map((f, index) => {
       const userInfo = f.user_id ? userMap.get(f.user_id) : null
       const authorLookupFailed = lookupFailed && Boolean(f.user_id)
       const missingName = authorLookupFailed ? 'Learner' : f.user_id ? 'Deleted Learner' : 'Anonymous Learner'
@@ -213,6 +268,9 @@ export class FeedbackAdminService {
         rating: f.rating,
         status: f.status,
         createdAt: f.created_at,
+        lesson: lessons[index],
+        tags: f.tags ?? [],
+        pagePath: sitePath(f.page_url),
       }
     })
   }
@@ -358,6 +416,44 @@ export class FeedbackAdminService {
   }
 
   /**
+   * Rejects many testimonials, which also takes them off the website. Rejecting is the only bulk
+   * decision: publishing is made one at a time.
+   */
+  public static async rejectTestimonials(
+    adminUserId: string,
+    adminEmail: string,
+    items: Array<{ id: string; expectedStatus: string; expectedIsPublished: boolean }>
+  ): Promise<BulkResult & { learnerCacheStale: boolean }> {
+    const supabase = createServiceRoleClient()
+    const result = await updateInGroups(
+      items,
+      (item) => `${item.expectedStatus} ${item.expectedIsPublished}`,
+      (ids, seen) =>
+        supabase
+          .from('testimonials')
+          .update({ ...TESTIMONIAL_CHANGES.reject, reviewed_by: adminUserId, reviewed_at: new Date().toISOString() })
+          .in('id', ids)
+          .eq('status', seen.expectedStatus)
+          .eq('is_published', seen.expectedIsPublished)
+          .select('id')
+    )
+    if (result.changed.length === 0) return { ...result, learnerCacheStale: false }
+
+    await logAdminAction(adminUserId, adminEmail, 'testimonial_reject', 'testimonial', undefined, {
+      count: result.changed.length,
+      ids: result.changed,
+    })
+    try {
+      (revalidateTag as unknown as (tag: string) => void)('testimonials')
+    } catch {
+      // Ignored outside request context
+    }
+    const purge = await revalidateLearner({ tags: [{ tag: 'testimonials' }] })
+    const tookDown = items.some((item) => item.expectedIsPublished && result.changed.includes(item.id))
+    return { ...result, learnerCacheStale: tookDown && purge !== 'sent' }
+  }
+
+  /**
    * Fetches published testimonials for public Marketing site (GET /api/testimonials).
    */
   public static async getPublishedTestimonials(): Promise<Array<{ id: string; authorName: string; role: string; content: string; createdAt: string }>> {
@@ -494,5 +590,28 @@ export class FeedbackAdminService {
 
     await logAdminAction(adminUserId, adminEmail, `feedback_status_${status}`, 'feedback', feedbackId, { status })
     return { status: 'ok' }
+  }
+
+  /** The bulk form of `updateFeedbackStatus`: each row only while it has the status the admin saw. */
+  public static async updateFeedbackStatuses(
+    adminUserId: string,
+    adminEmail: string,
+    status: FeedbackStatus,
+    items: Array<{ id: string; expectedStatus: string }>
+  ): Promise<BulkResult> {
+    const supabase = createServiceRoleClient()
+    const result = await updateInGroups(
+      items,
+      (item) => item.expectedStatus,
+      (ids, seen) =>
+        supabase.from('user_feedback').update({ status }).in('id', ids).eq('status', seen.expectedStatus).select('id')
+    )
+    if (result.changed.length > 0) {
+      await logAdminAction(adminUserId, adminEmail, `feedback_status_${status}`, 'feedback', undefined, {
+        count: result.changed.length,
+        ids: result.changed,
+      })
+    }
+    return result
   }
 }

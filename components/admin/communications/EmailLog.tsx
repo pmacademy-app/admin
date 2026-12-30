@@ -1,9 +1,10 @@
 'use client'
 
 import * as React from 'react'
-import { RotateCcw } from 'lucide-react'
+import { Ban, RotateCcw, Undo2 } from 'lucide-react'
 import { emailName } from '@/components/admin/communications/automation-copy'
 import {
+  canBlockAddress,
   canRetryEmail,
   EMAIL_STATUSES,
   explainFailure,
@@ -14,6 +15,7 @@ import { useAdminToast } from '@/components/admin/shell/admin-toast'
 import { AdminAlert } from '@/components/admin/ui/AdminAlert'
 import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminSelect } from '@/components/admin/ui/AdminControls'
+import { AdminConfirmDialog } from '@/components/admin/ui/AdminConfirmDialog'
 import { AdminDataTable, type Column } from '@/components/admin/ui/AdminDataTable'
 import { AdminDetailItem } from '@/components/admin/ui/AdminDetailItem'
 import { AdminDrawer } from '@/components/admin/ui/AdminDrawer'
@@ -24,7 +26,7 @@ import { AdminStatusBadge } from '@/components/admin/ui/AdminStatusBadge'
 import { useUrlParams } from '@/components/admin/ui/use-url-params'
 import { apiPost } from '@/lib/api/client'
 import type { AdminEmailHistoryItem, AdminEmailHistoryResult } from '@/lib/admin/communications-service'
-import { formatDateTime } from '@/lib/admin/format'
+import { formatDateTime, pluralize } from '@/lib/admin/format'
 
 const ROUTE = '/api/admin/emails/queue'
 
@@ -41,7 +43,7 @@ export interface RetryAnswer {
 /** Green only when something went back into the queue. */
 export const retryTone = ({ retried }: RetryAnswer) => (retried === 0 ? 'info' : 'success')
 
-/** Puts failed emails back in the queue and says how many really went back. */
+/** Retries failed emails and unblocks addresses, and says what really happened. */
 function useRetry(onRetried: () => void) {
   const { toast } = useAdminToast()
   /** The email being retried, or `selected` for a group. */
@@ -64,6 +66,7 @@ function useRetry(onRetried: () => void) {
   return {
     busy,
     retryOne: (id: string) => run(id, `${ROUTE}/${encodeURIComponent(id)}/retry`, {}),
+    unblock: (id: string) => run(id, `${ROUTE}/${encodeURIComponent(id)}/unblock`, {}),
     retrySelected: (ids: string[]) => run('selected', `${ROUTE}/retry-selected`, { ids }),
   }
 }
@@ -111,7 +114,14 @@ export function EmailLog({ history, status, search, canRetry = false }: EmailLog
   const { isPending, setFilter, setSearch, setPage, refresh } = useUrlParams()
   const [openId, setOpenId] = React.useState<string | null>(null)
   const [ticked, setTicked] = React.useState<string[]>([])
-  const { busy, retryOne, retrySelected } = useRetry(refresh)
+  const { busy, retryOne, retrySelected, unblock } = useRetry(refresh)
+  const { toast } = useAdminToast()
+  /** The emails whose addresses are about to be blocked. */
+  const [blocking, setBlocking] = React.useState<AdminEmailHistoryItem[]>([])
+  // Keeps the words of the question while its dialog closes.
+  const [isAskingBlock, setIsAskingBlock] = React.useState(false)
+  const filtersRef = React.useRef<HTMLDivElement>(null)
+  const isBlocked = React.useRef(false)
 
   if (!history) return <AdminLoadWarning message="The list of emails could not be loaded." />
 
@@ -119,6 +129,22 @@ export function EmailLog({ history, status, search, canRetry = false }: EmailLog
   // Rows of another page, and rows that were retried since, no longer count as ticked.
   const selected = ticked.filter((id) => failedOnPage.includes(id))
   const open = history.items.find((email) => email.id === openId) ?? null
+
+  const askBlock = (emails: AdminEmailHistoryItem[]) => {
+    isBlocked.current = false
+    setBlocking(emails)
+    setIsAskingBlock(true)
+  }
+  const block = async () => {
+    const result = await apiPost<{ message: string }>(`${ROUTE}/block`, { ids: blocking.map((email) => email.id) })
+    if (!result.ok) return result
+    isBlocked.current = true
+    toast(result.data.message, 'success')
+    setOpenId(null)
+    refresh()
+    return result
+  }
+  const addresses = [...new Set(blocking.map((email) => email.toEmail.trim().toLowerCase()))]
 
   const toggle = (id: string) => setTicked(selected.includes(id) ? selected.filter((other) => other !== id) : [...selected, id])
 
@@ -171,24 +197,40 @@ export function EmailLog({ history, status, search, canRetry = false }: EmailLog
       isActions: true,
       headerClassName: 'text-right',
       className: 'text-right',
-      cell: (email) =>
-        canRetryEmail(email.status, email.skippedReason) && (
-          <AdminButton
-            size="sm"
-            icon={RotateCcw}
-            busy={busy === email.id}
-            disabled={busy !== null && busy !== email.id}
-            onClick={() => void retryOne(email.id)}
-          >
-            Retry
-          </AdminButton>
-        ),
+      // Nothing at all when nothing can be done: a phone card then leaves out the row of buttons.
+      cell: (email) => (canBlockAddress(email.status) || canRetryEmail(email.status, email.skippedReason)) && (
+        <div className="flex flex-wrap justify-end gap-2">
+          {canBlockAddress(email.status) && (
+            <AdminButton
+              size="sm"
+              variant="ghost"
+              icon={Ban}
+              disabled={busy !== null}
+              aria-label={`Never send to ${email.toEmail} again`}
+              onClick={() => askBlock([email])}
+            >
+              Never send
+            </AdminButton>
+          )}
+          {canRetryEmail(email.status, email.skippedReason) && (
+            <AdminButton
+              size="sm"
+              icon={RotateCcw}
+              busy={busy === email.id}
+              disabled={busy !== null && busy !== email.id}
+              onClick={() => void retryOne(email.id)}
+            >
+              Retry
+            </AdminButton>
+          )}
+        </div>
+      ),
     })
   }
 
   return (
     <>
-      <div className="flex flex-col gap-3 sm:flex-row">
+      <div ref={filtersRef} className="flex flex-col gap-3 sm:flex-row">
         <AdminSearchInput
           value={search}
           onValueChange={(value) => setSearch({ q: value.trim() })}
@@ -233,6 +275,17 @@ export function EmailLog({ history, status, search, canRetry = false }: EmailLog
               Retry {selected.length} selected
             </AdminButton>
           )}
+          {selected.length > 0 && (
+            <AdminButton
+              size="sm"
+              variant="ghost"
+              icon={Ban}
+              disabled={busy !== null}
+              onClick={() => askBlock(history.items.filter((email) => selected.includes(email.id)))}
+            >
+              Never send to {selected.length} selected
+            </AdminButton>
+          )}
         </div>
       )}
 
@@ -269,23 +322,50 @@ export function EmailLog({ history, status, search, canRetry = false }: EmailLog
         description={open?.toEmail}
         footer={
           canRetry &&
-          open &&
-          canRetryEmail(open.status, open.skippedReason) && (
-            <AdminButton
-              variant="primary"
-              icon={RotateCcw}
-              busy={busy === open.id}
-              onClick={async () => {
-                if (await retryOne(open.id)) setOpenId(null)
-              }}
-            >
-              Retry this email
-            </AdminButton>
+          open && (
+            <>
+              {canBlockAddress(open.status) && (
+                <AdminButton variant="ghost" icon={Ban} disabled={busy !== null} onClick={() => askBlock([open])}>
+                  Never send again
+                </AdminButton>
+              )}
+              {open.status === 'suppressed' && (
+                <AdminButton variant="ghost" icon={Undo2} disabled={busy !== null} onClick={() => void unblock(open.id)}>
+                  Unblock address
+                </AdminButton>
+              )}
+              {canRetryEmail(open.status, open.skippedReason) && (
+                <AdminButton
+                  variant="primary"
+                  icon={RotateCcw}
+                  busy={busy === open.id}
+                  onClick={async () => {
+                    if (await retryOne(open.id)) setOpenId(null)
+                  }}
+                >
+                  Retry this email
+                </AdminButton>
+              )}
+            </>
           )
         }
       >
         {open && <EmailDetails email={open} />}
       </AdminDrawer>
+
+      <AdminConfirmDialog
+        open={isAskingBlock}
+        onOpenChange={setIsAskingBlock}
+        title={
+          addresses.length === 1 ? `Never send to ${addresses[0]} again?` : `Never send to ${pluralize(addresses.length, 'address', 'addresses')} again?`
+        }
+        description="No reminder, broadcast or other email goes there from now on. Sign-in and password emails still work, so nobody is locked out. You can undo this by opening one of the blocked emails."
+        confirmLabel="Never send again"
+        tone="danger"
+        onConfirm={block}
+        // The button that asked leaves with the failed mark.
+        finalFocus={() => (isBlocked.current ? (filtersRef.current?.querySelector('input') ?? null) : null)}
+      />
     </>
   )
 }

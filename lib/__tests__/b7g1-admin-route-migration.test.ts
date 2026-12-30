@@ -192,15 +192,15 @@ describe('B7-G1 — migration scope', () => {
 
   const migrated = routeFilesImporting('@/lib/api/with-route')
 
-  it('migrates exactly the 36 G1 admin routes', () => {
+  it('migrates exactly the 39 G1 admin routes', () => {
     const g1 = migrated.filter((f) => /^admin\/(emails|notifications|announcements)\//.test(f))
 
-    expect(g1).toHaveLength(36)
+    expect(g1).toHaveLength(39)
   })
 
   /**
    * B7-G2 has since migrated the remaining admin groups, so "G2 is untouched" is
-   * obsolete by design. What still has to hold is that G1's own 36 stayed migrated
+   * obsolete by design. What still has to hold is that G1's own 39 stayed migrated
    * and that G2 did not shrink G1 — asserted above and below.
    */
   it('leaves every earlier wave intact', () => {

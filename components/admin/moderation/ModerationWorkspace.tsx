@@ -170,8 +170,17 @@ export function ModerationWorkspace({ data, waiting }: { data: ModerationListDat
               />
             ) : (
               <>
-                {data.tab === 'testimonials' && <FeedbackModerationView testimonials={data.list.items} {...view} />}
-                {data.tab === 'feedback' && <FeedbackListView feedback={data.list.items} {...view} />}
+                {data.tab === 'testimonials' && (
+                  <FeedbackModerationView testimonials={data.list.items} page={data.list.page} {...view} />
+                )}
+                {data.tab === 'feedback' && (
+                  <FeedbackListView
+                    feedback={data.list.items}
+                    page={data.list.page}
+                    isPaged={data.list.total > data.list.pageSize}
+                    {...view}
+                  />
+                )}
                 {data.tab === 'portfolios' && (
                   <PortfoliosView
                     portfolios={data.list.items}

@@ -5,6 +5,7 @@
 import { interpolateVariables, renderEmailTemplate, stripHtmlToPlainText } from '@/emails'
 import { RouteError } from '@/lib/api/with-route'
 import { sendEmail } from '@/lib/email'
+import type { WeeklyText } from '@/lib/growth/weekly-email-text'
 import { createServiceRoleClient } from '@/lib/supabase'
 import type { CampaignContent } from './campaign'
 import type { RecordAudit } from './comms-route'
@@ -21,6 +22,8 @@ export interface TestEmailInput {
   variables?: Record<string, unknown>
   /** The text of a campaign. */
   content?: CampaignContent
+  /** The words of a weekly email. Without it the saved ones are used. */
+  weeklyText?: WeeklyText
 }
 
 async function assertNotSuppressed(email: string): Promise<void> {
@@ -35,7 +38,7 @@ async function assertNotSuppressed(email: string): Promise<void> {
     throw new RouteError(503, 'CHECK_FAILED', 'Not sent: could not check whether this address accepts email. Try again in a minute.')
   }
   if (data) {
-    throw new RouteError(409, 'RECIPIENT_SUPPRESSED', 'Not sent: this address unsubscribed or bounced. Use another address.')
+    throw new RouteError(409, 'RECIPIENT_SUPPRESSED', 'Not sent: this address is blocked, or it unsubscribed or bounced. Use another address.')
   }
 }
 
@@ -45,7 +48,7 @@ export async function renderWithSampleData(
 ): Promise<{ subject: string; html: string; text: string }> {
   // A campaign without a button must not show the example one.
   const campaign = input.content && { buttonLabel: undefined, buttonUrl: undefined, ...input.content }
-  const variables = { ...sampleVariablesFor(input.templateKey), ...campaign, ...input.variables }
+  const variables = { ...sampleVariablesFor(input.templateKey), ...campaign, ...input.variables, ...(input.weeklyText && { weeklyText: input.weeklyText }) }
   if (!input.bodyHtml?.trim()) return renderEmailTemplate(input.templateKey, variables)
 
   // Unsaved text skips the cleaning that happens on save, so it is cleaned here.

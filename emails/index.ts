@@ -20,6 +20,8 @@ import { ContactAutoReply } from './templates/contact/ContactAutoReply'
 import { DirectMessageEmail } from './templates/admin/DirectMessage'
 import { OwnerDailySummaryEmail } from './templates/admin/OwnerDailySummary'
 import { BRAND } from '@/lib/brand'
+import { fillWeeklyText, WEEKLY_TEXT_SETTING } from '@/lib/growth/weekly-email-text'
+import { isWeeklyEmail } from '@/lib/growth/weekly-emails'
 
 type TemplateEntry = {
   component: React.ComponentType<Record<string, unknown>>
@@ -268,6 +270,24 @@ export function interpolateVariables(
   })
 }
 
+/** What the owner changed in one weekly email. The original text goes out when it cannot be read. */
+async function readWeeklyText(templateKey: string): Promise<unknown> {
+  if (process.env.VITEST || process.env.NODE_ENV === 'test') return null
+  try {
+    const { createServiceRoleClient } = await import('@/lib/supabase')
+    const { data, error } = await createServiceRoleClient()
+      .from('system_settings')
+      .select('value')
+      .eq('key', WEEKLY_TEXT_SETTING)
+      .maybeSingle()
+    if (error) throw error
+    return (data?.value as Record<string, unknown> | null)?.[templateKey]
+  } catch (err) {
+    console.warn(`[renderEmailTemplate] Original text used for '${templateKey}':`, err)
+    return null
+  }
+}
+
 /**
  * Renders an email template with published database version precedence.
  * Precedence:
@@ -284,11 +304,19 @@ export async function renderEmailTemplate(
   const entry = EMAIL_TEMPLATE_MAP[templateKey]
   if (entry?.derive) variables = { ...variables, ...entry.derive(variables) }
 
+  // A weekly email is different for each learner, so only its words can be changed, never its HTML.
+  // `weeklyText` is text the admin panel previews before it is saved.
+  const isWeekly = isWeeklyEmail(templateKey)
+  if (isWeekly) {
+    const customText = fillWeeklyText(templateKey, variables.weeklyText ?? (await readWeeklyText(templateKey)), variables)
+    variables = { ...variables, customText, ...(customText.subject ? { weeklySubject: customText.subject } : {}) }
+  }
+
   // 1. Check for a published custom version in the database. Checked BEFORE
   // requiring a static entry so admin-created templates (which only ever exist
   // in the database) can be rendered too — bypassed in test env to preserve
   // unit test fetch mocks.
-  if (!process.env.VITEST && process.env.NODE_ENV !== 'test') {
+  if (!isWeekly && !process.env.VITEST && process.env.NODE_ENV !== 'test') {
     try {
       const { createServiceRoleClient } = await import('@/lib/supabase')
       const supabase = createServiceRoleClient()

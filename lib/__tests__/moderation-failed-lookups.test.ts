@@ -41,6 +41,9 @@ const feedbackRow = (id: string, user_id: string | null) => ({
   rating: null,
   status: 'new',
   created_at: DAY,
+  lesson_id: null,
+  tags: null,
+  page_url: null,
 })
 const testimonialRow = (id: string, over: object = {}) => ({
   id,

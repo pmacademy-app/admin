@@ -12,11 +12,14 @@ import { ContactMessageView, ContactStatusBadge } from '@/components/admin/commu
 import { useContactMessages } from '@/components/admin/communications/use-contact-messages'
 import { useTypedNotes } from '@/components/admin/communications/use-typed-notes'
 import { useUnsavedQuestion } from '@/components/admin/communications/use-unsaved-question'
+import { useAdminToast } from '@/components/admin/shell/admin-toast'
+import { AdminButton } from '@/components/admin/ui/AdminButton'
 import { AdminSelect } from '@/components/admin/ui/AdminControls'
 import { AdminEmptyState } from '@/components/admin/ui/AdminEmptyState'
 import { AdminErrorState } from '@/components/admin/ui/AdminErrorState'
 import { AdminPagination } from '@/components/admin/ui/AdminPagination'
 import { AdminSearchInput } from '@/components/admin/ui/AdminSearchInput'
+import { BulkBar, useBulkRequest, useSelection } from '@/components/admin/ui/BulkBar'
 import { cn } from '@/lib/utils'
 import { formatShortDate, humanizeKey } from '@/lib/admin/format'
 
@@ -96,15 +99,21 @@ export function AdminContactInbox({ loaded, limit }: AdminContactInboxProps) {
 }
 
 function InboxPanes({ loaded, isCut }: { loaded: ContactMessage[]; isCut: boolean }) {
-  const { messages, savingId, update } = useContactMessages(loaded)
+  const { messages, savingId, update, applyStatus } = useContactMessages(loaded)
   const [filters, setFilters] = React.useState<Filters>({ status: '', topic: '', search: '' })
   const [page, setPage] = React.useState(1)
   const [openId, setOpenId] = React.useState<string | null>(null)
+  const [bulkStatus, setBulkStatus] = React.useState<ContactStatus | ''>('')
+  const bulk = useBulkRequest()
+  const { toast } = useAdminToast()
 
   const sorted = sortForReading(messages)
   const found = sorted.filter((message) => matches(message, filters))
   const totalPages = Math.max(1, Math.ceil(found.length / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
+  const shown = found.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  const shownIds = shown.map((message) => message.id)
+  const selection = useSelection(`${filters.status} ${filters.topic} ${filters.search} ${currentPage}`, shownIds)
   const open = messages.find((message) => message.id === openId) ?? null
   const topics = [...new Set(messages.map((message) => message.topic))].sort()
   const notes = useTypedNotes(open)
@@ -117,6 +126,41 @@ function InboxPanes({ loaded, isCut }: { loaded: ContactMessage[]; isCut: boolea
     },
     notes.discard
   )
+
+  // Read after a save, when more may have been typed than at the press.
+  const hasUnsavedNotes = React.useRef(false)
+  React.useEffect(() => {
+    hasUnsavedNotes.current = notes.isUnsaved
+  })
+
+  const changeStatus = async (message: ContactMessage, status: ContactStatus) => {
+    // In the order on screen at the press: below this one first, then above.
+    const at = found.findIndex(({ id }) => id === message.id)
+    const others = [...found.slice(at + 1), ...found.slice(0, Math.max(at, 0))].filter(({ id }) => id !== message.id)
+    const next =
+      others.find((other) => other.status === 'new') ?? others.find((other) => other.status === 'in_progress')
+    const saved = await update(message, { status }, `Moved to ${CONTACT_STATUSES[status].label.toLowerCase()}.`)
+    // Back to new is not finishing it, and unsaved notes keep the message open.
+    if (!saved || !next || status === 'new' || hasUnsavedNotes.current) return
+    setOpenId((current) => (current === message.id ? next.id : current))
+  }
+
+  const applyToSelected = async () => {
+    if (!bulkStatus) return
+    const chosen = shown.filter((message) => selection.selected.includes(message.id))
+    const items = chosen
+      .filter((message) => message.status !== bulkStatus)
+      .map((message) => ({ id: message.id, expectedStatus: message.status }))
+    if (items.length === 0) {
+      toast(`Those are already ${CONTACT_STATUSES[bulkStatus].label.toLowerCase()}.`, 'info')
+      return selection.set([])
+    }
+    const answer = await bulk.send('/api/admin/contact/bulk', { status: bulkStatus, items })
+    if (!answer) return
+    const unchanged = [...answer.left, ...answer.failed]
+    selection.drop(chosen.map((message) => message.id).filter((id) => !unchanged.includes(id)))
+    applyStatus(answer.changed, bulkStatus)
+  }
 
   /** Shows another message, or the list with `null`. */
   const show = (id: string | null) => {
@@ -169,14 +213,55 @@ function InboxPanes({ loaded, isCut }: { loaded: ContactMessage[]; isCut: boolea
           </AdminSelect>
         </div>
 
+        <BulkBar
+          total={shownIds.length}
+          count={selection.selected.length}
+          onToggleAll={() => selection.set(selection.selected.length === shownIds.length ? [] : shownIds)}
+        >
+          <AdminSelect
+            controlSize="sm"
+            aria-label="Status for the selected"
+            value={bulkStatus}
+            onChange={(event) => setBulkStatus(event.target.value as ContactStatus | '')}
+            className="w-40"
+          >
+            <option value="">Choose a status</option>
+            {Object.entries(CONTACT_STATUSES).map(([status, { label }]) => (
+              <option key={status} value={status}>
+                {label}
+              </option>
+            ))}
+          </AdminSelect>
+          <AdminButton
+            size="sm"
+            busy={bulk.busy}
+            disabled={!bulkStatus || savingId !== null}
+            onClick={() => void applyToSelected()}
+          >
+            Apply to {selection.selected.length} selected
+          </AdminButton>
+        </BulkBar>
+
         <div className="overflow-hidden rounded-xl border border-admin-border bg-admin-surface shadow-card">
           {found.length === 0 ? (
             <AdminEmptyState title="No messages match" description="Change the search or the filters." className="py-10" />
           ) : (
             <ul aria-label="Messages" className="divide-y divide-admin-border">
-              {found.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((message) => (
-                <li key={message.id}>
-                  <MessageRow message={message} isOpen={message.id === openId} onOpen={() => show(message.id)} />
+              {shown.map((message) => (
+                <li key={message.id} className="flex items-stretch">
+                  {/* The whole strip beside the row ticks it. */}
+                  <label className="flex shrink-0 cursor-pointer items-center pl-4 pr-1">
+                    <input
+                      type="checkbox"
+                      checked={selection.selected.includes(message.id)}
+                      onChange={() => selection.toggle(message.id)}
+                      aria-label={`Select the message ${message.subject}`}
+                      className="size-4 cursor-pointer accent-admin-accent"
+                    />
+                  </label>
+                  <div className="min-w-0 flex-1">
+                    <MessageRow message={message} isOpen={message.id === openId} onOpen={() => show(message.id)} />
+                  </div>
                 </li>
               ))}
             </ul>
@@ -202,9 +287,7 @@ function InboxPanes({ loaded, isCut }: { loaded: ContactMessage[]; isCut: boolea
             notes={notes}
             isSaving={savingId !== null}
             onBack={() => show(null)}
-            onStatusChange={(status) =>
-              void update(open, { status }, `Moved to ${CONTACT_STATUSES[status].label.toLowerCase()}.`)
-            }
+            onStatusChange={(status) => void changeStatus(open, status)}
             onSaveNotes={() => void saveNotes(open)}
           />
         ) : (

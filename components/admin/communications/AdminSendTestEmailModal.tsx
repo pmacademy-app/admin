@@ -11,6 +11,7 @@ import { AdminModal } from '@/components/admin/ui/AdminModal'
 import { useShowProblem } from '@/components/admin/ui/use-show-problem'
 import type { CampaignContent } from '@/lib/admin/campaign'
 import { apiPost } from '@/lib/api/client'
+import type { WeeklyText } from '@/lib/growth/weekly-email-text'
 
 const looksLikeEmail = (value: string) => /^\S+@\S+\.\S+$/.test(value)
 
@@ -21,6 +22,8 @@ export interface TestTarget {
   draft?: TemplateText
   /** The text of a campaign. */
   content?: CampaignContent
+  /** The words of a weekly email, saved or not. */
+  weeklyText?: WeeklyText
 }
 
 /** Sends one test email with example values, straight to the address typed in. */
@@ -51,6 +54,7 @@ export function AdminSendTestEmailModal({ target, onClose }: { target: TestTarge
       templateKey: target.templateKey,
       toEmail: address.trim(),
       ...(target.content ? { content: target.content } : {}),
+      ...(target.weeklyText ? { weeklyText: target.weeklyText } : {}),
       ...(target.draft ? { subjectLine: target.draft.subject, bodyHtml: target.draft.html } : {}),
     })
     setIsSending(false)
@@ -67,7 +71,7 @@ export function AdminSendTestEmailModal({ target, onClose }: { target: TestTarge
       description={
         target?.content
           ? 'Sends your campaign text to this address. Learners get nothing.'
-          : target?.draft
+          : target?.draft || target?.weeklyText
           ? 'Sends the text on this page, saved or not, with example values. Learners get nothing.'
           : 'Sends the saved email with example values. Learners get nothing.'
       }

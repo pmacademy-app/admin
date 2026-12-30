@@ -33,6 +33,8 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   DELETE_BROADCAST: 'Deleted an email broadcast',
   digest_run_now_triggered: 'Sent a digest by hand',
   disable_feature_flag: 'Turned off a feature flag',
+  email_address_blocked: 'Blocked an email address',
+  email_address_unblocked: 'Unblocked an email address',
   email_automation_daily_limit: 'Changed the daily email limit',
   email_automation_global_pause: 'Paused or resumed all automated emails',
   email_automation_toggle: 'Turned an email automation on or off',
@@ -98,6 +100,7 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   update_notification_settings: 'Changed notification settings',
   update_onboarding_settings: 'Changed onboarding settings',
   update_product_settings: 'Changed product settings',
+  weekly_email_text_saved: 'Changed the text of a weekly email',
 }
 
 export function auditActionLabel(action: string): string {

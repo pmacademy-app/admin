@@ -58,7 +58,7 @@ const learnerSiteUrl = () => process.env.LEARNER_SITE_URL?.replace(/\/$/, '') ||
 /** What to say when a queue row will not be sent. */
 const STOPPED: Record<string, string> = {
   skipped: 'The learner site did not send this email because of its settings or the settings of this person.',
-  suppressed: 'This email was not sent: the address unsubscribed or bounced.',
+  suppressed: 'This email was not sent: the address is blocked, or it unsubscribed or bounced.',
   failed: 'The email service refused this email. Open the queue to see why and try again.',
   dead_letter: 'This email failed too many times. Open the queue to see why and try again.',
 }
@@ -69,7 +69,7 @@ const REFUSALS: Partial<Record<EnqueueRefusal, { status: number; code: string; m
   suppressed: {
     status: 409,
     code: 'RECIPIENT_SUPPRESSED',
-    message: 'Not sent: this address unsubscribed or bounced.',
+    message: 'Not sent: this address is blocked, or it unsubscribed or bounced.',
   },
   opted_out: { status: 409, code: 'RECIPIENT_OPTED_OUT', message: 'Not sent: this person turned these emails off.' },
   check_failed: {

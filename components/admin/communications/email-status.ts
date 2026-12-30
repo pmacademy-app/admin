@@ -22,7 +22,7 @@ export const EMAIL_STATUSES: Record<string, EmailStatusText> = {
   suppressed: {
     label: 'Blocked address',
     tone: 'neutral',
-    meaning: 'The address unsubscribed or bounced before, so nothing was sent.',
+    meaning: 'The address is blocked, or it unsubscribed or bounced before, so nothing was sent.',
   },
   skipped: { label: 'Left out', tone: 'neutral', meaning: 'It was held back on purpose, so nothing was sent.' },
 }
@@ -37,7 +37,7 @@ const CAUSES: ReadonlyArray<[pattern: RegExp, explanation: string]> = [
     /mailbox|does not exist|unknown user|invalid.{0,20}(address|recipient|email)|\b550\b/i,
     'The address does not exist or does not take email. Retrying will not help.',
   ],
-  [/suppress|unsubscrib/i, 'The address unsubscribed or bounced before.'],
+  [/suppress|unsubscrib/i, 'The address is blocked, or it unsubscribed or bounced before.'],
   [/template|variable|render/i, 'The template could not be filled in. Fix the template before you retry.'],
   [/api.?key|unauthori[sz]ed|\b40[13]\b/i, 'The email service refused the login of the learner site. Check its API key.'],
 ]
@@ -49,8 +49,9 @@ export function explainFailure(message: string | null): string | null {
 }
 
 const LEFT_OUT: Record<string, string> = {
+  invalid_address: 'The email service says this address is not correct. Nothing more is sent to it.',
   opted_out: 'This person turned these emails off.',
-  email_suppressed: 'The address unsubscribed or bounced before.',
+  email_suppressed: 'The address is blocked, or it unsubscribed or bounced before.',
   broadcast_cancelled: 'The broadcast was cancelled before it went out.',
   broadcast_cancelled_in_flight: 'The broadcast was cancelled while it was being sent, so it may still have arrived.',
   global_pause_active: 'All optional email was paused when its turn came.',
@@ -77,6 +78,8 @@ const FAILED: readonly string[] = ['failed', 'dead_letter']
 
 /** Can be ticked for "Retry selected". */
 export const isFailedEmail = (status: string) => FAILED.includes(status)
+/** Has a "Never send again" button: the email did not arrive, and its address is not blocked yet. */
+export const canBlockAddress = (status: string) => isFailedEmail(status) || status === 'retrying'
 /** Has its own Retry button. */
 export function canRetryEmail(status: string, skipReason: string | null): boolean {
   if (skipReason && FINAL_SKIPS.includes(skipReason)) return false

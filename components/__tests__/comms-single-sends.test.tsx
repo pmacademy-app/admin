@@ -106,6 +106,27 @@ describe('AdminQueueView', () => {
     expect(rowOf('out@').textContent).not.toContain('Retry')
   })
 
+  it('asks before it blocks an address, and offers it only for emails that failed', async () => {
+    await show()
+    expect(rowOf('late@').textContent).not.toContain('Never send')
+    await click(button('Never send to bad@example.test again'))
+    expect(api.apiPost).not.toHaveBeenCalled()
+    expect(pageText()).toContain('Never send to bad@example.test again?')
+    await click(button('Never send again'))
+    await wait()
+    expect(api.apiPost.mock.calls).toEqual([['/api/admin/emails/queue/block', { ids: ['bad'] }]])
+    expect(document.activeElement?.tagName).toBe('INPUT')
+  })
+
+  it('blocks every ticked address at once', async () => {
+    await show()
+    await click(button('Select all 2 failed on this page'))
+    await click(button('Never send to 2 selected'))
+    await click(button('Never send again'))
+    await wait()
+    expect(api.apiPost.mock.lastCall).toEqual(['/api/admin/emails/queue/block', { ids: ['bad', 'worse'] }])
+  })
+
   it('has one button that starts sending, and shows no zeros for numbers it could not read', async () => {
     await show()
     expect(all('button').filter((el) => el.textContent?.trim() === 'Process queue now')).toHaveLength(1)

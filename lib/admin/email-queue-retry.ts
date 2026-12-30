@@ -187,7 +187,7 @@ async function requeue(items: QueueItem[], statuses: string[], recordAudit: Reco
 /** One sentence for each group that was left out. */
 function leftOut(result: RetryResult): string[] {
   const notes: string[] = []
-  if (result.suppressed) notes.push(`${pluralize(result.suppressed, 'address', 'addresses')} unsubscribed or bounced, so nothing is sent there.`)
+  if (result.suppressed) notes.push(`${pluralize(result.suppressed, 'address', 'addresses')} blocked, unsubscribed or bounced, so nothing is sent there.`)
   if (result.optedOut) notes.push(`${pluralize(result.optedOut, 'person', 'people')} turned these emails off, so nothing is sent to them.`)
   if (result.expired) notes.push(`${pluralize(result.expired, 'sign-in email')} expired. Ask the learner to request a new one.`)
   if (result.cancelled) notes.push(`${pluralize(result.cancelled, 'email')} belonged to a cancelled broadcast.`)
@@ -290,7 +290,7 @@ export async function retryOne(id: string, recordAudit: RecordAudit): Promise<{ 
   )
   if (result.expired) throw new RouteError(409, 'EXPIRED', AUTH_EMAIL_EXPIRED_RETRY_MESSAGE)
   if (result.suppressed) {
-    throw new RouteError(409, 'RECIPIENT_SUPPRESSED', `Not sent: ${item.to_email} unsubscribed or bounced.`)
+    throw new RouteError(409, 'RECIPIENT_SUPPRESSED', `Not sent: ${item.to_email} is blocked, or it unsubscribed or bounced.`)
   }
   if (result.optedOut) throw new RouteError(409, 'RECIPIENT_OPTED_OUT', 'Not sent: this person turned these emails off.')
   if (result.cancelled) throw new RouteError(409, 'BROADCAST_CANCELLED', 'Not sent: the broadcast it belongs to was cancelled.')
